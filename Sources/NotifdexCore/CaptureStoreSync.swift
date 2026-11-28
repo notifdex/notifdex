@@ -730,12 +730,25 @@ public extension CaptureStore {
             }.compactMap { $0 }
 
             let syncedPeople = try readRows("""
-                SELECT id, display_name, updated_at FROM people ORDER BY id
+                SELECT p.id, p.display_name, p.updated_at,
+                       COALESCE(rp.pinned, 0),
+                       rp.manual_ring,
+                       COALESCE(rp.category, ''),
+                       COALESCE(rp.excluded_from_network, 0),
+                       COALESCE(rp.updated_at, 0)
+                FROM people p
+                LEFT JOIN person_relationship_profiles rp ON rp.person_id = p.id
+                ORDER BY p.id
                 """) { row in
                 SyncedPersonRecord(
                     id: columnString(row, 0),
                     displayName: columnString(row, 1),
-                    updatedAt: sqlite3_column_double(row, 2)
+                    updatedAt: sqlite3_column_double(row, 2),
+                    pinned: sqlite3_column_int(row, 3) != 0,
+                    manualRing: optionalColumnString(row, 4),
+                    relationshipCategory: columnString(row, 5),
+                    excludedFromNetwork: sqlite3_column_int(row, 6) != 0,
+                    relationshipUpdatedAt: sqlite3_column_double(row, 7)
                 )
             }.filter { !tombstonedPeople.contains($0.id) }
 
@@ -1028,6 +1041,43 @@ public extension CaptureStore {
                         display_name = CASE WHEN excluded.updated_at >= people.updated_at THEN excluded.display_name ELSE people.display_name END,
                         updated_at = max(people.updated_at, excluded.updated_at)
                     """, strings: [person.id, person.displayName], numbers: [person.updatedAt])
+                if person.relationshipUpdatedAt > 0 || person.pinned || person.manualRing != nil
+                    || !person.relationshipCategory.isEmpty || person.excludedFromNetwork {
+                    let validRing = person.manualRing.flatMap(RelationshipRing.init(rawValue:))?.rawValue
+                    let existingRelUpdatedAt = try readRows(
+                        "SELECT updated_at FROM person_relationship_profiles WHERE person_id = ? LIMIT 1",
+                        strings: [person.id]
+                    ) { sqlite3_column_double($0, 0) }.first
+                    if existingRelUpdatedAt == nil || person.relationshipUpdatedAt >= existingRelUpdatedAt! {
+                        if let validRing {
+                            try execute("""
+                                INSERT INTO person_relationship_profiles
+                                    (person_id, manual_ring, category, pinned, excluded_from_network, updated_at)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                                ON CONFLICT(person_id) DO UPDATE SET
+                                    pinned = excluded.pinned,
+                                    manual_ring = excluded.manual_ring,
+                                    category = excluded.category,
+                                    excluded_from_network = excluded.excluded_from_network,
+                                    updated_at = excluded.updated_at
+                                """, strings: [person.id, validRing, person.relationshipCategory],
+                                     numbers: [person.pinned ? 1 : 0, person.excludedFromNetwork ? 1 : 0, person.relationshipUpdatedAt])
+                        } else {
+                            try execute("""
+                                INSERT INTO person_relationship_profiles
+                                    (person_id, category, pinned, excluded_from_network, updated_at, manual_ring)
+                                VALUES (?, ?, ?, ?, ?, NULL)
+                                ON CONFLICT(person_id) DO UPDATE SET
+                                    pinned = excluded.pinned,
+                                    manual_ring = NULL,
+                                    category = excluded.category,
+                                    excluded_from_network = excluded.excluded_from_network,
+                                    updated_at = excluded.updated_at
+                                """, strings: [person.id, person.relationshipCategory],
+                                     numbers: [person.pinned ? 1 : 0, person.excludedFromNetwork ? 1 : 0, person.relationshipUpdatedAt])
+                        }
+                    }
+                }
                 appliedPeople += 1
             }
 

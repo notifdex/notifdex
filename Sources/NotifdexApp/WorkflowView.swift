@@ -198,6 +198,18 @@ final class WorkflowModel: ObservableObject {
     @Published var dismissedRuleBannerAlertIDs: Set<Int64> = []
     @Published var dismissedHandleBannerAlertIDs: Set<Int64> = []
 
+    // Relationship Network & People Map state (#117)
+    @Published var peopleDisplayMode: PeopleDisplayMode = .list
+    @Published var relationshipWindow: RelationshipActivityWindow = .thirtyDays
+    @Published var mapActivityFilter: PeopleMapActivityFilter = .all
+    @Published var mapCategoryFilter: String?
+    @Published private(set) var relationshipSnapshot: RelationshipNetworkSnapshot?
+    @Published var mapZoom: CGFloat = 1.0
+    @Published var mapOffset: CGSize = .zero
+    @Published var mapDragStartOffset: CGSize = .zero
+    @Published var hoveredMapPersonID: String?
+    @Published var relationshipCategoryDraft = ""
+
     private let worker: CaptureWorker
     private let onLocalChange: (() -> Void)?
     private var generation = 0
@@ -257,6 +269,7 @@ final class WorkflowModel: ObservableObject {
         let person = person
         let isPeople = mode == .people
         let keepsOpenDetail = mode.hasTriageControls
+        let relationshipWindow = self.relationshipWindow
         worker.withStore({ store in
             let fetchQuery = InboxQuery(
                 scope: query.scope,
@@ -295,7 +308,8 @@ final class WorkflowModel: ObservableObject {
                 return try? store.previewPersonMatch(for: alert.id)
             }()
             let workspaceState = (options: try store.workspaces(), people: scopedPeople, memberships: membership)
-            let contactExtras = (allIdentities: allIdentities, inlineMatch: inlineMatch, badgesByID: badgesByID)
+            let snapshot = isPeople ? try store.relationshipNetworkSnapshot(window: relationshipWindow) : nil
+            let contactExtras = (allIdentities: allIdentities, inlineMatch: inlineMatch, badgesByID: badgesByID, snapshot: snapshot)
             return (entries, allPeople, card, identities, timeline, try store.inboxFilters(),
                     matches, notes, alert, assignment, workspaceState, contactExtras)
         }, completion: { [weak self] result in
@@ -320,6 +334,15 @@ final class WorkflowModel: ObservableObject {
                 self.personWorkspaceIDs = value.10.memberships
                 self.allIdentities = value.11.allIdentities
                 self.inlineMatchPreview = value.11.inlineMatch
+                if let snapshot = value.11.snapshot {
+                    self.relationshipSnapshot = snapshot
+                    if let card = value.2,
+                       let node = snapshot.nodes.first(where: { $0.personID == card }) {
+                        self.relationshipCategoryDraft = node.category
+                    } else if value.2 == nil {
+                        self.relationshipCategoryDraft = ""
+                    }
+                }
                 if isPeople, person != nil, value.2 == nil { self.person = nil }
                 if isPeople, query.workspaceID != nil, selected != nil, value.8 == nil { self.selected = nil }
                 if keepsOpenDetail, selected != nil, value.8 == nil { self.selected = nil }
@@ -937,6 +960,17 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         .onChange(of: model.notebookPersonID) { _, _ in
             if ready, model.mode == .notes { model.load(query: model.query) }
         }
+        .onChange(of: model.relationshipWindow) { _, _ in
+            if ready, model.mode == .people { model.load(query: model.query) }
+        }
+        .onChange(of: model.person) { _, next in
+            if let next,
+               let node = model.relationshipSnapshot?.nodes.first(where: { $0.personID == next }) {
+                model.relationshipCategoryDraft = node.category
+            } else {
+                model.relationshipCategoryDraft = ""
+            }
+        }
         .onChange(of: model.mode) { previous, next in
             model.selected = nil
             model.search = ""
@@ -1461,10 +1495,14 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 Text("Open follow-ups · earliest due first")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            entryList
-            if model.visibleEntries.count > model.limit {
-                if model.limit < 1000 { Button("Show more") { model.loadMore() } }
-                else { Text("Refine search to see more results.").font(.caption) }
+            if model.mode == .people && model.peopleDisplayMode == .map {
+                PeopleMapView(model: model, tokens: themeTokens, ready: ready)
+            } else {
+                entryList
+                if model.visibleEntries.count > model.limit {
+                    if model.limit < 1000 { Button("Show more") { model.loadMore() } }
+                    else { Text("Refine search to see more results.").font(.caption) }
+                }
             }
         }
     }
@@ -1522,6 +1560,15 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             }
             if model.mode == .people {
                 let activePerson = model.visiblePeople.first(where: { $0.id == model.person })
+                Picker("People view", selection: $model.peopleDisplayMode) {
+                    ForEach(PeopleDisplayMode.allCases) { displayMode in
+                        Label(displayMode.rawValue, systemImage: displayMode.symbol).tag(displayMode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("Switch between People alert list and interactive Relationship Map")
                 Picker("Workspace", selection: $model.workspaceID) {
                     Text("All People").tag(nil as String?)
                     ForEach(model.workspaces) { workspace in
@@ -2343,6 +2390,190 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         .disabled(!ready || model.busy)
     }
 
+    private func relationshipActivitySection(for node: RelationshipNode, tokens: ThemeTokens) -> some View {
+        let presetCategories = ["Friend", "Family", "Coworker", "Founder", "Investor", "Mentor", "Client"]
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Relationship activity")
+                    .font(.headline)
+                Spacer()
+                Label(node.trend.displayName, systemImage: node.trend.symbol)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(node.trend == .rising ? Color.green : (node.trend == .cooling ? Color.orange : .secondary))
+            }
+
+            HStack(spacing: 6) {
+                Text("\(node.interactionCount) in \(model.relationshipWindow.shortLabel)")
+                    .font(.caption.weight(.medium))
+                if let last = node.lastInteractionAt {
+                    Text("· Last \(Date(timeIntervalSince1970: last).formatted(.relative(presentation: .named)))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("· No linked alerts yet")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if !node.topApps.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(node.topApps.prefix(4), id: \.app) { item in
+                        Text("\(item.app) \(item.count)")
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(tokens.subtleFill))
+                    }
+                }
+            }
+
+            Toggle("Pin on relationship map", isOn: Binding(
+                get: { node.pinned },
+                set: { pinned in
+                    model.edit {
+                        try $0.setRelationshipProfile(
+                            for: node.personID,
+                            pinned: pinned,
+                            manualRing: node.manualRing,
+                            category: node.category,
+                            excludedFromNetwork: node.excludedFromNetwork
+                        )
+                    }
+                }
+            ))
+            .toggleStyle(.checkbox)
+
+            HStack(spacing: 8) {
+                Picker("Map ring", selection: Binding<RelationshipRing?>(
+                    get: { node.manualRing },
+                    set: { ring in
+                        model.edit {
+                            try $0.setRelationshipProfile(
+                                for: node.personID,
+                                pinned: node.pinned,
+                                manualRing: ring,
+                                category: node.category,
+                                excludedFromNetwork: node.excludedFromNetwork
+                            )
+                        }
+                    }
+                )) {
+                    Text("Auto (\(node.computedRing.shortLabel))").tag(nil as RelationshipRing?)
+                    Divider()
+                    ForEach(RelationshipRing.allCases) { ring in
+                        Text(ring.displayName).tag(Optional(ring))
+                    }
+                }
+                .help("Override automatic frequency placement without losing calculated activity.")
+
+                if node.isManualPlacement {
+                    Button("Reset") {
+                        model.edit {
+                            try $0.setRelationshipProfile(
+                                for: node.personID,
+                                pinned: node.pinned,
+                                manualRing: nil,
+                                category: node.category,
+                                excludedFromNetwork: node.excludedFromNetwork
+                            )
+                        }
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    .help("Return to automatically calculated activity ring")
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField("Category (e.g. Friend, Founder)", text: $model.relationshipCategoryDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        let draft = model.relationshipCategoryDraft
+                        model.edit {
+                            try $0.setRelationshipProfile(
+                                for: node.personID,
+                                pinned: node.pinned,
+                                manualRing: node.manualRing,
+                                category: draft,
+                                excludedFromNetwork: node.excludedFromNetwork
+                            )
+                        }
+                    }
+                Menu {
+                    ForEach(presetCategories, id: \.self) { preset in
+                        Button(preset) {
+                            model.relationshipCategoryDraft = preset
+                            model.edit {
+                                try $0.setRelationshipProfile(
+                                    for: node.personID,
+                                    pinned: node.pinned,
+                                    manualRing: node.manualRing,
+                                    category: preset,
+                                    excludedFromNetwork: node.excludedFromNetwork
+                                )
+                            }
+                        }
+                    }
+                    if !node.category.isEmpty {
+                        Divider()
+                        Button("Clear category") {
+                            model.relationshipCategoryDraft = ""
+                            model.edit {
+                                try $0.setRelationshipProfile(
+                                    for: node.personID,
+                                    pinned: node.pinned,
+                                    manualRing: node.manualRing,
+                                    category: "",
+                                    excludedFromNetwork: node.excludedFromNetwork
+                                )
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "tag")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Choose a preset relationship category")
+                if model.relationshipCategoryDraft.trimmingCharacters(in: .whitespacesAndNewlines) != node.category {
+                    Button("Save") {
+                        let draft = model.relationshipCategoryDraft
+                        model.edit {
+                            try $0.setRelationshipProfile(
+                                for: node.personID,
+                                pinned: node.pinned,
+                                manualRing: node.manualRing,
+                                category: draft,
+                                excludedFromNetwork: node.excludedFromNetwork
+                            )
+                        }
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                }
+            }
+
+            Toggle("Exclude from relationship map", isOn: Binding(
+                get: { node.excludedFromNetwork },
+                set: { excluded in
+                    model.edit {
+                        try $0.setRelationshipProfile(
+                            for: node.personID,
+                            pinned: node.pinned,
+                            manualRing: node.manualRing,
+                            category: node.category,
+                            excludedFromNetwork: excluded
+                        )
+                    }
+                }
+            ))
+            .toggleStyle(.checkbox)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(10)
+        .notifdexSurface(.card)
+    }
+
     private func workspaceMembershipMenu(for person: String) -> some View {
         let memberships = model.workspaces.filter { model.personWorkspaceIDs.contains($0.id) }
         let summary = memberships.isEmpty ? "None" : memberships.map(\.name).joined(separator: ", ")
@@ -2420,6 +2651,9 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             }
             if model.mode == .people, model.cardID == id {
                 workspaceMembershipMenu(for: id)
+                if let node = model.relationshipSnapshot?.nodes.first(where: { $0.personID == id }) {
+                    relationshipActivitySection(for: node, tokens: tokens)
+                }
             }
             if !showRecentActivity || !cardIdentities.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {

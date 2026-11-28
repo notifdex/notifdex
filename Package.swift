@@ -36,6 +36,7 @@ let package = Package(
                 "Sources/NotifdexCore/Inbox.swift",
                 "Sources/NotifdexCore/InboxPresentation.swift",
                 "Sources/NotifdexCore/Observation.swift",
+                "Sources/NotifdexCore/RelationshipNetwork.swift",
                 "Sources/NotifdexCore/RelationshipTemplate.swift",
                 "Sources/NotifdexCore/StorageManagement.swift",
                 "Sources/NotifdexCore/WindowChromeLayout.swift"
@@ -48,6 +49,7 @@ let package = Package(
                 .copy("Sources/NotifdexCore/workspaces.sql"), .copy("Sources/NotifdexCore/notebook.sql"),
                 .copy("Sources/NotifdexCore/sync.sql"),
                 .copy("Sources/NotifdexCore/sync-v13.sql"),
+                .copy("Sources/NotifdexCore/relationship-network.sql"),
                 .copy("templates")
             ]
         ),

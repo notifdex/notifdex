@@ -442,11 +442,30 @@ public struct SyncedPersonRecord: Codable, Equatable, Sendable {
     public let id: String
     public let displayName: String
     public let updatedAt: Double
+    public let pinned: Bool
+    public let manualRing: String?
+    public let relationshipCategory: String
+    public let excludedFromNetwork: Bool
+    public let relationshipUpdatedAt: Double
 
-    public init(id: String, displayName: String, updatedAt: Double = 0) {
+    public init(
+        id: String,
+        displayName: String,
+        updatedAt: Double = 0,
+        pinned: Bool = false,
+        manualRing: String? = nil,
+        relationshipCategory: String = "",
+        excludedFromNetwork: Bool = false,
+        relationshipUpdatedAt: Double = 0
+    ) {
         self.id = id
         self.displayName = displayName
         self.updatedAt = updatedAt
+        self.pinned = pinned
+        self.manualRing = manualRing
+        self.relationshipCategory = relationshipCategory
+        self.excludedFromNetwork = excludedFromNetwork
+        self.relationshipUpdatedAt = relationshipUpdatedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -454,6 +473,11 @@ public struct SyncedPersonRecord: Codable, Equatable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         displayName = try c.decode(String.self, forKey: .displayName)
         updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt) ?? 0
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        manualRing = try c.decodeIfPresent(String.self, forKey: .manualRing)
+        relationshipCategory = try c.decodeIfPresent(String.self, forKey: .relationshipCategory) ?? ""
+        excludedFromNetwork = try c.decodeIfPresent(Bool.self, forKey: .excludedFromNetwork) ?? false
+        relationshipUpdatedAt = try c.decodeIfPresent(Double.self, forKey: .relationshipUpdatedAt) ?? 0
     }
 }
 

@@ -1,0 +1,280 @@
+import XCTest
+import CSQLite
+@testable import NotifdexCore
+
+final class RelationshipNetworkTests: XCTestCase {
+    private var directory: URL!
+    private var store: CaptureStore!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        store = try CaptureStore(path: directory.appendingPathComponent("capture.db").path)
+    }
+
+    override func tearDownWithError() throws {
+        store = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func recordObservation(
+        runID: String,
+        eventID: String,
+        app: String,
+        title: String,
+        body: String,
+        at timestamp: Double,
+        sourceID: String = "device:notificationcenter"
+    ) throws -> Int64 {
+        let obs = Observation(
+            sourceID: sourceID,
+            sourceEventID: eventID,
+            capturedAt: timestamp,
+            description: "\(app), \(title), \(body), from iPhone",
+            title: title,
+            subtitle: "",
+            body: body,
+            explicitOrigin: .iphone,
+            explicitAppLabel: app
+        )
+        try store.record(obs, runID: runID)
+        let entries = try store.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 500))
+        guard let match = entries.first(where: { $0.title == title && $0.body == body && abs($0.capturedAt - timestamp) < 0.001 }) else {
+            throw StoreError(description: "Recorded observation not found")
+        }
+        return match.id
+    }
+
+    func testActivityAggregationDeduplicatesEventRevisionsAndComputesRingsAndTrends() throws {
+        let now: Double = 1_760_000_000
+        let day: Double = 86_400
+        let runID = try store.startRun(at: now - 40 * day)
+
+        let alexID = try store.createPerson(name: "Alex Rivera")
+        let samID = try store.createPerson(name: "Sam Patel")
+        let jordanID = try store.createPerson(name: "Jordan Lee")
+        let quietID = try store.createPerson(name: "Taylor Quiet")
+
+        let workID = try store.createWorkspace(name: "Work")
+        let personalID = try store.createWorkspace(name: "Personal")
+        try store.setWorkspaceMembership(person: alexID, workspace: workID, isMember: true)
+        try store.setWorkspaceMembership(person: alexID, workspace: personalID, isMember: true)
+        try store.setWorkspaceMembership(person: samID, workspace: workID, isMember: true)
+
+        // Alex: 16 distinct events in last 30 days, plus a duplicate revision of event #0
+        // that should NOT be double-counted.
+        for i in 0..<16 {
+            let t = now - Double(i) * day
+            let id = try recordObservation(
+                runID: runID,
+                eventID: "alex-evt-\(i)",
+                app: i % 2 == 0 ? "Messages" : "WhatsApp",
+                title: "Alex",
+                body: "Message \(i)",
+                at: t
+            )
+            try store.link(id, to: alexID)
+        }
+        // Revision of alex-evt-0 (same source_id + source_event_id, different body)
+        let revID = try recordObservation(
+            runID: runID,
+            eventID: "alex-evt-0",
+            app: "Messages",
+            title: "Alex",
+            body: "Message 0 (unredacted revision)",
+            at: now + 5
+        )
+        try store.link(revID, to: alexID)
+
+        // Sam: 5 events in current 30d window, 1 in previous 30d window -> rising, frequent
+        for i in 0..<5 {
+            let id = try recordObservation(
+                runID: runID,
+                eventID: "sam-cur-\(i)",
+                app: "Gmail",
+                title: "Sam",
+                body: "Thread \(i)",
+                at: now - Double(i + 1) * day
+            )
+            try store.link(id, to: samID)
+        }
+        let samPrev = try recordObservation(
+            runID: runID,
+            eventID: "sam-prev-0",
+            app: "Gmail",
+            title: "Sam",
+            body: "Older thread",
+            at: now - 40 * day
+        )
+        try store.link(samPrev, to: samID)
+        try store.schedule(samPrev, dueAt: now + day)
+
+        // Jordan: 0 events in current 30d window, 4 in previous 30d window -> gone quiet / cooling
+        for i in 0..<4 {
+            let id = try recordObservation(
+                runID: runID,
+                eventID: "jordan-prev-\(i)",
+                app: "X",
+                title: "Jordan",
+                body: "DM \(i)",
+                at: now - Double(35 + i) * day
+            )
+            try store.link(id, to: jordanID)
+        }
+
+        // Taylor Quiet: 0 events ever
+
+        let snapshot = try store.relationshipNetworkSnapshot(window: .thirtyDays, now: now)
+        XCTAssertEqual(snapshot.nodes.count, 4)
+
+        let alexNode = try XCTUnwrap(snapshot.nodes.first { $0.personID == alexID })
+        XCTAssertEqual(alexNode.interactionCount, 16, "Duplicate banner revision must not double-count")
+        XCTAssertEqual(alexNode.computedRing, .veryFrequent)
+        XCTAssertEqual(alexNode.effectiveRing, .veryFrequent)
+        XCTAssertEqual(alexNode.appCounts["Messages"], 8)
+        XCTAssertEqual(alexNode.appCounts["WhatsApp"], 8)
+        XCTAssertEqual(Set(alexNode.workspaceIDs), Set([workID, personalID]))
+
+        let samNode = try XCTUnwrap(snapshot.nodes.first { $0.personID == samID })
+        XCTAssertEqual(samNode.interactionCount, 5)
+        XCTAssertEqual(samNode.previousWindowCount, 1)
+        XCTAssertEqual(samNode.computedRing, .frequent)
+        XCTAssertEqual(samNode.trend, .rising)
+        XCTAssertEqual(samNode.openFollowUpCount, 1)
+
+        let jordanNode = try XCTUnwrap(snapshot.nodes.first { $0.personID == jordanID })
+        XCTAssertEqual(jordanNode.interactionCount, 0)
+        XCTAssertEqual(jordanNode.previousWindowCount, 4)
+        XCTAssertEqual(jordanNode.totalInteractionCount, 4)
+        XCTAssertEqual(jordanNode.computedRing, .quiet)
+        XCTAssertEqual(jordanNode.trend, .cooling)
+        XCTAssertTrue(jordanNode.isGoneQuiet)
+
+        let quietNode = try XCTUnwrap(snapshot.nodes.first { $0.personID == quietID })
+        XCTAssertEqual(quietNode.interactionCount, 0)
+        XCTAssertEqual(quietNode.totalInteractionCount, 0)
+        XCTAssertEqual(quietNode.computedRing, .quiet)
+        XCTAssertFalse(quietNode.isGoneQuiet)
+    }
+
+    func testManualRelationshipProfileOverridesPersistAndReset() throws {
+        let now: Double = 1_760_000_000
+        let personID = try store.createPerson(name: "Mentor Dana")
+
+        try store.setRelationshipProfile(
+            for: personID,
+            pinned: true,
+            manualRing: .veryFrequent,
+            category: "Mentor",
+            excludedFromNetwork: false,
+            updatedAt: now
+        )
+
+        let snapshot = try store.relationshipNetworkSnapshot(window: .thirtyDays, now: now)
+        let node = try XCTUnwrap(snapshot.nodes.first { $0.personID == personID })
+        XCTAssertEqual(node.computedRing, .quiet)
+        XCTAssertEqual(node.manualRing, .veryFrequent)
+        XCTAssertEqual(node.effectiveRing, .veryFrequent)
+        XCTAssertTrue(node.isManualPlacement)
+        XCTAssertTrue(node.pinned)
+        XCTAssertEqual(node.category, "Mentor")
+        XCTAssertFalse(node.excludedFromNetwork)
+        XCTAssertEqual(snapshot.categories, ["Mentor"])
+
+        // Reset manual ring while preserving pin & category
+        try store.setRelationshipProfile(
+            for: personID,
+            pinned: true,
+            manualRing: nil,
+            category: "Mentor",
+            excludedFromNetwork: false,
+            updatedAt: now + 10
+        )
+        let afterReset = try store.relationshipNetworkSnapshot(window: .thirtyDays, now: now + 10)
+        let resetNode = try XCTUnwrap(afterReset.nodes.first { $0.personID == personID })
+        XCTAssertNil(resetNode.manualRing)
+        XCTAssertEqual(resetNode.effectiveRing, .quiet)
+        XCTAssertFalse(resetNode.isManualPlacement)
+        XCTAssertTrue(resetNode.pinned)
+        XCTAssertEqual(resetNode.category, "Mentor")
+    }
+
+    func testRelationshipProfileSyncsAcrossDevicesAndBackwardsCompatDecodes() throws {
+        let now: Double = 1_760_000_000
+        try store.pairDevice(deviceID: "mac-a", displayName: "Mac", platform: .mac, at: now)
+        let personID = try store.createPerson(name: "Sync Contact")
+        try store.setRelationshipProfile(
+            for: personID,
+            pinned: true,
+            manualRing: .frequent,
+            category: "Founder",
+            excludedFromNetwork: false,
+            updatedAt: now
+        )
+
+        let batch = try store.exportSyncBatch(deviceID: "mac-a", at: now)
+        let exported = try XCTUnwrap(batch.people.first { $0.id == personID })
+        XCTAssertEqual(exported.pinned, true)
+        XCTAssertEqual(exported.manualRing, "frequent")
+        XCTAssertEqual(exported.relationshipCategory, "Founder")
+        XCTAssertEqual(exported.excludedFromNetwork, false)
+
+        // Import into a second fresh store
+        let otherStore = try CaptureStore(path: directory.appendingPathComponent("other.db").path)
+        try otherStore.pairDevice(deviceID: "ios-b", displayName: "iPhone", platform: .iphone, at: now)
+        _ = try otherStore.applySyncBatch(batch, localDeviceID: "ios-b", at: now + 5)
+
+        let otherSnapshot = try otherStore.relationshipNetworkSnapshot(window: .thirtyDays, now: now + 5)
+        let syncedNode = try XCTUnwrap(otherSnapshot.nodes.first { $0.personID == personID })
+        XCTAssertTrue(syncedNode.pinned)
+        XCTAssertEqual(syncedNode.manualRing, .frequent)
+        XCTAssertEqual(syncedNode.category, "Founder")
+
+        // Verify legacy v13 JSON payload without relationship fields still decodes cleanly
+        let legacyJSON = #"{"id":"p1","displayName":"Legacy Person","updatedAt":100}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SyncedPersonRecord.self, from: legacyJSON)
+        XCTAssertEqual(decoded.id, "p1")
+        XCTAssertEqual(decoded.pinned, false)
+        XCTAssertNil(decoded.manualRing)
+        XCTAssertEqual(decoded.relationshipCategory, "")
+        XCTAssertEqual(decoded.excludedFromNetwork, false)
+    }
+
+    func testRadialLayoutPositionsNodesOnConcentricRingsWithoutCollisionsAndCapsLargeNetworks() throws {
+        var nodes: [RelationshipNode] = []
+        for i in 0..<80 {
+            let ring = RelationshipRing.allCases[i % RelationshipRing.allCases.count]
+            nodes.append(RelationshipNode(
+                personID: "p-\(i)",
+                displayName: "Person \(i)",
+                interactionCount: max(0, 80 - i),
+                previousWindowCount: 5,
+                totalInteractionCount: max(1, 80 - i),
+                lastInteractionAt: 1_760_000_000 - Double(i) * 3600,
+                appCounts: ["Messages": max(1, 80 - i)],
+                workspaceIDs: [],
+                openFollowUpCount: 0,
+                computedRing: ring,
+                pinned: i < 2,
+                manualRing: nil,
+                category: "",
+                excludedFromNetwork: false
+            ))
+        }
+
+        let layout = RelationshipMapLayout.compute(nodes: nodes, maxVisibleNodes: 48)
+        XCTAssertEqual(layout.positionedNodes.count, 48)
+        XCTAssertEqual(layout.overflowCount, 32)
+        XCTAssertTrue(layout.positionedNodes.contains { $0.node.personID == "p-0" })
+        XCTAssertTrue(layout.positionedNodes.contains { $0.node.personID == "p-1" })
+        for i in 0..<layout.positionedNodes.count {
+            let a = layout.positionedNodes[i]
+            XCTAssertTrue(a.normalizedX.isFinite && a.normalizedY.isFinite)
+            for j in (i + 1)..<layout.positionedNodes.count {
+                let b = layout.positionedNodes[j]
+                let dist = hypot(a.normalizedX - b.normalizedX, a.normalizedY - b.normalizedY)
+                XCTAssertGreaterThan(dist, 0.01, "Nodes \(a.node.personID) and \(b.node.personID) collapsed to same point")
+            }
+        }
+    }
+}

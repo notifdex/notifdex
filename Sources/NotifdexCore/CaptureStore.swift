@@ -61,14 +61,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...13).contains(version) else {
+            guard (0...14).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 13 {
+            if version < 14 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...13).contains(current) else {
+                    guard (0...14).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -109,7 +109,10 @@ public final class CaptureStore {
                     }
                     if current < 13 {
                         try migrateToV13InTransaction()
-                        try execute("PRAGMA user_version = 13")
+                    }
+                    if current < 14 {
+                        try execute(Self.schema(named: "relationship-network"))
+                        try execute("PRAGMA user_version = 14")
                     }
                 }
             }
@@ -312,6 +315,13 @@ public final class CaptureStore {
 
     internal func columnString(_ statement: OpaquePointer, _ column: Int32) -> String {
         guard let pointer = sqlite3_column_text(statement, column) else { return "" }
+        let bytes = UnsafeBufferPointer(start: pointer, count: Int(sqlite3_column_bytes(statement, column)))
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    internal func optionalColumnString(_ statement: OpaquePointer, _ column: Int32) -> String? {
+        guard sqlite3_column_type(statement, column) != SQLITE_NULL,
+              let pointer = sqlite3_column_text(statement, column) else { return nil }
         let bytes = UnsafeBufferPointer(start: pointer, count: Int(sqlite3_column_bytes(statement, column)))
         return String(decoding: bytes, as: UTF8.self)
     }

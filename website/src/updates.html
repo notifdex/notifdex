@@ -55,6 +55,27 @@
 
     <article class="release-entry">
       <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.2.3" rel="noopener">v0.2.3</a>
+        <span>November 28, 2026</span>
+      </div>
+      <h2>Reliable iCloud hide-rule resync &amp; searchable iOS Hide Rules</h2>
+      <ul>
+        <li>
+          Fixed a CloudKit sync rollback when re-applying existing contact identities, match rules,
+          workspaces, or note folders across Mac and iPhone, and added a one-time v2 sync cursor
+          reset so upgrading devices automatically pull existing hide rules and pre-v13 hidden alert
+          markers without uploading hidden alert text.
+        </li>
+        <li>
+          Hardened CloudKit snapshot delivery with full multi-page change fetching, explicit decode
+          error surfacing, and automatic compression for large snapshots, alongside a searchable
+          <strong>Hide Rules</strong> sheet in Notifdex for iPhone.
+        </li>
+      </ul>
+    </article>
+
+    <article class="release-entry">
+      <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.2.2" rel="noopener">v0.2.2</a>
         <span>November 27, 2026</span>
       </div>

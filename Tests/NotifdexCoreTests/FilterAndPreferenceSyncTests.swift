@@ -512,5 +512,116 @@ final class FilterAndPreferenceSyncTests: XCTestCase {
         let decoded = try CloudKitSyncTransport.decodePayloadFromCloudKit(encoded)
         XCTAssertEqual(decoded, large)
     }
+
+    func testCloudKitPayloadDecoderSurfacesCorruptCompressedPayloadErrors() {
+        var corrupt = Data("NFZ1".utf8)
+        corrupt.append(Data([0xFF, 0x00, 0xDE, 0xAD, 0xBE, 0xEF]))
+        XCTAssertThrowsError(try CloudKitSyncTransport.decodePayloadFromCloudKit(corrupt))
+    }
     #endif
+
+    func testAlreadyV13DatabaseWithStaleTokenFromBuild158ResyncsOnceAndPreservesNewToken() async throws {
+        // Reproduces live Mac v0.2.2 / iOS build 158 state: schema is ALREADY user_version = 13,
+        // sync_change_token & sync_last_pushed_digest are already set, and sync_v2_resync_gen is absent.
+        let macStore = try makeStore(named: "mac-v13-live")
+        let iosStore = try makeStore(named: "ios-v13-live")
+        let transport = InMemorySyncTransport()
+
+        let macID = "mac-live"
+        let iosID = "ios-live"
+        try macStore.pairDevice(deviceID: macID, displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: iosID, displayName: "iPhone", platform: .iphone, at: 100)
+
+        let rule = InboxRuleMatch(app: "X", field: .title, text: "Daily Digest")
+        XCTAssertTrue(try macStore.addHideRule(rule, at: 110))
+
+        let macCoord = HybridSyncCoordinator(store: macStore, transport: transport)
+        let iosCoord = HybridSyncCoordinator(store: iosStore, transport: transport)
+
+        // Mac pushes v2 snapshot containing the hide rule.
+        _ = try await macCoord.syncNow(localDeviceID: macID, at: 120)
+
+        // Simulate iOS build 158 having already advanced its token past Mac's batch (e.g. from v1 or a
+        // rolled-back v13 pull) WITHOUT sync_v2_resync_gen = "2".
+        let staleToken = Data("999".utf8)
+        try iosStore.saveSyncChangeToken(staleToken)
+        try iosStore.saveLastPushedDigest("stale-v13-digest")
+
+        // First sync on build 159+ MUST reset the stale token once, pull Mac's hide rule, and save a fresh token.
+        let report1 = try await iosCoord.syncNow(localDeviceID: iosID, at: 130)
+        XCTAssertEqual(report1.applied.appliedHideRules, 1)
+        XCTAssertEqual(try iosStore.inboxFilters().map(\.match), [rule])
+        let tokenAfterFirstResync = try XCTUnwrap(try iosStore.syncChangeToken())
+        XCTAssertNotEqual(tokenAfterFirstResync, staleToken)
+
+        // Calling ensureV2SyncResyncIfNeeded again MUST be a no-op (one-time generation guard)
+        // and subsequent syncs advance incrementally without re-applying Mac's batch.
+        try iosStore.ensureV2SyncResyncIfNeeded()
+        XCTAssertEqual(try iosStore.syncChangeToken(), tokenAfterFirstResync)
+        let report2 = try await iosCoord.syncNow(localDeviceID: iosID, at: 140)
+        XCTAssertEqual(report2.applied.appliedHideRules, 0)
+        let tokenAfterSecondSync = try XCTUnwrap(try iosStore.syncChangeToken())
+        let report3 = try await iosCoord.syncNow(localDeviceID: iosID, at: 150)
+        XCTAssertEqual(report3.applied.appliedHideRules, 0)
+        XCTAssertEqual(try iosStore.syncChangeToken(), tokenAfterSecondSync)
+    }
+
+    func testBidirectionalSecondaryUniqueKeyCollisionsConvergeWithoutRollingBackHideRules() async throws {
+        // Both devices independently create case-insensitive colliding workspaces & folders AND
+        // identical (platform, identifier) identities & (app, title) person match rules with distinct UUIDs.
+        let macStore = try makeStore(named: "mac-bidir-collision")
+        let iosStore = try makeStore(named: "ios-bidir-collision")
+        let transport = InMemorySyncTransport()
+
+        let macID = "mac-col"
+        let iosID = "ios-col"
+        try macStore.pairDevice(deviceID: macID, displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: iosID, displayName: "iPhone", platform: .iphone, at: 100)
+
+        let macWs = try macStore.createWorkspace(name: "Founders")
+        let iosWs = try iosStore.createWorkspace(name: "founders")
+        _ = try macStore.saveNoteFolder(name: "Deals")
+        _ = try iosStore.saveNoteFolder(name: "deals")
+
+        let macRun = try macStore.startRun(at: 100)
+        try macStore.record(Observation(
+            sourceID: "\(macID):notificationcenter", sourceEventID: "ev-m", capturedAt: 105,
+            description: "X, Maya, Hi from Mac, from iPhone", title: "Maya", body: "Hi from Mac"
+        ), runID: macRun)
+        let macEntry = try XCTUnwrap(try macStore.inbox(InboxQuery()).first)
+        _ = try macStore.createPerson(
+            name: "Maya", linking: macEntry.id, workspace: macWs,
+            identity: (platform: "X", identifier: "@maya"), rememberMatch: true
+        )
+
+        let iosObs = try iosStore.recordDirectObservation(
+            sourceID: "\(iosID):ios_shortcuts", originDeviceID: iosID,
+            appLabel: "X", title: "Maya", body: "Hi from iOS", capturedAt: 106
+        )
+        _ = try iosStore.createPerson(
+            name: "Maya", linking: iosObs.observationID, workspace: iosWs,
+            identity: (platform: "X", identifier: "@maya"), rememberMatch: true
+        )
+
+        let macRule = InboxRuleMatch(app: "Gmail", field: .title, text: "Receipts")
+        let iosRule = InboxRuleMatch(app: "Slack", field: .body, text: "Build green")
+        XCTAssertTrue(try macStore.addHideRule(macRule, at: 110))
+        XCTAssertTrue(try iosStore.addHideRule(iosRule, at: 111))
+
+        let macCoord = HybridSyncCoordinator(store: macStore, transport: transport)
+        let iosCoord = HybridSyncCoordinator(store: iosStore, transport: transport)
+
+        // Sync back and forth 3 rounds: zero SQLite constraint rollbacks and full convergence.
+        for round in 0..<3 {
+            let t = Double(120 + round * 10)
+            _ = try await macCoord.syncNow(localDeviceID: macID, at: t)
+            _ = try await iosCoord.syncNow(localDeviceID: iosID, at: t + 5)
+        }
+
+        let expectedRules = [macRule, iosRule]
+        XCTAssertEqual(Set(try macStore.inboxFilters().map(\.match.canonicalSyncKey)),
+                       Set(expectedRules.map(\.canonicalSyncKey)))
+        XCTAssertEqual(Set(try iosStore.inboxFilters().map(\.match.canonicalSyncKey)),
+                       Set(expectedRules.map(\.canonicalSyncKey)))
+    }
 }

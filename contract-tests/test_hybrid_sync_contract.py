@@ -421,3 +421,117 @@ class HybridSyncContractTests(unittest.TestCase):
         self.assertTrue((ROOT / "spec" / "FilterSync.tla").is_file())
         self.assertTrue((ROOT / "docs" / "sync-matrix.md").is_file())
 
+    def test_sync_upgrade_resync_tla_model_exhaustive_invariants(self):
+        """Exhaustive finite-state check mirroring spec/SyncUpgradeResync.tla (plus mutation proof)."""
+        mac, iphone = 0, 1
+        max_seq = 4
+
+        def explore(reset_cursor_on_v2_upgrade: bool):
+            # State:
+            # (pgen, rgen, token, fresh, has_rule, pre_mig, has_mark, leaked, cseq, crecords, mac_v2)
+            init = (
+                (1, 1),
+                (0, 0),
+                (0, 0),
+                (False, False),
+                (True, False),
+                False,
+                (True, False),
+                False,
+                0,
+                frozenset(),
+                False,
+            )
+            visited = {init}
+            queue = collections.deque([init])
+            transitions = 0
+            stale_cursor_violation = False
+            saw_v1_stale_trap_recovered = False
+
+            while queue:
+                s = queue.popleft()
+                pgen, rgen, tok, fresh, hrule, pmig, hmark, leaked, cseq, crecs, mv2 = s
+
+                self.assertFalse(leaked, "HiddenTextNeverLeaks violated")
+                if pgen[iphone] == 2 and rgen[iphone] == 2 and mv2 and tok[iphone] == cseq:
+                    if not (hrule[iphone] and hmark[iphone]):
+                        stale_cursor_violation = True
+                        if reset_cursor_on_v2_upgrade:
+                            self.fail(f"UpgradeNeverStuckWithStaleV1Cursor violated: {s}")
+
+                nexts = []
+                # UpgradeToV2
+                for d in (mac, iphone):
+                    if pgen[d] == 1:
+                        npgen = list(pgen); npgen[d] = 2
+                        nexts.append((tuple(npgen), rgen, tok, fresh, hrule, pmig, hmark, leaked, cseq, crecs, mv2))
+                # EnsureV2Resync
+                for d in (mac, iphone):
+                    if pgen[d] == 2 and rgen[d] < 2:
+                        nrgen = list(rgen); nrgen[d] = 2
+                        ntok = list(tok)
+                        if reset_cursor_on_v2_upgrade:
+                            ntok[d] = 0
+                        nfresh = list(fresh); nfresh[d] = False
+                        if d == iphone and tok[iphone] > 0 and mv2 and not hrule[iphone] and reset_cursor_on_v2_upgrade:
+                            saw_v1_stale_trap_recovered = True
+                        nexts.append((pgen, tuple(nrgen), tuple(ntok), tuple(nfresh), hrule, pmig, hmark, leaked, cseq, crecs, mv2))
+                # SyncPush
+                for d in (mac, iphone):
+                    if (pgen[d] == 1 or rgen[d] == 2) and not fresh[d] and cseq < max_seq:
+                        nseq = cseq + 1
+                        is_v2 = (pgen[d] == 2)
+                        rec = (nseq, d, pgen[d], is_v2 and hrule[d], is_v2 and hmark[d], True)
+                        nfresh = list(fresh); nfresh[d] = True
+                        nexts.append((
+                            pgen, rgen, tok, tuple(nfresh), hrule,
+                            True if (d == mac and is_v2) else pmig,
+                            hmark, False, nseq, crecs | {rec},
+                            True if (d == mac and is_v2) else mv2,
+                        ))
+                # SyncPull
+                for d in (mac, iphone):
+                    if (pgen[d] == 1 or rgen[d] == 2) and tok[d] < cseq:
+                        unseen = [r for r in crecs if r[0] > tok[d] and r[1] != d]
+                        ntok = list(tok); ntok[d] = cseq
+                        if pgen[d] == 1:
+                            nhrule, nhmark = hrule, hmark
+                        else:
+                            nhrule = list(hrule); nhrule[d] = hrule[d] or any(r[3] for r in unseen)
+                            nhmark = list(hmark); nhmark[d] = hmark[d] or any(r[4] for r in unseen)
+                            nhrule, nhmark = tuple(nhrule), tuple(nhmark)
+                        nexts.append((pgen, rgen, tuple(ntok), fresh, nhrule, pmig, nhmark, leaked, cseq, crecs, mv2))
+                # ReplaySyncPull (idempotent)
+                for d in (mac, iphone):
+                    if pgen[d] == 2 and rgen[d] == 2 and any(r[1] != d and r[5] for r in crecs):
+                        nexts.append(s)
+
+                for ns in nexts:
+                    transitions += 1
+                    _, nrgen, _, _, nhrule, _, nhmark, _, _, _, _ = ns
+                    # ResyncGenerationMonotonic & HideRulesNeverRolledBackByRepeatedApply
+                    for d in (mac, iphone):
+                        self.assertGreaterEqual(nrgen[d], rgen[d])
+                        if hrule[d]:
+                            self.assertTrue(nhrule[d])
+                        if hmark[d]:
+                            self.assertTrue(nhmark[d])
+                    if ns not in visited:
+                        visited.add(ns)
+                        queue.append(ns)
+
+            return len(visited), transitions, stale_cursor_violation, saw_v1_stale_trap_recovered
+
+        # 1. Fixed model: zero violations and explicitly recovers from the v1 stale-cursor trap.
+        states, trans, violated, recovered = explore(reset_cursor_on_v2_upgrade=True)
+        self.assertGreater(states, 100)
+        self.assertGreater(trans, 400)
+        self.assertFalse(violated)
+        self.assertTrue(recovered, "Must cover the exact v1-pulled-v2-record stale-cursor recovery trace")
+
+        # 2. Negative mutation proof: omitting the cursor reset MUST trigger UpgradeNeverStuckWithStaleV1Cursor!
+        _, _, mutated_violated, _ = explore(reset_cursor_on_v2_upgrade=False)
+        self.assertTrue(mutated_violated, "Omitting sync_change_token reset on upgrade must violate the invariant")
+        self.assertTrue((ROOT / "spec" / "SyncUpgradeResync.tla").is_file())
+        self.assertTrue((ROOT / "spec" / "SyncUpgradeResync.cfg").is_file())
+

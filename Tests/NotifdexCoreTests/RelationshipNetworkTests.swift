@@ -277,4 +277,37 @@ final class RelationshipNetworkTests: XCTestCase {
             }
         }
     }
+
+    func testRelationshipNetworkCountsDualCapturedPhoneFormatTwinsOnce() throws {
+        let now: Double = 1_760_000_000
+        let runID = try store.startRun(at: now - 60)
+        let personID = try store.createPerson(name: "Unsaved Contact")
+
+        // Mac Messages banner uses compact E.164 phone number; iPhone Shortcuts uses formatted NANP.
+        let macID = try recordObservation(
+            runID: runID,
+            eventID: "mac-msg-1",
+            app: "Messages",
+            title: "+15555550192",
+            body: "See you at 5!",
+            at: now - 10,
+            sourceID: "device:notificationcenter"
+        )
+        let iosID = try recordObservation(
+            runID: runID,
+            eventID: "ios-msg-1",
+            app: "Messages",
+            title: "+1 (555) 555-0192",
+            body: "See you at 5!",
+            at: now - 8,
+            sourceID: "iphone-17:ios_shortcuts"
+        )
+        try store.link(macID, to: personID)
+        try store.link(iosID, to: personID)
+
+        let snapshot = try store.relationshipNetworkSnapshot(window: .thirtyDays, now: now)
+        let node = try XCTUnwrap(snapshot.nodes.first { $0.personID == personID })
+        XCTAssertEqual(node.interactionCount, 1, "Mac + iPhone twin of the same Messages alert should count once")
+        XCTAssertEqual(node.totalInteractionCount, 1)
+    }
 }

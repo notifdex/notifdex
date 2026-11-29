@@ -33,6 +33,7 @@ run_tlc AutoSync.cfg AutoSync.tla
 run_tlc FilterSync.cfg FilterSync.tla
 run_tlc SyncUpgradeResync.cfg SyncUpgradeResync.tla
 run_tlc StorageCleanup.cfg StorageCleanup.tla
+run_tlc CrossDeviceCollapse.cfg CrossDeviceCollapse.tla
 
 # Verify every .cfg file in spec/ was checked so new models can never silently skip CI.
 for cfg in *.cfg; do

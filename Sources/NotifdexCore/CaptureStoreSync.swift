@@ -261,9 +261,8 @@ public extension CaptureStore {
     ) throws -> [Int64] {
         let baseRows = try readRows("""
             SELECT o.source_id, coalesce(o.app_label, ''), o.title, o.subtitle, o.body,
-                   o.captured_at, coalesce(l.logical_key, '')
+                   o.captured_at
             FROM observations o
-            LEFT JOIN sync_observation_links l ON l.observation_id = o.id
             WHERE o.id = ?
             LIMIT 1
             """, strings: [String(observationID)]) { row in
@@ -273,34 +272,34 @@ public extension CaptureStore {
                 title: columnString(row, 2),
                 subtitle: columnString(row, 3),
                 body: columnString(row, 4),
-                capturedAt: sqlite3_column_double(row, 5),
-                logicalKey: columnString(row, 6)
+                capturedAt: sqlite3_column_double(row, 5)
             )
         }
         guard let base = baseRows.first else { return [] }
-        let targetKey = base.logicalKey.isEmpty
-            ? SyncLogicalKey.make(appLabel: base.app, title: base.title, subtitle: base.subtitle, body: base.body)
-            : base.logicalKey
+        // Always recompute canonical logical key from immutable fields so stale
+        // pre-upgrade stored keys never break cross-device twin propagation.
+        let targetKey = SyncLogicalKey.make(
+            appLabel: base.app,
+            title: base.title,
+            subtitle: base.subtitle,
+            body: base.body
+        )
 
         let candidates = try readRows("""
-            SELECT o.id, coalesce(o.app_label, ''), o.title, o.subtitle, o.body, coalesce(l.logical_key, '')
+            SELECT o.id, coalesce(o.app_label, ''), o.title, o.subtitle, o.body
             FROM observations o
-            LEFT JOIN sync_observation_links l ON l.observation_id = o.id
             WHERE o.id != ?
               AND o.source_id != ?
               AND abs(o.captured_at - ?) <= ?
             """, strings: [String(observationID), base.sourceID],
                  numbers: [base.capturedAt, windowSeconds]) { row -> (Int64, String) in
             let id = sqlite3_column_int64(row, 0)
-            let storedKey = columnString(row, 5)
-            let key = storedKey.isEmpty
-                ? SyncLogicalKey.make(
-                    appLabel: columnString(row, 1),
-                    title: columnString(row, 2),
-                    subtitle: columnString(row, 3),
-                    body: columnString(row, 4)
-                )
-                : storedKey
+            let key = SyncLogicalKey.make(
+                appLabel: columnString(row, 1),
+                title: columnString(row, 2),
+                subtitle: columnString(row, 3),
+                body: columnString(row, 4)
+            )
             return (id, key)
         }
         return candidates.filter { $0.1 == targetKey }.map(\.0)

@@ -114,7 +114,10 @@ public enum HybridInboxProjection {
 
         for entry in entries {
             let prov = provenanceByID[entry.id]
-            let key = prov?.logicalKey ?? SyncLogicalKey.make(
+            // Always compute the canonical logical key from immutable alert fields so
+            // pre-upgrade stored logical_key values (e.g. un-normalized phone formats)
+            // never prevent cross-device twins from collapsing.
+            let key = SyncLogicalKey.make(
                 appLabel: entry.app,
                 title: entry.title,
                 subtitle: entry.subtitle,
@@ -158,12 +161,66 @@ public enum HybridInboxProjection {
 }
 
 public enum SyncLogicalKey {
+    private static let invisibleFormatScalars: CharacterSet = {
+        var set = Observation.appLabelDirectionMarks
+        set.insert(charactersIn: "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}\u{FEFF}")
+        return set
+    }()
+
+    /// Canonicalizes phone-number titles (e.g. `+15555550192`, `+1 (555) 555-0192`,
+    /// `(555) 555-0192`, and Unicode bidi/NBSP-wrapped variants) while leaving
+    /// non-phone display names and short codes unchanged.
+    public static func canonicalTitle(_ rawTitle: String) -> String {
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
+        let trimmed = rawTitle.trimmingCharacters(in: trimSet)
+        guard !trimmed.isEmpty else { return "" }
+
+        let strippedScalars = trimmed.unicodeScalars.filter { !invisibleFormatScalars.contains($0) }
+        var hasLeadingPlus = false
+        var sawDigitOrPlus = false
+        var digits = ""
+        digits.reserveCapacity(16)
+
+        for scalar in strippedScalars {
+            let v = scalar.value
+            if v >= 0x30 && v <= 0x39 { // ASCII '0'...'9'
+                digits.unicodeScalars.append(scalar)
+                sawDigitOrPlus = true
+            } else if v == 0x2B { // '+'
+                if sawDigitOrPlus { return trimmed }
+                hasLeadingPlus = true
+                sawDigitOrPlus = true
+            } else if v == 0x20 || v == 0x00A0 || v == 0x28 || v == 0x29 || v == 0x2D
+                        || v == 0x2E || v == 0x2F || (v >= 0x2010 && v <= 0x2015) || v == 0x2212 {
+                // Allowed phone punctuation: space, NBSP, (), -, ., /, Unicode dashes
+                continue
+            } else {
+                // Any letter, symbol, or non-phone character -> not a pure phone title
+                return trimmed
+            }
+        }
+
+        guard (7...15).contains(digits.count) else { return trimmed }
+        if hasLeadingPlus {
+            return "+\(digits)"
+        }
+        if digits.count == 11, digits.first == "1",
+           let second = digits.dropFirst().first, ("2"..."9").contains(second) {
+            return "+\(digits)"
+        }
+        if digits.count == 10,
+           let first = digits.first, ("2"..."9").contains(first) {
+            return "+1\(digits)"
+        }
+        return digits
+    }
+
     public static func make(appLabel: String, title: String, subtitle: String, body: String) -> String {
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(Observation.appLabelDirectionMarks)
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
         let app = appLabel.trimmingCharacters(in: trimSet).lowercased()
         let canonical = [
             app == "twitter" ? "x" : app,
-            title.trimmingCharacters(in: trimSet),
+            canonicalTitle(title),
             subtitle.trimmingCharacters(in: trimSet),
             body.trimmingCharacters(in: trimSet)
         ].joined(separator: "\u{001F}")

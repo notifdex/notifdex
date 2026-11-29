@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     @Published var onboardingDismissed: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingDismissed")
     @Published var onboardingIPhoneAcknowledged: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingIPhoneAcknowledged")
     @Published var showingOnboardingChecklist = false
+    private var accessibilityPromptPolicy = AccessibilityPromptPolicy()
 
     var saving: Bool { savingCount > 0 }
     @Published var loginEnabled = false
@@ -120,7 +121,11 @@ final class AppModel: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.triggerAutoSync(.foreground)
+                guard let self else { return }
+                if AXIsProcessTrusted() && !self.state.permissionGranted {
+                    self.state.permissionGranted = true
+                }
+                self.triggerAutoSync(.foreground)
             }
         }
         setupAutoSyncEngine()
@@ -149,9 +154,18 @@ final class AppModel: ObservableObject {
     }
 
     func permission() {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+        let trusted = AXIsProcessTrusted()
+        if trusted {
+            state.permissionGranted = true
+            return
+        }
+        let action = accessibilityPromptPolicy.nextAction(isTrusted: false)
+        if action.shouldTriggerSystemPrompt {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
+        if action.shouldOpenSystemSettings,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
     }

@@ -68,4 +68,23 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertEqual(afterIPhone.completedCount, 3)
         XCTAssertEqual(afterIPhone.nextRecommendedStep, .firstCapture)
     }
+
+    func testAccessibilityPromptPolicyPromptsAtMostOncePerSessionAndShortCircuitsWhenTrusted() {
+        var policy = AccessibilityPromptPolicy()
+
+        // First click while untrusted: registers with macOS prompt once AND opens Settings.
+        let first = policy.nextAction(isTrusted: false)
+        XCTAssertTrue(first.shouldTriggerSystemPrompt)
+        XCTAssertTrue(first.shouldOpenSystemSettings)
+
+        // Second click while still untrusted: opens Settings directly without re-spawning modal.
+        let second = policy.nextAction(isTrusted: false)
+        XCTAssertFalse(second.shouldTriggerSystemPrompt)
+        XCTAssertTrue(second.shouldOpenSystemSettings)
+
+        // Once trusted: short-circuits completely (no prompt, no Settings window).
+        let trusted = policy.nextAction(isTrusted: true)
+        XCTAssertFalse(trusted.shouldTriggerSystemPrompt)
+        XCTAssertFalse(trusted.shouldOpenSystemSettings)
+    }
 }

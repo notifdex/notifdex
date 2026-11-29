@@ -70,3 +70,42 @@ public struct MacOnboardingProgress: Equatable, Sendable {
         return nil
     }
 }
+
+public struct AccessibilityPromptAction: Equatable, Sendable {
+    public let shouldTriggerSystemPrompt: Bool
+    public let shouldOpenSystemSettings: Bool
+
+    public init(shouldTriggerSystemPrompt: Bool, shouldOpenSystemSettings: Bool) {
+        self.shouldTriggerSystemPrompt = shouldTriggerSystemPrompt
+        self.shouldOpenSystemSettings = shouldOpenSystemSettings
+    }
+}
+
+/// Ensures macOS `kAXTrustedCheckOptionPrompt` is triggered at most once per app session
+/// (registering Notifdex in the Accessibility list) and never re-spawns repeated system
+/// modals on subsequent clicks or when Accessibility is already granted.
+public struct AccessibilityPromptPolicy: Equatable, Sendable {
+    public private(set) var hasPromptedThisSession = false
+
+    public init() {}
+
+    public mutating func nextAction(isTrusted: Bool) -> AccessibilityPromptAction {
+        if isTrusted {
+            return AccessibilityPromptAction(
+                shouldTriggerSystemPrompt: false,
+                shouldOpenSystemSettings: false
+            )
+        }
+        if !hasPromptedThisSession {
+            hasPromptedThisSession = true
+            return AccessibilityPromptAction(
+                shouldTriggerSystemPrompt: true,
+                shouldOpenSystemSettings: true
+            )
+        }
+        return AccessibilityPromptAction(
+            shouldTriggerSystemPrompt: false,
+            shouldOpenSystemSettings: true
+        )
+    }
+}

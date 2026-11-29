@@ -535,3 +535,69 @@ class HybridSyncContractTests(unittest.TestCase):
         self.assertTrue((ROOT / "spec" / "SyncUpgradeResync.tla").is_file())
         self.assertTrue((ROOT / "spec" / "SyncUpgradeResync.cfg").is_file())
 
+    def test_cross_device_collapse_tla_model_exhaustive_invariants(self):
+        """Exhaustive finite-state check mirroring spec/CrossDeviceCollapse.tla (plus mutation proofs)."""
+        devices = ("mac", "iphone")
+        phone_variants = ("compact_e164", "formatted_nanp", "bidi_formatted")
+        raw_titles = phone_variants + ("other_number", "display_name")
+        bodies = ("body_a", "body_b")
+        buckets = (0, 1)
+        key_modes = ("stale_legacy", "canonical")
+
+        def run_check(normalize_phone: bool, ignore_stale_stored_key: bool) -> bool:
+            def canonical_title(t: str) -> str:
+                if normalize_phone and t in phone_variants:
+                    return "canonical_phone"
+                return t
+
+            def effective_key(o):
+                _, _, raw_t, body, bucket, mode = o
+                if not ignore_stale_stored_key and mode == "stale_legacy":
+                    return (raw_t, body, bucket)
+                return (canonical_title(raw_t), body, bucket)
+
+            def are_twins(a, b) -> bool:
+                return a[1] != b[1] and effective_key(a) == effective_key(b)
+
+            # Check all ordered pairs of 2 captured observations (mirrors MaxObs = 2).
+            all_single = [
+                (1, d, t, b, w, k)
+                for d in devices
+                for t in raw_titles
+                for b in bodies
+                for w in buckets
+                for k in key_modes
+            ]
+            for a in all_single:
+                for b_raw in all_single:
+                    b = (2,) + b_raw[1:]
+                    twins = are_twins(a, b)
+                    # CrossDevicePhoneVariantsAlwaysCollapse
+                    if (
+                        a[1] != b[1]
+                        and a[2] in phone_variants
+                        and b[2] in phone_variants
+                        and a[3] == b[3]
+                        and a[4] == b[4]
+                    ):
+                        if not twins:
+                            return False
+                    # SameDeviceMessagesNeverCollapse
+                    if a[1] == b[1] and twins:
+                        return False
+                    # DistinctAlertsNeverCollapse
+                    a_canon = "canonical_phone" if a[2] in phone_variants else a[2]
+                    b_canon = "canonical_phone" if b[2] in phone_variants else b[2]
+                    if (a_canon != b_canon or a[3] != b[3] or a[4] != b[4]) and twins:
+                        return False
+            return True
+
+        # 1. Fixed model passes all invariants across every pair.
+        self.assertTrue(run_check(normalize_phone=True, ignore_stale_stored_key=True))
+        # 2. Negative mutation proofs: either skipping phone normalization OR trusting stale keys fails!
+        self.assertFalse(run_check(normalize_phone=False, ignore_stale_stored_key=True))
+        self.assertFalse(run_check(normalize_phone=True, ignore_stale_stored_key=False))
+        self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.tla").is_file())
+        self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.cfg").is_file())
+
+

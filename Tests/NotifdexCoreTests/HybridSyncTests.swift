@@ -789,6 +789,104 @@ final class HybridSyncTests: XCTestCase {
         }
     }
     #endif
+
+    // MARK: - Cross-Device Phone-Format Collapsing (#121)
+
+    func testSyncLogicalKeyCanonicalizesPhoneNumberTitleFormats() {
+        let compact = SyncLogicalKey.make(appLabel: "Messages", title: "+15555550192", subtitle: "", body: "On my way")
+        let formatted = SyncLogicalKey.make(appLabel: "Messages", title: "+1 (555) 555-0192", subtitle: "", body: "On my way")
+        let nbspBidi = SyncLogicalKey.make(appLabel: "Messages", title: "\u{202A}+1\u{00A0}(555)\u{00A0}555-0192\u{202C}", subtitle: "", body: "On my way")
+        let nanpLocal = SyncLogicalKey.make(appLabel: "Messages", title: "(555) 555-0192", subtitle: "", body: "On my way")
+        let oneDashed = SyncLogicalKey.make(appLabel: "Messages", title: "1-555-555-0192", subtitle: "", body: "On my way")
+
+        XCTAssertEqual(compact, formatted, "Compact E.164 and formatted NANP phone titles must produce the same logical key")
+        XCTAssertEqual(compact, nbspBidi, "Unicode bidi/NBSP-wrapped phone titles must produce the same logical key")
+        XCTAssertEqual(compact, nanpLocal, "10-digit NANP phone title must canonicalize to +1 E.164")
+        XCTAssertEqual(compact, oneDashed, "11-digit 1-prefixed NANP phone title must canonicalize to +1 E.164")
+
+        // Distinct phone numbers, short codes, and non-phone titles must NEVER collide.
+        let otherNumber = SyncLogicalKey.make(appLabel: "Messages", title: "+15555550193", subtitle: "", body: "On my way")
+        let displayName = SyncLogicalKey.make(appLabel: "Messages", title: "Alex Rivera", subtitle: "", body: "On my way")
+        let orderTitle = SyncLogicalKey.make(appLabel: "Messages", title: "Order #5555550192", subtitle: "", body: "On my way")
+        XCTAssertNotEqual(compact, otherNumber)
+        XCTAssertNotEqual(compact, displayName)
+        XCTAssertNotEqual(compact, orderTitle)
+    }
+
+    func testHybridCollapseUnifiesCrossDevicePhoneFormatsEvenWithStaleStoredKeys() async throws {
+        let macStore = try makeStore(named: "mac-phone")
+        let iosStore = try makeStore(named: "ios-phone")
+        let transport = InMemorySyncTransport()
+
+        let macID = "mac-studio"
+        let iosID = "iphone-17"
+        try macStore.pairDevice(deviceID: macID, displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: iosID, displayName: "iPhone", platform: .iphone, at: 100)
+
+        // Mac captures Messages banner with compact E.164 title.
+        let runID = try macStore.startRun(at: 190)
+        try macStore.record(
+            Observation(
+                sourceID: "device:notificationcenter",
+                sourceEventID: "mac-ax-1",
+                capturedAt: 200,
+                description: "Messages, +15555550192, Running 5 mins late, from iPhone",
+                title: "+15555550192",
+                subtitle: "",
+                body: "Running 5 mins late",
+                explicitOrigin: .iphone,
+                explicitAppLabel: "Messages"
+            ),
+            runID: runID
+        )
+
+        // iPhone captures the exact same alert via Shortcuts with formatted phone title.
+        _ = try iosStore.recordDirectObservation(
+            sourceID: "\(iosID):ios_shortcuts",
+            originDeviceID: iosID,
+            appLabel: "Messages",
+            title: "+1 (555) 555-0192",
+            subtitle: "",
+            body: "Running 5 mins late",
+            capturedAt: 203
+        )
+
+        let iosCoord = HybridSyncCoordinator(store: iosStore, transport: transport)
+        let macCoord = HybridSyncCoordinator(store: macStore, transport: transport)
+        _ = try await iosCoord.syncNow(localDeviceID: iosID, at: 205)
+        _ = try await macCoord.syncNow(localDeviceID: macID, at: 210)
+
+        // Simulate stale pre-upgrade stored logical_keys in sync_observation_links on Mac.
+        let entries = try macStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(entries.count, 2, "Raw Mac and iPhone rows must both be preserved in SQLite")
+        var provenance = try macStore.provenanceByObservationID()
+        for entry in entries {
+            if let existing = provenance[entry.id] {
+                provenance[entry.id] = ObservationProvenance(
+                    observationID: existing.observationID,
+                    syncUUID: existing.syncUUID,
+                    sourceID: existing.sourceID,
+                    origin: existing.origin,
+                    channel: existing.channel,
+                    originDeviceID: existing.originDeviceID,
+                    logicalKey: "stale-legacy-key-\(entry.id)",
+                    workflowVersion: existing.workflowVersion,
+                    updatedAt: existing.updatedAt
+                )
+            }
+        }
+
+        let collapsed = HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+        XCTAssertEqual(collapsed.count, 1, "Mac +15555550192 and iPhone +1 (555) 555-0192 must collapse into 1 item")
+        XCTAssertEqual(collapsed[0].observationIDs.count, 2)
+        XCTAssertTrue(collapsed[0].provenanceBadges.contains("iPhone"))
+
+        // Triage edit on one twin must propagate to the other twin via crossDeviceTwinIDs.
+        let primaryID = collapsed[0].primary.id
+        try macStore.setFlag(primaryID, flagged: true)
+        let afterFlag = try macStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(afterFlag.filter(\.isFlagged).count, 2, "Flagging one phone-format twin must propagate to its cross-device twin")
+    }
 }
 
 private actor FaultInjectingSyncTransport: SyncTransport {

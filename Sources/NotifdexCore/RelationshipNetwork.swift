@@ -426,29 +426,59 @@ public extension CaptureStore {
 
         let allPeople = try people()
 
-        // Deduplicate banner revisions by (person_id, source_id, source_event_id)
-        // so an unredacted preview update never double-counts the same notification.
+        // Deduplicate banner revisions by (person_id, source_id, source_event_id),
+        // then collapse cross-device twins (different source_id, same canonical logical key
+        // within 300s) so dual Mac + iPhone captures are counted once.
         struct DeduplicatedEvent {
             let personID: String
+            let sourceID: String
             let app: String
+            let logicalKey: String
             let capturedAt: Double
         }
 
-        let events = try readRows("""
+        let rawEvents = try readRows("""
             SELECT po.person_id,
+                   o.source_id,
                    COALESCE(NULLIF(MAX(o.app_label), ''), 'Unknown app') AS app_name,
+                   MAX(o.title) AS title,
+                   MAX(o.subtitle) AS subtitle,
+                   MAX(o.body) AS body,
                    MAX(o.captured_at) AS event_time
             FROM person_observations po
             JOIN observations o ON o.id = po.observation_id
             GROUP BY po.person_id, o.source_id, o.source_event_id
+            ORDER BY event_time DESC
             """) { row in
-            let rawApp = columnString(row, 1)
+            let rawApp = columnString(row, 2)
             let app = rawApp == "Twitter" ? "X" : rawApp
+            let title = columnString(row, 3)
+            let subtitle = columnString(row, 4)
+            let body = columnString(row, 5)
             return DeduplicatedEvent(
                 personID: columnString(row, 0),
+                sourceID: columnString(row, 1),
                 app: app,
-                capturedAt: sqlite3_column_double(row, 2)
+                logicalKey: SyncLogicalKey.make(appLabel: app, title: title, subtitle: subtitle, body: body),
+                capturedAt: sqlite3_column_double(row, 6)
             )
+        }
+
+        // Collapse cross-device twins per person within 300s (mirrors HybridInboxProjection.collapse).
+        var events: [DeduplicatedEvent] = []
+        var groupedSourcesByEventIndex: [Set<String>] = []
+        for event in rawEvents {
+            if let idx = events.indices.first(where: { i in
+                events[i].personID == event.personID
+                    && events[i].logicalKey == event.logicalKey
+                    && !groupedSourcesByEventIndex[i].contains(event.sourceID)
+                    && abs(events[i].capturedAt - event.capturedAt) <= 300.0
+            }) {
+                groupedSourcesByEventIndex[idx].insert(event.sourceID)
+            } else {
+                events.append(event)
+                groupedSourcesByEventIndex.append([event.sourceID])
+            }
         }
 
         var currentCounts: [String: Int] = [:]

@@ -2,7 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-notifdex_version="${NOTIFDEX_VERSION:-0.1.0}"
+default_version="$(tr -d '[:space:]' < VERSION 2>/dev/null || echo 0.3.0)"
+notifdex_version="${NOTIFDEX_VERSION:-$default_version}"
 notifdex_build_number="${NOTIFDEX_BUILD_NUMBER:-1}"
 notifdex_signing_identity="${NOTIFDEX_SIGNING_IDENTITY:-}"
 notifdex_expected_team_id="${NOTIFDEX_EXPECTED_TEAM_ID:-}"

@@ -21,6 +21,9 @@ final class AppModel: ObservableObject {
     @Published var state = AppCaptureState()
     @Published private var savingCount = 0
     @Published var uiError: String?
+    @Published var onboardingDismissed: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingDismissed")
+    @Published var onboardingIPhoneAcknowledged: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingIPhoneAcknowledged")
+    @Published var showingOnboardingChecklist = false
 
     var saving: Bool { savingCount > 0 }
     @Published var loginEnabled = false
@@ -151,6 +154,43 @@ final class AppModel: ObservableObject {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    func openNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    var onboardingProgress: MacOnboardingProgress {
+        MacOnboardingProgress(
+            permissionGranted: state.permissionGranted,
+            enabledApps: state.settings?.apps.filter(\.enabled).map(\.name) ?? [],
+            totalCaptured: state.total,
+            iphoneStepAcknowledged: onboardingIPhoneAcknowledged,
+            dismissed: onboardingDismissed
+        )
+    }
+
+    var shouldShowOnboardingChecklist: Bool {
+        showingOnboardingChecklist || (state.ready && onboardingProgress.shouldShowBanner)
+    }
+
+    func dismissOnboarding() {
+        onboardingDismissed = true
+        showingOnboardingChecklist = false
+        UserDefaults.standard.set(true, forKey: "notifdex.macos.onboardingDismissed")
+    }
+
+    func reopenOnboarding() {
+        onboardingDismissed = false
+        showingOnboardingChecklist = true
+        UserDefaults.standard.set(false, forKey: "notifdex.macos.onboardingDismissed")
+    }
+
+    func acknowledgeIPhoneStep() {
+        onboardingIPhoneAcknowledged = true
+        UserDefaults.standard.set(true, forKey: "notifdex.macos.onboardingIPhoneAcknowledged")
     }
 
     func setLogin(_ enabled: Bool) {

@@ -38,7 +38,8 @@ USAGE
     esac
 done
 
-version="${NOTIFDEX_IOS_VERSION:-0.2.0}"
+default_version="$(tr -d '[:space:]' < VERSION 2>/dev/null || echo 0.3.0)"
+version="${NOTIFDEX_IOS_VERSION:-$default_version}"
 build_number="${NOTIFDEX_IOS_BUILD_NUMBER:-$(git rev-list --count HEAD)}"
 output_dir="${NOTIFDEX_IOS_OUTPUT_DIR:-$PWD/dist/ios}"
 archive_path="${output_dir}/NotifdexiOS.xcarchive"

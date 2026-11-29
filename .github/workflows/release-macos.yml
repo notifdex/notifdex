@@ -51,6 +51,14 @@ jobs:
             exit 1
           fi
 
+          if [[ -f VERSION ]]; then
+            repo_version="$(tr -d '[:space:]' < VERSION)"
+            if [[ "$version" != "$repo_version" ]]; then
+              echo "Release version ($version) does not match repo VERSION ($repo_version). Keep macOS and iOS versions unified." >&2
+              exit 1
+            fi
+          fi
+
           build_number="$(git rev-list --count HEAD)"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=v${version}" >> "$GITHUB_OUTPUT"

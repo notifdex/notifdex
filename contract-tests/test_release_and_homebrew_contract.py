@@ -186,6 +186,29 @@ class ReleaseAndHomebrewContractTests(unittest.TestCase):
         ):
             self.assertIn(required, ops)
 
+    def test_unified_release_version_across_macos_and_ios(self):
+        version_file = ROOT / "VERSION"
+        self.assertTrue(version_file.is_file(), "Repo root VERSION file must exist")
+        version = version_file.read_text(encoding="utf-8").strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$")
+
+        pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+        ios_versions = re.findall(r"MARKETING_VERSION = ([^;]+);", pbxproj)
+        self.assertTrue(ios_versions, "iOS project must declare MARKETING_VERSION")
+        for ios_ver in ios_versions:
+            self.assertEqual(
+                ios_ver.strip(),
+                version,
+                f"iOS MARKETING_VERSION ({ios_ver.strip()}) must match repo VERSION ({version})",
+            )
+
+        mac_script = BUILD_APP.read_text(encoding="utf-8")
+        ios_script = (ROOT / "tools" / "archive-ios-testflight.sh").read_text(encoding="utf-8")
+        workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("< VERSION", mac_script)
+        self.assertIn("< VERSION", ios_script)
+        self.assertIn("repo_version=", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

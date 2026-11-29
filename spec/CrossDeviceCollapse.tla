@@ -48,9 +48,13 @@ Capture(d, rawTitle, body, bucket, keyMode) ==
        IN /\ obs' = obs \cup {newObs}
           /\ nextId' = nextId + 1
 
+Idle ==
+    UNCHANGED vars
+
 Next ==
-    \E d \in Devices, t \in RawTitles, b \in Bodies, w \in TimeBuckets, k \in KeyModes :
-        Capture(d, t, b, w, k)
+    \/ (\E d \in Devices, t \in RawTitles, b \in Bodies, w \in TimeBuckets, k \in KeyModes :
+            Capture(d, t, b, w, k))
+    \/ Idle
 
 Spec == Init /\ [][Next]_vars
 

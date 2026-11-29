@@ -562,3 +562,46 @@
     });
   }
 })();
+
+// Updates page platform filter (All / macOS / iOS)
+(() => {
+  const buttons = Array.from(document.querySelectorAll("[data-updates-platform]"));
+  const entries = Array.from(document.querySelectorAll(".release-entry[data-platforms]"));
+  const countEl = document.getElementById("updates-filter-count");
+  if (!buttons.length || !entries.length) return;
+
+  function applyFilter(platform) {
+    let visible = 0;
+    for (const entry of entries) {
+      const supported = (entry.dataset.platforms || "").split(/\s+/).filter(Boolean);
+      const showEntry = platform === "all" || supported.includes(platform);
+      entry.hidden = !showEntry;
+      if (showEntry) {
+        visible += 1;
+        const groups = Array.from(entry.querySelectorAll(".release-platform-group[data-platform]"));
+        for (const group of groups) {
+          const groupPlatform = group.dataset.platform || "shared";
+          group.hidden = platform !== "all" && groupPlatform !== "shared" && groupPlatform !== platform;
+        }
+      }
+    }
+    if (countEl) {
+      const label = visible === 1 ? "release" : "releases";
+      countEl.textContent = platform === "all"
+        ? `Showing all ${visible} ${label}`
+        : `Showing ${visible} ${platform === "macos" ? "macOS" : "iOS"} ${label}`;
+    }
+  }
+
+  for (const btn of buttons) {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.updatesPlatform || "all";
+      for (const other of buttons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      applyFilter(next);
+    });
+  }
+
+  applyFilter("all");
+})();

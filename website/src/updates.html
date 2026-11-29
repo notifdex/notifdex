@@ -6,7 +6,7 @@
   <title>Updates — Notifdex</title>
   <meta
     name="description"
-    content="Release notes and milestone updates for Notifdex on macOS."
+    content="Release notes and milestone updates for Notifdex on macOS and iOS."
   />
   <link rel="canonical" href="https://notifdex.com/updates.html" />
   <link rel="icon" type="image/png" href="/favicon.png" />
@@ -47,110 +47,224 @@
   <main id="main" class="container prose">
     <h1>Updates</h1>
     <p class="prose-lead">
-      What’s new in Notifdex for macOS. Update anytime with
-      <code>brew update &amp;&amp; brew upgrade --cask notifdex</code>, or browse full commit
-      details on
+      What’s new in Notifdex for <strong>macOS</strong> and <strong>iOS</strong>. Update on Mac with
+      <code>brew update &amp;&amp; brew upgrade --cask notifdex</code>, update on iPhone via
+      TestFlight, or browse full release assets on
       <a href="https://github.com/notifdex/notifdex/releases" rel="noopener">GitHub Releases</a>.
     </p>
 
-    <article class="release-entry">
+    <div class="updates-filter-bar" aria-label="Filter updates by platform">
+      <div class="updates-filter-group" role="group" aria-label="Platform">
+        <button type="button" class="updates-filter-btn" data-updates-platform="all" aria-pressed="true">All</button>
+        <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
+        <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
+      </div>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 11 releases</span>
+    </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.3.0" rel="noopener">v0.3.0</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>November 28, 2026</span>
+      </div>
+      <h2>Interactive People Map, macOS onboarding checklist &amp; unified versioning</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Added an interactive concentric-ring <strong>People Map</strong> inside
+            <strong>People</strong> (with a <strong>List | Map</strong> toggle), placing you at the
+            center and positioning contacts by communication frequency across 7-day, 30-day, 90-day,
+            and 1-year windows, with zoom/pan, workspace color accents, hover details, and
+            <strong>Active</strong>, <strong>Gone quiet</strong>, <strong>Pinned</strong>, and
+            <strong>Follow-ups</strong> quick filters.
+          </li>
+          <li>
+            Added a <strong>Relationship activity</strong> card in the People inspector so you can
+            pin key contacts, manually override ring placement (clearly badged and resettable to
+            automatic activity), assign categories, or exclude contacts from the map.
+          </li>
+          <li>
+            Added a guided first-run <strong>Setup Checklist</strong> in Inbox covering Accessibility
+            access, app selection, optional iPhone forwarding, and first-capture verification —
+            auto-hidden once setup is complete and reopenable anytime from <strong>Docs</strong>.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="shared">
+        <h3>macOS &amp; iOS (Shared Core &amp; Sync)</h3>
+        <ul>
+          <li>
+            Unified macOS and iOS onto a single canonical release version (<code>0.3.0</code>) so
+            paired Mac and iPhone builds stay aligned across schema and sync upgrades.
+          </li>
+          <li>
+            Canonicalized phone-number titles (for example, compact <code>+15555550192</code> on Mac
+            vs. formatted <code>+1 (555) 555-0192</code> on iPhone) so dual-captured Apple Messages
+            alerts collapse into one Inbox item, propagate flag/read edits across twins, and count
+            once in relationship activity — including for previously captured alerts.
+          </li>
+          <li>
+            Upgraded local SQLite storage to schema v14 with private iCloud sync for relationship
+            pins, manual ring overrides, categories, and map exclusions.
+          </li>
+        </ul>
+      </div>
+    </article>
+
+    <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.2.3" rel="noopener">v0.2.3</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
         <span>November 28, 2026</span>
       </div>
       <h2>Reliable iCloud hide-rule resync &amp; searchable iOS Hide Rules</h2>
-      <ul>
-        <li>
-          Fixed a CloudKit sync rollback when re-applying existing contact identities, match rules,
-          workspaces, or note folders across Mac and iPhone, and added a one-time v2 sync cursor
-          reset so upgrading devices automatically pull existing hide rules and pre-v13 hidden alert
-          markers without uploading hidden alert text.
-        </li>
-        <li>
-          Hardened CloudKit snapshot delivery with full multi-page change fetching, explicit decode
-          error surfacing, and automatic compression for large snapshots, alongside a searchable
-          <strong>Hide Rules</strong> sheet in Notifdex for iPhone.
-        </li>
-      </ul>
+      <div class="release-platform-group" data-platform="shared">
+        <h3>macOS &amp; iOS (Shared Core &amp; Sync)</h3>
+        <ul>
+          <li>
+            Fixed a CloudKit sync rollback when re-applying existing contact identities, match rules,
+            workspaces, or note folders across Mac and iPhone, and added a one-time v2 sync cursor
+            reset so upgrading devices automatically pull existing hide rules and pre-v13 hidden alert
+            markers without uploading hidden alert text.
+          </li>
+          <li>
+            Hardened CloudKit snapshot delivery with full multi-page change fetching, explicit decode
+            error surfacing, and automatic compression for large snapshots.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Added a searchable <strong>Hide Rules</strong> sheet in Notifdex for iPhone to review,
+            pause, resume, or remove synced hide rules on the go.
+          </li>
+        </ul>
+      </div>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.2.2" rel="noopener">v0.2.2</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
         <span>November 27, 2026</span>
       </div>
       <h2>Synced hide rules &amp; database storage cleanup on Mac and iPhone</h2>
-      <ul>
-        <li>
-          Hide rules now sync automatically across macOS and Notifdex for iPhone — including
-          app-level (<strong>Hide all from App</strong>), title, and body/subject filters,
-          pause/resume, removal, and undo — alongside workspaces, contact identities, match rules,
-          relationship progress, and privacy-preserving individual hide/restore states.
-        </li>
-        <li>
-          Added <strong>Storage &amp; Cleanup</strong> settings on both macOS and iOS showing total
-          database and WAL footprint, category breakdown, notification count, and history date
-          range, with pre-confirmation retention cleanup (30, 90, 180 days, 1 year, or clear all)
-          and SQLite <code>VACUUM</code> compaction that preserves people, notes, workspaces, hide
-          rules, and protected alerts.
-        </li>
-      </ul>
+      <div class="release-platform-group" data-platform="shared">
+        <h3>macOS &amp; iOS (Shared Core &amp; Sync)</h3>
+        <ul>
+          <li>
+            Hide rules now sync automatically across macOS and Notifdex for iPhone — including
+            app-level (<strong>Hide all from App</strong>), title, and body/subject filters,
+            pause/resume, removal, and undo — alongside workspaces, contact identities, match rules,
+            relationship progress, and privacy-preserving individual hide/restore states.
+          </li>
+          <li>
+            Added <strong>Storage &amp; Cleanup</strong> settings on both macOS and iOS showing total
+            database and WAL footprint, category breakdown, notification count, and history date
+            range, with pre-confirmation retention cleanup (30, 90, 180 days, 1 year, or clear all)
+            and SQLite <code>VACUUM</code> compaction that preserves people, notes, workspaces, hide
+            rules, and protected alerts.
+          </li>
+        </ul>
+      </div>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.2.1" rel="noopener">v0.2.1</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
         <span>November 27, 2026</span>
       </div>
-      <h2>Standard Mac app reopen &amp; smoother post-sleep recovery</h2>
-      <ul>
-        <li>
-          Notifdex now opens straight into <strong>App Center</strong> from Applications, Spotlight,
-          or the Dock, stays in the Dock and Cmd-Tab when you close the window while capture keeps
-          running, and reliably reopens or restores the same window on Dock click or reopen.
-        </li>
-        <li>
-          Post-sleep Notification Center <strong>Recovery</strong> now waits until your Mac is
-          unlocked before running, retries transient post-wake Accessibility hiccups automatically,
-          and expands stacked alerts and overlay scroll lists much more reliably without manual
-          clicking.
-        </li>
-      </ul>
+      <h2>Standard Mac app reopen, unlock-aware recovery &amp; iOS welcome guide</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Notifdex now opens straight into <strong>App Center</strong> from Applications, Spotlight,
+            or the Dock, stays in the Dock and Cmd-Tab when you close the window while capture keeps
+            running, and reliably reopens or restores the same window on Dock click or reopen.
+          </li>
+          <li>
+            Post-sleep Notification Center <strong>Recovery</strong> now waits until your Mac is
+            unlocked before running, retries transient post-wake Accessibility hiccups automatically,
+            and expands stacked alerts and overlay scroll lists much more reliably without manual
+            clicking.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Added a first-run welcome guide and optional sample alerts in Notifdex for iPhone so new
+            TestFlight testers can explore Inbox, Today, People, and Notes immediately while wiring up
+            iOS Shortcuts capture.
+          </li>
+        </ul>
+      </div>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.2.0" rel="noopener">v0.2.0</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
         <span>November 27, 2026</span>
       </div>
-      <h2>Opt-in private iCloud sync with Notifdex for iPhone</h2>
-      <ul>
-        <li>
-          Added optional, opt-in private iCloud sync (<code>iCloud.com.notifdex.shared</code>)
-          between Notifdex for macOS and the new Notifdex iOS companion app, keeping Inbox triage,
-          flags, follow-ups, People, and Notes in sync across devices while keeping hidden/muted
-          Mac alerts strictly local.
-        </li>
-        <li>
-          Automatic bidirectional sync runs on local edits, app wake, periodic checks, and silent
-          CloudKit push notifications, with live Inbox updates and one-tap device revocation in
-          <strong>Recovery &rarr; iOS &amp; iCloud Sync</strong>.
-        </li>
-        <li>
-          Added cross-device duplicate collapsing so notifications captured both on iPhone and via
-          macOS forwarding appear once in Inbox with clear source labels, and triage actions stay
-          in sync across paired copies.
-        </li>
-        <li>
-          Added macOS iPhone-forwarding health diagnostics and recovery guidance when macOS drops
-          forwarded alerts for an iPhone-only app (see the <a href="/faq.html">FAQ</a>).
-        </li>
-      </ul>
+      <h2>Opt-in private iCloud sync &amp; Notifdex for iPhone (TestFlight)</h2>
+      <div class="release-platform-group" data-platform="shared">
+        <h3>macOS &amp; iOS (Shared Core &amp; Sync)</h3>
+        <ul>
+          <li>
+            Added optional, opt-in private iCloud sync (<code>iCloud.com.notifdex.shared</code>)
+            between Notifdex for macOS and the new Notifdex iOS companion app, keeping Inbox triage,
+            flags, follow-ups, People, and Notes in sync across devices while keeping hidden/muted
+            Mac alerts strictly local.
+          </li>
+          <li>
+            Automatic bidirectional sync runs on local edits, app wake, periodic checks, and silent
+            CloudKit push notifications, with live Inbox updates and one-tap device revocation in
+            <strong>Recovery &rarr; iOS &amp; iCloud Sync</strong>.
+          </li>
+          <li>
+            Added cross-device duplicate collapsing so notifications captured both on iPhone and via
+            macOS forwarding appear once in Inbox with clear source labels, and triage actions stay
+            in sync across paired copies.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Added macOS iPhone-forwarding health diagnostics and recovery guidance when macOS drops
+            forwarded alerts for an iPhone-only app (see the <a href="/faq.html">FAQ</a>).
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Launched the initial Notifdex iOS companion preview on TestFlight with direct iOS
+            Shortcuts notification capture and full Inbox, Today, People, and Notes tabs.
+          </li>
+        </ul>
+      </div>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.1.5" rel="noopener">v0.1.5</a>
+        <span class="platform-pill platform-macos">macOS</span>
         <span>November 25, 2026</span>
       </div>
       <h2>Custom apps in People handle pickers</h2>
@@ -163,9 +277,10 @@
       </ul>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.1.4" rel="noopener">v0.1.4</a>
+        <span class="platform-pill platform-macos">macOS</span>
         <span>November 25, 2026</span>
       </div>
       <h2>Contact cards &amp; smoother dragging across displays</h2>
@@ -189,9 +304,10 @@
       </ul>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.1.3" rel="noopener">v0.1.3</a>
+        <span class="platform-pill platform-macos">macOS</span>
         <span>November 25, 2026</span>
       </div>
       <h2>Open Apple Messages directly from Inbox</h2>
@@ -203,9 +319,10 @@
       </ul>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.1.2" rel="noopener">v0.1.2</a>
+        <span class="platform-pill platform-macos">macOS</span>
         <span>November 25, 2026</span>
       </div>
       <h2>Cleaner macOS 26 titlebar &amp; smooth multi-monitor dragging</h2>
@@ -222,9 +339,10 @@
       </ul>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.1.1" rel="noopener">v0.1.1</a>
+        <span class="platform-pill platform-macos">macOS</span>
         <span>November 24, 2026</span>
       </div>
       <h2>Cleaner Homebrew cask &amp; setup guide</h2>
@@ -240,9 +358,10 @@
       </ul>
     </article>
 
-    <article class="release-entry">
+    <article class="release-entry" data-platforms="macos">
       <div class="release-meta">
         <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.1.0" rel="noopener">v0.1.0</a>
+        <span class="platform-pill platform-macos">macOS</span>
         <span>November 24, 2026</span>
       </div>
       <h2>First signed, notarized macOS release &amp; Homebrew tap</h2>

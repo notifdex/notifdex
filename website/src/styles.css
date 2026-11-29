@@ -1117,8 +1117,9 @@ code {
 
 .release-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 10px;
   margin-bottom: 10px;
   font-size: 0.82rem;
   color: var(--ink-muted);
@@ -1142,6 +1143,108 @@ code {
   background: var(--ink);
   color: var(--paper);
   border-color: var(--ink);
+}
+
+.platform-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+}
+
+.platform-macos {
+  background: rgba(34, 87, 138, 0.11);
+  border-color: rgba(34, 87, 138, 0.22);
+  color: #1f4f7d;
+}
+
+.platform-ios {
+  background: rgba(42, 118, 86, 0.11);
+  border-color: rgba(42, 118, 86, 0.22);
+  color: #205f44;
+}
+
+html[data-theme="dark"] .platform-macos {
+  background: rgba(112, 168, 224, 0.16);
+  border-color: rgba(112, 168, 224, 0.30);
+  color: #9dc8f2;
+}
+
+html[data-theme="dark"] .platform-ios {
+  background: rgba(102, 186, 146, 0.16);
+  border-color: rgba(102, 186, 146, 0.30);
+  color: #93dbb8;
+}
+
+.updates-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.updates-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+}
+
+.updates-filter-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.updates-filter-btn:hover {
+  color: var(--ink);
+}
+
+.updates-filter-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.updates-filter-count {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.release-platform-group {
+  margin-top: 14px;
+}
+
+.release-platform-group h3 {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.release-entry[hidden],
+.release-platform-group[hidden] {
+  display: none;
 }
 
 .mt-24 { margin-top: 24px; }

@@ -3,15 +3,26 @@ import SwiftUI
 
 @MainActor
 struct UserGuideView: View {
+    var onShowSetupChecklist: (() -> Void)? = nil
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Notifdex guide")
-                        .font(.largeTitle.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Find notifications your Mac has shown, keep track of people, and follow up.")
-                        .foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Notifdex guide")
+                            .font(.largeTitle.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Find notifications your Mac has shown, keep track of people, and follow up.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let onShowSetupChecklist {
+                        Button("Show setup checklist") {
+                            onShowSetupChecklist()
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    }
                 }
 
                 topic("Get started", steps: [

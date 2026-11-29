@@ -22,7 +22,7 @@ let package = Package(
             name: "NotifdexCore",
             dependencies: ["CSQLite"],
             path: ".",
-            exclude: ["AGENTS.md", "LICENSE", "README.md", "Resources", "Sources/CSQLite", "Sources/NotifdexMac",
+            exclude: ["AGENTS.md", "LICENSE", "README.md", "VERSION", "Resources", "Sources/CSQLite", "Sources/NotifdexMac",
                       "Sources/NotifdexCapture", "Sources/NotifdexApp", "Tests", "contract-tests", "dist",
                       "infra", "ios", "spec", "tools", "docs", "website"],
             sources: [
@@ -36,6 +36,7 @@ let package = Package(
                 "Sources/NotifdexCore/Inbox.swift",
                 "Sources/NotifdexCore/InboxPresentation.swift",
                 "Sources/NotifdexCore/Observation.swift",
+                "Sources/NotifdexCore/OnboardingChecklist.swift",
                 "Sources/NotifdexCore/RelationshipNetwork.swift",
                 "Sources/NotifdexCore/RelationshipTemplate.swift",
                 "Sources/NotifdexCore/StorageManagement.swift",

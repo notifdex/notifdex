@@ -856,7 +856,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                         if model.mode == .notes {
                             notebook
                         } else if model.mode == .docs {
-                            UserGuideView()
+                            UserGuideView(onShowSetupChecklist: {
+                                appModel.reopenOnboarding()
+                                model.mode = .inbox
+                            })
                         } else if model.mode == .apps {
                             appsView()
                         } else if model.mode == .recovery {
@@ -1491,6 +1494,9 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
 
     private var feed: some View {
         VStack(spacing: 6) {
+            if model.mode == .inbox && appModel.shouldShowOnboardingChecklist {
+                OnboardingChecklistView(appModel: appModel, model: model, tokens: themeTokens)
+            }
             if model.mode == .today {
                 Text("Open follow-ups · earliest due first")
                     .font(.caption).foregroundStyle(.secondary)

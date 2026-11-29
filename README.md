@@ -90,6 +90,26 @@ Local source builds use ad-hoc signing (`codesign --sign -`). Rebuilding an ad-h
 changes its signature, so macOS may require removing and re-adding Notifdex in
 Accessibility settings after local rebuilds. Quit the installed app before replacing it.
 
+#### Developer FAQ: `/Applications/Notifdex.app` vs `dist/Notifdex.app` Accessibility conflicts
+
+Both the Homebrew/release build (`/Applications/Notifdex.app`) and local source builds
+(`dist/Notifdex.app`) share bundle identifier `com.notifdex.mac`, but use different code
+signatures:
+
+- `/Applications/Notifdex.app` is Developer ID–signed (Team ID `HNH4DY9A2T`), so signed
+  `brew upgrade --cask notifdex` updates preserve your Accessibility grant automatically.
+- `dist/Notifdex.app` (built without `NOTIFDEX_SIGNING_IDENTITY`) is ad-hoc signed and
+  pinned by exact binary hash (`cdhash`) in macOS TCC.
+
+If you switch between `/Applications/Notifdex.app` and `dist/Notifdex.app`, macOS
+**System Settings → Privacy & Security → Accessibility** may still point at the previous
+copy/signature. Remove (`-`) the stale **Notifdex** entry and add the copy you want to run,
+or reset the TCC entry in one command before launching:
+
+```bash
+tccutil reset Accessibility com.notifdex.mac
+```
+
 ### Settings, Inbox, and Recovery details
 
 The Apps tab has toggles for X, Messages, Discord, Slack, Gmail, LinkedIn, WhatsApp,

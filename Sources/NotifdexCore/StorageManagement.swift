@@ -163,17 +163,21 @@ public extension CaptureStore {
     }
 
     private func scalarInt64(_ sql: String, numbers: [Double] = []) throws -> Int64 {
-        let statement = try prepare(sql, numbers: numbers)
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { throw failure() }
-        return sqlite3_column_int64(statement, 0)
+        try withConnectionLock {
+            let statement = try prepare(sql, numbers: numbers)
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw failure() }
+            return sqlite3_column_int64(statement, 0)
+        }
     }
 
     private func scalarOptionalDouble(_ sql: String) throws -> Double? {
-        let statement = try prepare(sql)
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { throw failure() }
-        return sqlite3_column_type(statement, 0) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 0)
+        try withConnectionLock {
+            let statement = try prepare(sql)
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw failure() }
+            return sqlite3_column_type(statement, 0) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 0)
+        }
     }
 
     /// Calculates local storage footprint including SQLite main DB, WAL/SHM sidecars,

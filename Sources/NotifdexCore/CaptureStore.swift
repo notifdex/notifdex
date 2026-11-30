@@ -29,6 +29,7 @@ public struct AppCaptureSummary {
 /// Use one collector owner per database. SQLite transactions protect all durable writes.
 public final class CaptureStore {
     internal var database: OpaquePointer?
+    private let connectionLock = NSRecursiveLock()
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     public init(path: String) throws {
@@ -226,9 +227,11 @@ public final class CaptureStore {
 
     public func heartbeat(runID: String, at time: Double) throws {
         guard time.isFinite else { throw StoreError(description: "Invalid heartbeat timestamp") }
-        try execute("UPDATE capture_runs SET heartbeat_at = max(heartbeat_at, ?) WHERE id = ? AND ended_at IS NULL",
-                    numbersFirst: [time], strings: [runID])
-        guard sqlite3_changes(database) == 1 else { throw StoreError(description: "Unknown or ended capture run") }
+        try withConnectionLock {
+            try execute("UPDATE capture_runs SET heartbeat_at = max(heartbeat_at, ?) WHERE id = ? AND ended_at IS NULL",
+                        numbersFirst: [time], strings: [runID])
+            guard sqlite3_changes(database) == 1 else { throw StoreError(description: "Unknown or ended capture run") }
+        }
     }
 
     public func openGap(runID: String, reason: String, at time: Double) throws {
@@ -258,9 +261,11 @@ public final class CaptureStore {
 
     public func finishRun(runID: String, at time: Double) throws {
         guard time.isFinite else { throw StoreError(description: "Invalid finish timestamp") }
-        try execute("UPDATE capture_runs SET ended_at = max(started_at, ?) WHERE id = ? AND ended_at IS NULL",
-                    numbersFirst: [time], strings: [runID])
-        guard sqlite3_changes(database) == 1 else { throw StoreError(description: "Unknown or already finished capture run") }
+        try withConnectionLock {
+            try execute("UPDATE capture_runs SET ended_at = max(started_at, ?) WHERE id = ? AND ended_at IS NULL",
+                        numbersFirst: [time], strings: [runID])
+            guard sqlite3_changes(database) == 1 else { throw StoreError(description: "Unknown or already finished capture run") }
+        }
     }
 
     public func observationCount() throws -> Int { try scalar("SELECT count(*) FROM observations") }
@@ -270,47 +275,53 @@ public final class CaptureStore {
     }
 
     public func sourceIDs() throws -> [String] {
-        let statement = try prepare("SELECT DISTINCT source_id FROM observations ORDER BY source_id")
-        defer { sqlite3_finalize(statement) }
-        var result: [String] = []
-        var status = sqlite3_step(statement)
-        while status == SQLITE_ROW {
-            result.append(columnString(statement, 0))
-            status = sqlite3_step(statement)
+        try withConnectionLock {
+            let statement = try prepare("SELECT DISTINCT source_id FROM observations ORDER BY source_id")
+            defer { sqlite3_finalize(statement) }
+            var result: [String] = []
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                result.append(columnString(statement, 0))
+                status = sqlite3_step(statement)
+            }
+            guard status == SQLITE_DONE else { throw failure() }
+            return result
         }
-        guard status == SQLITE_DONE else { throw failure() }
-        return result
     }
 
     public func recentObservations(limit: Int = 50) throws -> [StoredObservation] {
-        let statement = try prepare("SELECT id, app_label, title, body, captured_at FROM observations ORDER BY id DESC LIMIT ?",
-                                    numbers: [Double(max(1, min(limit, 200)))])
-        defer { sqlite3_finalize(statement) }
-        var result: [StoredObservation] = []
-        var status = sqlite3_step(statement)
-        while status == SQLITE_ROW {
-            result.append(StoredObservation(id: sqlite3_column_int64(statement, 0),
-                          appLabel: columnString(statement, 1), title: columnString(statement, 2),
-                          body: columnString(statement, 3), capturedAt: sqlite3_column_double(statement, 4)))
-            status = sqlite3_step(statement)
+        try withConnectionLock {
+            let statement = try prepare("SELECT id, app_label, title, body, captured_at FROM observations ORDER BY id DESC LIMIT ?",
+                                        numbers: [Double(max(1, min(limit, 200)))])
+            defer { sqlite3_finalize(statement) }
+            var result: [StoredObservation] = []
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                result.append(StoredObservation(id: sqlite3_column_int64(statement, 0),
+                              appLabel: columnString(statement, 1), title: columnString(statement, 2),
+                              body: columnString(statement, 3), capturedAt: sqlite3_column_double(statement, 4)))
+                status = sqlite3_step(statement)
+            }
+            guard status == SQLITE_DONE else { throw failure() }
+            return result
         }
-        guard status == SQLITE_DONE else { throw failure() }
-        return result
     }
 
     public func appSummaries() throws -> [AppCaptureSummary] {
-        let statement = try prepare("SELECT app_label, count(*), max(captured_at) FROM observations GROUP BY app_label ORDER BY app_label")
-        defer { sqlite3_finalize(statement) }
-        var result: [AppCaptureSummary] = []
-        var status = sqlite3_step(statement)
-        while status == SQLITE_ROW {
-            result.append(AppCaptureSummary(appLabel: columnString(statement, 0),
-                          count: Int(sqlite3_column_int64(statement, 1)),
-                          lastCapturedAt: sqlite3_column_double(statement, 2)))
-            status = sqlite3_step(statement)
+        try withConnectionLock {
+            let statement = try prepare("SELECT app_label, count(*), max(captured_at) FROM observations GROUP BY app_label ORDER BY app_label")
+            defer { sqlite3_finalize(statement) }
+            var result: [AppCaptureSummary] = []
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                result.append(AppCaptureSummary(appLabel: columnString(statement, 0),
+                              count: Int(sqlite3_column_int64(statement, 1)),
+                              lastCapturedAt: sqlite3_column_double(statement, 2)))
+                status = sqlite3_step(statement)
+            }
+            guard status == SQLITE_DONE else { throw failure() }
+            return result
         }
-        guard status == SQLITE_DONE else { throw failure() }
-        return result
     }
 
     internal func columnString(_ statement: OpaquePointer, _ column: Int32) -> String {
@@ -326,15 +337,26 @@ public final class CaptureStore {
         return String(decoding: bytes, as: UTF8.self)
     }
 
+    /// Serializes multi-statement transactions and direct SQLite handle operations on this
+    /// connection across threads. `SQLITE_OPEN_FULLMUTEX` protects individual C API calls,
+    /// not multi-statement `BEGIN IMMEDIATE ... COMMIT` sequences.
+    internal func withConnectionLock<T>(_ operation: () throws -> T) rethrows -> T {
+        connectionLock.lock()
+        defer { connectionLock.unlock() }
+        return try operation()
+    }
+
     internal func transaction<T>(_ operation: () throws -> T) throws -> T {
-        try execute("BEGIN IMMEDIATE")
-        do {
-            let result = try operation()
-            try execute("COMMIT")
-            return result
-        } catch {
-            try? execute("ROLLBACK")
-            throw error
+        try withConnectionLock {
+            try execute("BEGIN IMMEDIATE")
+            do {
+                let result = try operation()
+                try execute("COMMIT")
+                return result
+            } catch {
+                try? execute("ROLLBACK")
+                throw error
+            }
         }
     }
 
@@ -384,21 +406,25 @@ public final class CaptureStore {
 
     internal func execute(_ sql: String, numbersFirst: [Double] = [],
                          strings: [String?] = [], numbers: [Double] = []) throws {
-        // sqlite3_exec handles the multi-statement initial schema only.
-        if strings.isEmpty && numbersFirst.isEmpty && numbers.isEmpty {
-            guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw failure() }
-            return
+        try withConnectionLock {
+            // sqlite3_exec handles the multi-statement initial schema only.
+            if strings.isEmpty && numbersFirst.isEmpty && numbers.isEmpty {
+                guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw failure() }
+                return
+            }
+            let statement = try prepare(sql, numbersFirst: numbersFirst, strings: strings, numbers: numbers)
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw failure() }
         }
-        let statement = try prepare(sql, numbersFirst: numbersFirst, strings: strings, numbers: numbers)
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_DONE else { throw failure() }
     }
 
     internal func scalar(_ sql: String, strings: [String?] = []) throws -> Int {
-        let statement = try prepare(sql, strings: strings)
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { throw failure() }
-        return Int(sqlite3_column_int64(statement, 0))
+        try withConnectionLock {
+            let statement = try prepare(sql, strings: strings)
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw failure() }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
     }
 }
 
@@ -1170,16 +1196,18 @@ public extension CaptureStore {
 
     internal func readRows<T>(_ sql: String, strings: [String?] = [], numbers: [Double] = [],
                              map: (OpaquePointer) -> T) throws -> [T] {
-        let statement = try prepare(sql, strings: strings, numbers: numbers)
-        defer { sqlite3_finalize(statement) }
-        var rows: [T] = []
-        var status = sqlite3_step(statement)
-        while status == SQLITE_ROW {
-            rows.append(map(statement))
-            status = sqlite3_step(statement)
+        try withConnectionLock {
+            let statement = try prepare(sql, strings: strings, numbers: numbers)
+            defer { sqlite3_finalize(statement) }
+            var rows: [T] = []
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                rows.append(map(statement))
+                status = sqlite3_step(statement)
+            }
+            guard status == SQLITE_DONE else { throw failure() }
+            return rows
         }
-        guard status == SQLITE_DONE else { throw failure() }
-        return rows
     }
 }
 

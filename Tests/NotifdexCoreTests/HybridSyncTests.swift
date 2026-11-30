@@ -582,6 +582,42 @@ final class HybridSyncTests: XCTestCase {
         await macEngine.stop()
     }
 
+    func testConcurrentDirectCapturesAndSyncTransactionsSerializeWithoutNestedTransactionError() async throws {
+        let iosStore = try makeStore(named: "ios-concurrent")
+        let transport = InMemorySyncTransport()
+        let iosID = "iphone-17"
+        try iosStore.pairDevice(deviceID: iosID, displayName: "iPhone", platform: .iphone, at: 100)
+        let iosCoordinator = HybridSyncCoordinator(store: iosStore, transport: transport)
+
+        // Drive concurrent writes (recordDirectObservation) and sync transactions (syncNow)
+        // against the same CaptureStore instance to ensure SQLite transactions serialize
+        // rather than failing with "cannot start a transaction within a transaction".
+        let captureCount = 30
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for i in 1...captureCount {
+                    _ = try iosStore.recordDirectObservation(
+                        sourceID: "\(iosID):ios_shortcuts",
+                        originDeviceID: iosID,
+                        appLabel: "Gmail",
+                        title: "Concurrent Sender \(i)",
+                        body: "Concurrent Body \(i)",
+                        capturedAt: Double(300 + i)
+                    )
+                }
+            }
+            group.addTask {
+                for i in 1...captureCount {
+                    _ = try await iosCoordinator.syncNow(localDeviceID: iosID, at: Double(400 + i))
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        let finalCount = try iosStore.observationCount()
+        XCTAssertEqual(finalCount, captureCount)
+    }
+
     func testWorkflowUnflagOnMacOverridesOlderFlagOnIPhoneViaAutoVersionBump() async throws {
         let macStore = try makeStore(named: "mac-unflag")
         let iosStore = try makeStore(named: "ios-unflag")

@@ -38,6 +38,7 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
             if path.is_file() and path.suffix in text_suffixes
         )
         self.assertIsNone(re.search(r"\brolodex\b", combined, re.IGNORECASE))
+        self.assertIsNone(re.search(r"@gmail\.com\b", combined, re.IGNORECASE))
 
         self.assertTrue((src_dir / "app-icon.png").is_file())
         self.assertTrue((src_dir / "favicon.png").is_file())
@@ -48,6 +49,7 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn("https://github.com/notifdex/notifdex#run-the-menu-bar-app", index_html)
         self.assertIn("https://github.com/notifdex/notifdex/issues", index_html)
         self.assertIn('href="/privacy.html"', index_html)
+        self.assertIn('href="mailto:support@notifdex.com"', index_html)
 
         styles_css = (src_dir / "styles.css").read_text(encoding="utf-8")
         self.assertIn("scroll-margin-top:", styles_css)
@@ -66,12 +68,18 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
             "Off by default",
             "Hidden",
             "One-tap revocation",
+            'href="mailto:support@notifdex.com"',
+            'href="mailto:hello@notifdex.com"',
         ):
             self.assertIn(required, privacy_html)
 
         faq_html = (src_dir / "faq.html").read_text(encoding="utf-8")
         self.assertIn("iOS companion", faq_html)
         self.assertIn("iCloud.com.notifdex.shared", faq_html)
+        self.assertIn('href="mailto:support@notifdex.com"', faq_html)
+
+        updates_html = (src_dir / "updates.html").read_text(encoding="utf-8")
+        self.assertIn('href="mailto:support@notifdex.com"', updates_html)
 
     def test_opentofu_versions_lockfile_and_r2_backend_contract(self):
         version_pin = (INFRA / ".opentofu-version").read_text(encoding="utf-8").strip()

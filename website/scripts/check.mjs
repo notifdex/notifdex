@@ -52,6 +52,14 @@ if (failures.length === 0) {
   const publicBundle = `${indexHtml}\n${updatesHtml}\n${faqHtml}\n${privacyHtml}\n${notFoundHtml}\n${appJs}`;
   assert(!/\brolodex\b/i.test(publicBundle), "Public website must not use the term 'Rolodex' (see issue #38)");
 
+  // Public contact info compliance (#109): use @notifdex.com aliases and never expose @gmail.com addresses.
+  assert(!/@gmail\.com\b/i.test(publicBundle), "Public website must not contain hardcoded @gmail.com addresses (see issue #109)");
+  assert(indexHtml.includes('href="mailto:support@notifdex.com"'), "index.html missing mailto:support@notifdex.com link");
+  assert(updatesHtml.includes('href="mailto:support@notifdex.com"'), "updates.html missing mailto:support@notifdex.com link");
+  assert(faqHtml.includes('href="mailto:support@notifdex.com"'), "faq.html missing mailto:support@notifdex.com link");
+  assert(privacyHtml.includes('href="mailto:support@notifdex.com"'), "privacy.html missing mailto:support@notifdex.com link");
+  assert(privacyHtml.includes('href="mailto:hello@notifdex.com"'), "privacy.html missing mailto:hello@notifdex.com link");
+
   // Canonical host, bundled icon, and required links (#57)
   assert(indexHtml.includes('rel="canonical" href="https://notifdex.com/"'), "index.html missing canonical link for https://notifdex.com/");
   assert(updatesHtml.includes('rel="canonical" href="https://notifdex.com/updates.html"'), "updates.html missing canonical link");

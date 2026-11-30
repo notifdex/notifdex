@@ -63,7 +63,7 @@ public extension CaptureStore {
             body: cleanBody
         )
 
-        return try transaction {
+        return try transaction(operation: "record_direct_observation") {
             if dedupWindowSeconds > 0 {
                 let existing = try readRows("""
                     SELECT o.id, coalesce(l.sync_uuid, '')
@@ -540,7 +540,7 @@ public extension CaptureStore {
             throw StoreError(description: "Device \(deviceID) is not paired for sync.")
         }
 
-        return try transaction {
+        return try transaction(operation: "sync_push_batch") {
             let app = Self.appCategory
             let hiddenClause = """
                 (EXISTS (SELECT 1 FROM hidden_observations h WHERE h.observation_id = o.id)
@@ -902,7 +902,7 @@ public extension CaptureStore {
             throw StoreError(description: "Device \(localDeviceID) is not paired for sync.")
         }
 
-        return try transaction {
+        return try transaction(operation: "sync_pull_batch") {
             // 1. Merge incoming tombstones monotonically (max deleted_at wins).
             var appliedTombstones = 0
             for t in batch.tombstones {

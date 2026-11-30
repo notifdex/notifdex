@@ -30,6 +30,7 @@ public final class NotificationStore: @unchecked Sendable {
             sqlite3_busy_timeout(db, 3000)
             try execute("PRAGMA foreign_keys = ON")
             try execute("PRAGMA journal_mode = WAL")
+            Self.applyBackgroundFriendlyProtection(toDatabaseAt: databaseURL)
             try execute("PRAGMA synchronous = NORMAL")
             try migrateIfNeeded()
         } catch {
@@ -51,6 +52,23 @@ public final class NotificationStore: @unchecked Sendable {
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
             ofItemAtPath: url.path
         )
+        #endif
+    }
+
+    private static func applyBackgroundFriendlyProtection(toDatabaseAt databaseURL: URL) {
+        #if os(iOS)
+        let paths = [
+            databaseURL.deletingLastPathComponent().path,
+            databaseURL.path,
+            databaseURL.path + "-wal",
+            databaseURL.path + "-shm"
+        ]
+        for path in paths where FileManager.default.fileExists(atPath: path) {
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: path
+            )
+        }
         #endif
     }
 

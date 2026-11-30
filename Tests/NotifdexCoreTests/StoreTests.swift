@@ -298,4 +298,66 @@ final class StoreTests: XCTestCase {
         XCTAssertThrowsError(try store.addIdentity(person: sam, platform: "X", identifier: "@"))
         XCTAssertThrowsError(try store.addIdentity(person: sam, platform: "X", identifier: "   "))
     }
+
+    func testStoreErrorBridgesLocalizedDescriptionAndPreservesSQLiteDiagnosticsWithoutLeakingPayload() throws {
+        let genericError: Error = StoreError(description: "database is locked")
+        XCTAssertTrue(
+            genericError.localizedDescription.contains("database is locked"),
+            "StoreError must bridge its description through LocalizedError instead of StoreError error 1; got: \(genericError.localizedDescription)"
+        )
+        XCTAssertFalse(genericError.localizedDescription.contains("StoreError error 1"))
+
+        let store = try CaptureStore(path: path)
+        try store.execute("PRAGMA query_only = ON")
+
+        let secretTitle = "Private Sender Token 9942"
+        let secretBody = "Confidential OTP 881234"
+        do {
+            _ = try store.recordDirectObservation(
+                sourceID: "iphone-1:ios_shortcuts",
+                originDeviceID: "iphone-1",
+                appLabel: "Messages",
+                title: secretTitle,
+                subtitle: "",
+                body: secretBody,
+                capturedAt: 1_764_200_000
+            )
+            XCTFail("Expected readonly SQLite write to throw StoreError")
+        } catch let error as StoreError {
+            XCTAssertEqual(error.sqliteCode, SQLITE_READONLY)
+            XCTAssertEqual(error.operation, "record_direct_observation:begin_transaction:exec")
+            let bridged = (error as NSError).localizedDescription
+            XCTAssertFalse(bridged.contains("StoreError error 1"), "Unexpected generic bridged error: \(bridged)")
+            XCTAssertTrue(bridged.lowercased().contains("readonly"), "Expected underlying SQLite cause in: \(bridged)")
+            XCTAssertTrue(bridged.contains("record_direct_observation"), "Expected operation context in: \(bridged)")
+            XCTAssertTrue(bridged.contains("sqlite \(SQLITE_READONLY)"), "Expected SQLite code in: \(bridged)")
+            XCTAssertFalse(bridged.contains(secretTitle), "Error message must not leak notification title")
+            XCTAssertFalse(bridged.contains(secretBody), "Error message must not leak notification body")
+        }
+
+        // Recover and verify retries persist once without duplicates.
+        try store.execute("PRAGMA query_only = OFF")
+        let first = try store.recordDirectObservation(
+            sourceID: "iphone-1:ios_shortcuts",
+            originDeviceID: "iphone-1",
+            appLabel: "Messages",
+            title: secretTitle,
+            subtitle: "",
+            body: secretBody,
+            capturedAt: 1_764_200_000
+        )
+        let retry = try store.recordDirectObservation(
+            sourceID: "iphone-1:ios_shortcuts",
+            originDeviceID: "iphone-1",
+            appLabel: "Messages",
+            title: secretTitle,
+            subtitle: "",
+            body: secretBody,
+            capturedAt: 1_764_200_005
+        )
+        XCTAssertTrue(first.inserted)
+        XCTAssertFalse(retry.inserted)
+        XCTAssertEqual(first.observationID, retry.observationID)
+        XCTAssertEqual(try store.observationCount(), 1)
+    }
 }

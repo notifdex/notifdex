@@ -38,7 +38,10 @@ Each Cloudflare setting has **one owner** to prevent drift and duplicate managem
 | Zone TLS settings (`ssl = strict`, `always_use_https`, `automatic_https_rewrites`, `min_tls_version = 1.2`, optional HSTS) | OpenTofu (`cloudflare_zone_setting.*`) | Leave `enable_hsts = false` until certificate issuance and redirects are verified externally. |
 | Optional account-level Bulk Redirect (`notifdex.pages.dev` → `https://notifdex.com`) | Manual (optional) | Not required for SEO because `website/src/_headers` sets `X-Robots-Tag: noindex, nofollow` on `notifdex.pages.dev`. Keep any account-level Bulk Redirect scoped tightly so Inference Exchange hostnames are unaffected. |
 | Optional Cloudflare Access policy on preview URLs | Manual (optional) | Public PR previews are fine for this open-source marketing site; enable Access under **Pages → Settings → General → Access policy** if private previews are ever needed. |
-| Optional paid add-ons (Cloudflare Stream, Email Routing / Email Service) | Out of scope at launch | Not enabled. Launch uses static screenshots/interactive preview and GitHub Issues for support. |
+| Email Routing settings, MX/SPF DNS, destination address, alias forwarding rules & disabled catch-all | OpenTofu (`email_routing.tf`) | Managed when `enable_email_routing = true` (enabled in CI `plan`/`apply`). Explicit rules forward `support@notifdex.com` and `hello@notifdex.com`; catch-all is disabled (`enabled = false`, SMTP `550` bounce). |
+| DMARC TXT record (`_dmarc.notifdex.com`) | OpenTofu (`cloudflare_dns_record.dmarc`) | Monitor-only `v=DMARC1; p=none;` policy (`ttl = 1`, `proxied = false`). Do **not** add a second apex SPF record; `cloudflare_email_routing_dns.apex` owns Cloudflare's apex SPF record. |
+| Email Routing destination mailbox verification & Gmail outbound "Send mail as" | Manual (one-time) | Clicking Cloudflare's destination verification email, creating a Google App Password, configuring Gmail "Send mail as", and updating App Store Connect contact fields cannot be automated via OpenTofu. |
+| Optional paid add-ons (Cloudflare Stream) | Out of scope | Not enabled. The site uses static screenshots and an interactive preview. |
 
 ## 1. Bootstrap remote state in Cloudflare R2
 
@@ -69,11 +72,11 @@ OpenTofu >= 1.10 uses `use_lockfile = true` to create `cloudflare/terraform.tfst
 Never use Global API Keys or Inference Exchange tokens. Create **two** scoped Cloudflare API tokens:
 
 1. **`notifdex-tofu-plan` (read-only — used for PR/manual plan checks):**
-   - Account (`Qzyu999`): `Cloudflare Pages: Read`
-   - Zone (`notifdex.com` ONLY): `Zone: Read`, `Zone Settings: Read`, `DNS: Read`, `Dynamic URL Redirects: Read` (shown as `Single Redirect: Read` in some dashboard views)
+   - Account (`Qzyu999`): `Cloudflare Pages: Read`, `Email Routing Addresses: Read`
+   - Zone (`notifdex.com` ONLY): `Zone: Read`, `Zone Settings: Read`, `DNS: Read`, `Dynamic URL Redirects: Read` (shown as `Single Redirect: Read` in some dashboard views), `Email Routing Rules: Read`
 2. **`notifdex-tofu-apply` (read/write — restricted to the protected GitHub `cloudflare-prod` environment):**
-   - Account (`Qzyu999`): `Cloudflare Pages: Edit`
-   - Zone (`notifdex.com` ONLY): `Zone: Read`, `Zone Settings: Edit`, `DNS: Edit`, `Dynamic URL Redirects: Edit` (shown as `Single Redirect: Edit` in some dashboard views)
+   - Account (`Qzyu999`): `Cloudflare Pages: Edit`, `Email Routing Addresses: Edit`
+   - Zone (`notifdex.com` ONLY): `Zone: Read`, `Zone Settings: Edit`, `DNS: Edit`, `Dynamic URL Redirects: Edit` (shown as `Single Redirect: Edit` in some dashboard views), `Email Routing Rules: Edit`
 
 ### Token rotation
 
@@ -132,10 +135,41 @@ Infrastructure workflows live in [`.github/workflows/cloudflare-infra.yml`](../.
   - `TF_STATE_R2_BUCKET` (e.g. `notifdex-tfstate`)
   - `TF_STATE_R2_KEY` (e.g. `cloudflare/terraform.tfstate`)
 - **Environment Secrets:**
-  - `cloudflare-plan` environment: `CLOUDFLARE_PLAN_API_TOKEN`, `R2_STATE_ACCESS_KEY_ID`, `R2_STATE_SECRET_ACCESS_KEY`
-  - `cloudflare-prod` environment (protected, manual approval): `CLOUDFLARE_APPLY_API_TOKEN`, `R2_STATE_ACCESS_KEY_ID`, `R2_STATE_SECRET_ACCESS_KEY`
+  - `cloudflare-plan` environment: `CLOUDFLARE_PLAN_API_TOKEN`, `EMAIL_ROUTING_DESTINATION`, `R2_STATE_ACCESS_KEY_ID`, `R2_STATE_SECRET_ACCESS_KEY`
+  - `cloudflare-prod` environment (protected, manual approval): `CLOUDFLARE_APPLY_API_TOKEN`, `EMAIL_ROUTING_DESTINATION`, `R2_STATE_ACCESS_KEY_ID`, `R2_STATE_SECRET_ACCESS_KEY`
 
-## 5. Drift, emergency edits, and rollbacks
+## 5. Email Routing (`@notifdex.com`)
+
+Inbound email forwarding for `notifdex.com` is defined in [`email_routing.tf`](email_routing.tf) and controlled by `enable_email_routing` (default `false` for unprivileged local validations; set to `"true"` in GitHub Actions `plan` and `apply` jobs).
+
+### Public aliases & unknown-recipient behavior
+- **Forwarded aliases (`email_routing_aliases`):** `support@notifdex.com` (support, privacy, and security) and `hello@notifdex.com` (general contact).
+- **Unknown recipients:** `cloudflare_email_routing_catch_all.disabled` explicitly keeps the catch-all rule disabled (`enabled = false`) so messages to unknown `@notifdex.com` recipients receive an SMTP `550` bounce instead of being silently forwarded or dropped.
+
+### Privacy & state handling
+- `email_routing_destination` is marked `sensitive = true` and is never exported in `outputs.tf` or committed to Git. This redacts the private destination address from OpenTofu CLI plans and GitHub Actions logs.
+- OpenTofu still records the destination address inside the remote state file in the private R2 bucket (`notifdex-tfstate`). Keep that R2 bucket private, restrict R2 token access, and never commit `.tfstate` or state backups.
+
+### DMARC & SPF policy
+- **DMARC (`_dmarc.notifdex.com`):** Published as `v=DMARC1; p=none;` (`ttl = 1`, `proxied = false`). Outbound replies sent via Gmail "Send mail as" through `smtp.gmail.com` are DKIM-signed by Google's domain rather than `notifdex.com`, so setting `p=quarantine` or `p=reject` would cause receiving servers to quarantine or reject replies. Only tighten DMARC after migrating outbound mail to a dedicated authenticated SMTP provider with `notifdex.com` DKIM signing.
+- **Single apex SPF record:** Do **not** add a second apex SPF `TXT` record. `cloudflare_email_routing_dns.apex` already manages Cloudflare's apex SPF record (`v=spf1 include:_spf.mx.cloudflare.net ~all`), and publishing multiple SPF records on the apex causes SPF `permerror` failures.
+
+### Unavoidable manual steps (after `apply`)
+1. **Verify the destination address in Cloudflare:** After the first `apply` creates `cloudflare_email_routing_address.destination`, Cloudflare sends a verification email to the private inbox. Open that email and click **Verify email address**; forwarding rules will not deliver mail until the destination is verified.
+2. **Configure Gmail "Send mail as" for outbound replies:**
+   - Enable 2-Step Verification on the Google account and generate a dedicated **Google App Password** (e.g., named `Notifdex Gmail SMTP`).
+   - In Gmail → **Settings → See all settings → Accounts and Import → Send mail as → Add another email address**:
+     - Add `support@notifdex.com` (uncheck *Treat as an alias* if you want replies handled cleanly, or follow Gmail's prompt) using SMTP server `smtp.gmail.com`, port `587`, TLS, with your full Google account username and the App Password. Complete Gmail's confirmation email forwarded through Cloudflare Email Routing.
+     - Repeat for `hello@notifdex.com`.
+     - Set `support@notifdex.com` as the default "Send mail as" address and enable **"Reply from the same address the message was sent to"**.
+3. **Update App Store Connect:** Once inbound delivery and outbound replies are verified, update support/contact metadata in App Store Connect to match the public `@notifdex.com` contact addresses.
+
+### Adding or removing aliases
+1. Update the default set in `email_routing_aliases` in [`variables.tf`](variables.tf) (lowercase local-parts without `@notifdex.com`).
+2. Open a PR so unprivileged `validate` and contract tests run, merge to `main`, run the manual `plan` workflow to inspect the rule diff, and apply via the protected `cloudflare-prod` workflow.
+3. If adding a new alias that should also send outbound replies, add it to Gmail's **Send mail as** settings after `apply`.
+
+## 6. Drift, emergency edits, and rollbacks
 
 ### Dashboard drift or emergency edits
 - If an urgent fix must be made in the Cloudflare Dashboard during an incident, log the exact change in an issue immediately.
@@ -148,7 +182,7 @@ Infrastructure workflows live in [`.github/workflows/cloudflare-infra.yml`](../.
 ### Infrastructure rollback
 - Revert the offending commit in `infra/cloudflare/` via PR to `main`, run the manual `plan` workflow to inspect the exact diff, and apply the reviewed rollback plan through the `cloudflare-prod` environment.
 
-## 6. External post-launch verification checklist
+## 7. External post-launch verification checklist
 
 Run from outside any local proxy/VPN after rollout:
 
@@ -169,4 +203,17 @@ echo | openssl s_client -servername notifdex.com -connect notifdex.com:443 2>/de
 # 5. Production pages.dev and PR preview URLs send X-Robots-Tag: noindex
 curl -sSI https://notifdex.pages.dev/ | grep -i 'x-robots-tag'
 curl -sSI https://<preview-hash>.notifdex.pages.dev/ | grep -i 'x-robots-tag'
+
+# 6. Email Routing MX, single apex SPF TXT, and DMARC TXT records
+dig +short MX notifdex.com
+# Expected: Cloudflare Email Routing route1/route2/route3.mx.cloudflare.net records
+dig +short TXT notifdex.com
+# Expected: exactly one SPF record ("v=spf1 include:_spf.mx.cloudflare.net ~all")
+dig +short TXT _dmarc.notifdex.com
+# Expected: "v=DMARC1; p=none;"
 ```
+
+### Live email delivery & bounce verification
+1. From an **unrelated external inbox**, send a test message to `support@notifdex.com` and another to `hello@notifdex.com`, and confirm both arrive in the private destination inbox.
+2. From the external inbox, send a test message to a nonexistent address (for example `nonexistent-check@notifdex.com`) and confirm it bounces with an SMTP `550` error (verifying catch-all is disabled).
+3. Re-run checks #1 and #3 above to confirm `https://notifdex.com/` and the `www` 301 redirect remain completely intact.

@@ -75,3 +75,35 @@ variable "enable_hsts" {
   type        = bool
   default     = false
 }
+
+variable "enable_email_routing" {
+  description = "Whether to manage Cloudflare Email Routing, forwarding rules, disabled catch-all, and the _dmarc TXT record for the canonical domain. Defaults to false so unprivileged local validations without a destination secret still succeed."
+  type        = bool
+  default     = false
+}
+
+variable "email_routing_destination" {
+  description = "Private destination email address that receives forwarded mail for email_routing_aliases. Supply via TF_VAR_email_routing_destination or GitHub Environment secret EMAIL_ROUTING_DESTINATION; never commit to Git."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = !var.enable_email_routing || can(regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$", var.email_routing_destination))
+    error_message = "email_routing_destination must be a valid email address when enable_email_routing is true."
+  }
+}
+
+variable "email_routing_aliases" {
+  description = "Lowercase local-parts (without @domain) on canonical_domain to forward to email_routing_destination."
+  type        = set(string)
+  default     = ["support", "hello"]
+
+  validation {
+    condition = alltrue([
+      for alias in var.email_routing_aliases :
+      can(regex("^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$", alias))
+    ])
+    error_message = "email_routing_aliases entries must be lowercase local-parts (without @domain), starting and ending with an alphanumeric character."
+  }
+}

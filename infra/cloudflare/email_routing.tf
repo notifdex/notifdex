@@ -14,12 +14,12 @@ resource "cloudflare_email_routing_settings" "zone" {
 
 # Provisions Cloudflare's required MX records and single apex SPF TXT record
 # (v=spf1 include:_spf.mx.cloudflare.net ~all). Do not add a second apex SPF
-# TXT record elsewhere in this zone.
+# TXT record elsewhere in this zone. Omit `name` when targeting the zone apex:
+# Cloudflare's Email Routing DNS API only accepts `name` for subdomains.
 resource "cloudflare_email_routing_dns" "apex" {
   count = var.enable_email_routing ? 1 : 0
 
   zone_id = var.zone_id
-  name    = var.canonical_domain
 
   depends_on = [cloudflare_email_routing_settings.zone]
 }
@@ -95,5 +95,5 @@ resource "cloudflare_dns_record" "dmarc" {
   content = "v=DMARC1; p=none;"
   ttl     = 1
   proxied = false
-  comment = "Managed by OpenTofu (infra/cloudflare): DMARC monitor-only policy (p=none) compatible with Gmail smtp.gmail.com Send mail as"
+  comment = "Managed by OpenTofu (infra/cloudflare): monitor-only DMARC (p=none) for Gmail Send mail as"
 }

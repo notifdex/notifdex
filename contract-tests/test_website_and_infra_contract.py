@@ -158,6 +158,31 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         ):
             self.assertIn(required_snippet, email_tf)
 
+        # Cloudflare's POST /zones/{zone_id}/email/routing/dns rejects `name` for the zone apex
+        # (422 code 2007: must be a subdomain); omit `name` when targeting the apex.
+        dns_block_match = re.search(
+            r'resource "cloudflare_email_routing_dns" "apex" \{(.*?)\n\}',
+            email_tf,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(dns_block_match)
+        self.assertNotIn("name", dns_block_match.group(1))
+
+        # Cloudflare DNS record comments must be <= 100 characters (400 code 9313).
+        dmarc_block_match = re.search(
+            r'resource "cloudflare_dns_record" "dmarc" \{(.*?)\n\}',
+            email_tf,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(dmarc_block_match)
+        dmarc_comment_match = re.search(r'comment\s*=\s*"([^"]*)"', dmarc_block_match.group(1))
+        self.assertIsNotNone(dmarc_comment_match)
+        self.assertLessEqual(
+            len(dmarc_comment_match.group(1)),
+            100,
+            msg=f"DMARC DNS record comment exceeds 100 chars ({len(dmarc_comment_match.group(1))})",
+        )
+
         variables_tf = (INFRA / "variables.tf").read_text(encoding="utf-8")
         for required_var in (
             'variable "enable_email_routing"',

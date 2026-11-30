@@ -1,4 +1,5 @@
 import NotifdexCore
+import SQLite3
 import XCTest
 @testable import NotifdexiOS
 
@@ -627,5 +628,93 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(try service.coreStore.observationCount(), 2)
         XCTAssertEqual(try service.people().count, 1)
         XCTAssertEqual(try service.personalNotes().count, 1)
+    }
+
+    func testCaptureIntentPropagatesActionableStorageErrorWithoutLeakingPayloadAndRetryAvoidsDuplicates() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        // Inject a deterministic SQLite write failure on observations via a temporary trigger.
+        var externalDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(service.coreDatabaseURL.path, &externalDB), SQLITE_OK)
+        defer { sqlite3_close(externalDB) }
+        XCTAssertEqual(
+            sqlite3_exec(
+                externalDB,
+                """
+                CREATE TRIGGER test_fail_capture BEFORE INSERT ON observations
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated_sqlite_storage_failure');
+                END;
+                """,
+                nil, nil, nil
+            ),
+            SQLITE_OK
+        )
+
+        let secretTitle = "Private Contact 7731"
+        let secretSubtitle = "Sensitive Subject 4410"
+        let secretBody = "Confidential verification code 909112"
+        let capturedDate = Date(timeIntervalSince1970: 1_765_100_000)
+
+        do {
+            _ = try CaptureNotificationIntent.execute(
+                app: "Gmail",
+                title: secretTitle,
+                subtitle: secretSubtitle,
+                body: secretBody,
+                receivedAt: capturedDate,
+                service: service
+            )
+            XCTFail("Expected CaptureNotificationIntent.execute to throw on SQLite failure")
+        } catch {
+            let message = (error as NSError).localizedDescription
+            XCTAssertFalse(
+                message.contains("StoreError error 1"),
+                "Shortcut error must not fall back to generic StoreError error 1; got: \(message)"
+            )
+            XCTAssertTrue(
+                message.contains("simulated_sqlite_storage_failure"),
+                "Shortcut error should preserve underlying SQLite cause; got: \(message)"
+            )
+            XCTAssertTrue(
+                message.lowercased().contains("try again") || message.lowercased().contains("retry") || message.lowercased().contains("open notifdex"),
+                "Shortcut error should give actionable guidance; got: \(message)"
+            )
+            XCTAssertFalse(message.contains(secretTitle), "Shortcut error must not leak title")
+            XCTAssertFalse(message.contains(secretSubtitle), "Shortcut error must not leak subtitle")
+            XCTAssertFalse(message.contains(secretBody), "Shortcut error must not leak body")
+        }
+
+        // Execution telemetry should record non-sensitive diagnostic details rather than StoreError error 1.
+        let logs = try service.executionLogs(limit: 5)
+        let failedLog = try XCTUnwrap(logs.first(where: { $0.outcome == "failed" }))
+        XCTAssertFalse(failedLog.detail.contains("StoreError error 1"))
+        XCTAssertTrue(failedLog.detail.contains("simulated_sqlite_storage_failure"))
+        XCTAssertFalse(failedLog.detail.contains(secretTitle))
+        XCTAssertFalse(failedLog.detail.contains(secretBody))
+
+        // Remove failure condition and verify retrying succeeds once without duplicates.
+        XCTAssertEqual(sqlite3_exec(externalDB, "DROP TRIGGER test_fail_capture;", nil, nil, nil), SQLITE_OK)
+
+        let firstSuccess = try CaptureNotificationIntent.execute(
+            app: "Gmail",
+            title: secretTitle,
+            subtitle: secretSubtitle,
+            body: secretBody,
+            receivedAt: capturedDate.addingTimeInterval(2),
+            service: service
+        )
+        let secondRetry = try CaptureNotificationIntent.execute(
+            app: "Gmail",
+            title: secretTitle,
+            subtitle: secretSubtitle,
+            body: secretBody,
+            receivedAt: capturedDate.addingTimeInterval(5),
+            service: service
+        )
+        XCTAssertTrue(firstSuccess.contains("Captured Gmail"))
+        XCTAssertTrue(secondRetry.lowercased().contains("already captured"))
+        XCTAssertEqual(try service.coreStore.observationCount(), 1)
     }
 }

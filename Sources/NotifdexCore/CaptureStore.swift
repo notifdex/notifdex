@@ -1,9 +1,60 @@
 import Foundation
 import CSQLite
 
-public struct StoreError: Error, CustomStringConvertible {
+public struct StoreError: Error, LocalizedError, CustomStringConvertible, Equatable, Sendable {
     public let description: String
-    public init(description: String) { self.description = description }
+    public let operation: String?
+    public let sqliteCode: Int32?
+    public let sqliteExtendedCode: Int32?
+
+    public init(
+        description: String,
+        operation: String? = nil,
+        sqliteCode: Int32? = nil,
+        sqliteExtendedCode: Int32? = nil
+    ) {
+        self.description = description
+        self.operation = operation
+        self.sqliteCode = sqliteCode
+        self.sqliteExtendedCode = sqliteExtendedCode
+    }
+
+    public var errorDescription: String? {
+        diagnosticSummary
+    }
+
+    /// Non-sensitive summary preserving operation context and SQLite error codes when present.
+    public var diagnosticSummary: String {
+        var context: [String] = []
+        if let operation, !operation.isEmpty {
+            context.append(operation)
+        }
+        if let sqliteCode {
+            if let sqliteExtendedCode, sqliteExtendedCode != sqliteCode {
+                context.append("sqlite \(sqliteCode)/\(sqliteExtendedCode)")
+            } else {
+                context.append("sqlite \(sqliteCode)")
+            }
+        }
+        guard !context.isEmpty else { return description }
+        return "\(description) [\(context.joined(separator: ", "))]"
+    }
+
+    public func withOperation(_ parent: String) -> StoreError {
+        guard !parent.isEmpty else { return self }
+        let combined: String
+        if let existing = operation, !existing.isEmpty {
+            combined = existing == parent || existing.hasPrefix("\(parent):") ? existing : "\(parent):\(existing)"
+        } else {
+            combined = parent
+        }
+        return StoreError(
+            description: description,
+            operation: combined,
+            sqliteCode: sqliteCode,
+            sqliteExtendedCode: sqliteExtendedCode
+        )
+    }
 }
 
 public struct CaptureBatchResult {
@@ -34,28 +85,29 @@ public final class CaptureStore {
 
     public init(path: String) throws {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(path, &database, flags, nil) == SQLITE_OK else {
+        let openStatus = sqlite3_open_v2(path, &database, flags, nil)
+        guard openStatus == SQLITE_OK else {
             let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Open failed"
+            let code = database.map { sqlite3_errcode($0) } ?? openStatus
+            let extendedCode = database.map { sqlite3_extended_errcode($0) } ?? openStatus
             sqlite3_close(database)
             database = nil
-            throw StoreError(description: message)
+            throw StoreError(
+                description: message,
+                operation: "open_database",
+                sqliteCode: code,
+                sqliteExtendedCode: extendedCode
+            )
         }
         do {
             #if os(iOS)
-            let dbURL = URL(fileURLWithPath: path)
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                ofItemAtPath: dbURL.deletingLastPathComponent().path
-            )
-            try? FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                ofItemAtPath: dbURL.path
-            )
+            Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
             #endif
             sqlite3_busy_timeout(database, 3000)
             try execute("PRAGMA foreign_keys = ON")
             try execute("PRAGMA journal_mode = WAL")
             #if os(iOS)
+            Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
             // In WAL mode, NORMAL avoids per-intent flash fsync stalls that trigger iOS Shortcuts timeouts.
             try execute("PRAGMA synchronous = NORMAL")
             #else
@@ -346,22 +398,59 @@ public final class CaptureStore {
         return try operation()
     }
 
-    internal func transaction<T>(_ operation: () throws -> T) throws -> T {
+    #if os(iOS)
+    private static func applyBackgroundFriendlyProtection(toDatabaseAtPath path: String) {
+        let dbURL = URL(fileURLWithPath: path)
+        let targets = [
+            dbURL.deletingLastPathComponent().path,
+            path,
+            path + "-wal",
+            path + "-shm"
+        ]
+        for target in targets where FileManager.default.fileExists(atPath: target) {
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: target
+            )
+        }
+    }
+    #endif
+
+    internal func transaction<T>(operation: String? = nil, _ body: () throws -> T) throws -> T {
         try withConnectionLock {
-            try execute("BEGIN IMMEDIATE")
             do {
-                let result = try operation()
-                try execute("COMMIT")
+                try execute("BEGIN IMMEDIATE")
+            } catch let error as StoreError {
+                throw error.withOperation(operation.map { "\($0):begin_transaction" } ?? "begin_transaction")
+            }
+            do {
+                let result = try body()
+                do {
+                    try execute("COMMIT")
+                } catch let error as StoreError {
+                    throw error.withOperation(operation.map { "\($0):commit_transaction" } ?? "commit_transaction")
+                }
                 return result
             } catch {
                 try? execute("ROLLBACK")
+                if let storeError = error as? StoreError, let operation {
+                    throw storeError.withOperation(operation)
+                }
                 throw error
             }
         }
     }
 
-    internal func failure() -> StoreError {
-        StoreError(description: String(cString: sqlite3_errmsg(database)))
+    internal func failure(operation: String? = nil) -> StoreError {
+        let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Unknown SQLite error"
+        let code = database.map { sqlite3_errcode($0) }
+        let extendedCode = database.map { sqlite3_extended_errcode($0) }
+        return StoreError(
+            description: message,
+            operation: operation,
+            sqliteCode: code,
+            sqliteExtendedCode: extendedCode
+        )
     }
 
     // These bind parameters in SQL order. Text and numbers remain bound values.
@@ -369,10 +458,10 @@ public final class CaptureStore {
                          strings: [String?] = [], numbers: [Double] = []) throws -> OpaquePointer {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
-              let statement = statement else { throw failure() }
+              let statement = statement else { throw failure(operation: "prepare") }
         func checkBinding(_ result: Int32) throws {
             guard result == SQLITE_OK else {
-                let error = failure()
+                let error = failure(operation: "bind")
                 sqlite3_finalize(statement)
                 throw error
             }
@@ -386,7 +475,7 @@ public final class CaptureStore {
             if let string = string {
                 guard let byteCount = Int32(exactly: string.utf8.count) else {
                     sqlite3_finalize(statement)
-                    throw StoreError(description: "Text exceeds SQLite binding size")
+                    throw StoreError(description: "Text exceeds SQLite binding size", operation: "bind")
                 }
                 let result = string.withCString { pointer in
                     sqlite3_bind_text(statement, index, pointer, byteCount, transient)
@@ -409,12 +498,12 @@ public final class CaptureStore {
         try withConnectionLock {
             // sqlite3_exec handles the multi-statement initial schema only.
             if strings.isEmpty && numbersFirst.isEmpty && numbers.isEmpty {
-                guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw failure() }
+                guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw failure(operation: "exec") }
                 return
             }
             let statement = try prepare(sql, numbersFirst: numbersFirst, strings: strings, numbers: numbers)
             defer { sqlite3_finalize(statement) }
-            guard sqlite3_step(statement) == SQLITE_DONE else { throw failure() }
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw failure(operation: "step") }
         }
     }
 
@@ -422,7 +511,7 @@ public final class CaptureStore {
         try withConnectionLock {
             let statement = try prepare(sql, strings: strings)
             defer { sqlite3_finalize(statement) }
-            guard sqlite3_step(statement) == SQLITE_ROW else { throw failure() }
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw failure(operation: "scalar") }
             return Int(sqlite3_column_int64(statement, 0))
         }
     }

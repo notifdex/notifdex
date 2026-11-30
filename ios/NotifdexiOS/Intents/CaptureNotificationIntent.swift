@@ -1,5 +1,37 @@
 import AppIntents
 import Foundation
+import NotifdexCore
+
+public struct CaptureIntentError: Error, LocalizedError, CustomLocalizedStringResourceConvertible, Equatable {
+    public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+
+    public var errorDescription: String? { message }
+
+    public var localizedStringResource: LocalizedStringResource {
+        LocalizedStringResource(stringLiteral: message)
+    }
+
+    public static func from(_ error: Error) -> CaptureIntentError {
+        if let existing = error as? CaptureIntentError {
+            return existing
+        }
+        let detail: String
+        if let storeError = error as? StoreError {
+            detail = storeError.diagnosticSummary
+        } else if let captureError = error as? CaptureStoreError {
+            detail = captureError.message
+        } else {
+            detail = error.localizedDescription
+        }
+        return CaptureIntentError(
+            message: "Notifdex couldn't save this notification (\(detail)). Open Notifdex or try again."
+        )
+    }
+}
 
 public struct CaptureNotificationIntent: AppIntent {
     public static let title: LocalizedStringResource = "Capture Notification"
@@ -69,8 +101,12 @@ public struct CaptureNotificationIntent: AppIntent {
             channel: .iosShortcuts,
             sourceMetadata: ["intent": "CaptureNotificationIntent"]
         )
-        let outcome = try service.ingest(payload)
-        return outcome.summaryMessage
+        do {
+            let outcome = try service.ingest(payload)
+            return outcome.summaryMessage
+        } catch {
+            throw CaptureIntentError.from(error)
+        }
     }
 }
 

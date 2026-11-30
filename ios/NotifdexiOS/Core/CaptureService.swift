@@ -166,10 +166,18 @@ public final class CaptureService: @unchecked Sendable {
                 notifyChanged()
                 return outcome
             } catch {
+                let detail: String
+                if let storeError = error as? StoreError {
+                    detail = storeError.diagnosticSummary
+                } else if let captureError = error as? CaptureStoreError {
+                    detail = captureError.message
+                } else {
+                    detail = error.localizedDescription
+                }
                 try? store.recordExecutionLog(
                     appLabel: normalized.appLabel,
                     outcome: "failed",
-                    detail: error.localizedDescription,
+                    detail: detail,
                     at: normalized.capturedAt
                 )
                 notifyChanged()

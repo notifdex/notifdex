@@ -121,6 +121,14 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn("group: cloudflare-infra", infra_ci)
         self.assertIn("cancel-in-progress: false", infra_ci)
         self.assertIn("confirm_commit", infra_ci)
+        self.assertEqual(infra_ci.count('TF_VAR_enable_email_routing: "true"'), 2)
+        self.assertEqual(
+            infra_ci.count(
+                "TF_VAR_email_routing_destination: ${{ secrets.EMAIL_ROUTING_DESTINATION }}"
+            ),
+            2,
+        )
+        self.assertIn('test -n "${TF_VAR_email_routing_destination}"', infra_ci)
 
         gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
         for ignored in (
@@ -131,3 +139,49 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
             "infra/**/*.tfvars",
         ):
             self.assertIn(ignored, gitignore)
+
+    def test_cloudflare_email_routing_infra_contract_and_privacy(self):
+        email_tf = (INFRA / "email_routing.tf").read_text(encoding="utf-8")
+        for required_snippet in (
+            'resource "cloudflare_email_routing_settings"',
+            'resource "cloudflare_email_routing_dns"',
+            'resource "cloudflare_email_routing_address"',
+            'resource "cloudflare_email_routing_rule"',
+            'resource "cloudflare_email_routing_catch_all"',
+            'resource "cloudflare_dns_record" "dmarc"',
+            "enabled = false",
+            '_dmarc.${var.canonical_domain}',
+            'type    = "TXT"',
+            "v=DMARC1; p=none;",
+            "proxied = false",
+            "ttl     = 1",
+        ):
+            self.assertIn(required_snippet, email_tf)
+
+        variables_tf = (INFRA / "variables.tf").read_text(encoding="utf-8")
+        for required_var in (
+            'variable "enable_email_routing"',
+            'variable "email_routing_destination"',
+            "sensitive   = true",
+            'variable "email_routing_aliases"',
+            '"support"',
+            '"hello"',
+        ):
+            self.assertIn(required_var, variables_tf)
+
+        outputs_tf = (INFRA / "outputs.tf").read_text(encoding="utf-8")
+        self.assertIn('output "email_routing_aliases"', outputs_tf)
+        self.assertNotIn("email_routing_destination", outputs_tf)
+
+        tfvars_example = (INFRA / "terraform.tfvars.example").read_text(encoding="utf-8")
+        self.assertIn("enable_email_routing", tfvars_example)
+        self.assertIn("email_routing_aliases", tfvars_example)
+        self.assertIn("TF_VAR_email_routing_destination", tfvars_example)
+
+        for path in sorted(INFRA.iterdir()):
+            if path.is_file() and path.suffix in {".tf", ".hcl", ".example", ".md"}:
+                content = path.read_text(encoding="utf-8")
+                self.assertIsNone(
+                    re.search(r"@gmail\.com\b", content, re.IGNORECASE),
+                    msg=f"Hardcoded @gmail.com address found in {path.name}",
+                )

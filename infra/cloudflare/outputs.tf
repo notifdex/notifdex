@@ -32,3 +32,18 @@ output "redirect_ruleset_id" {
   description = "Cloudflare Ruleset ID for zone dynamic redirects."
   value       = var.enable_www_redirect ? cloudflare_ruleset.canonical_redirects[0].id : null
 }
+
+output "email_routing_enabled" {
+  description = "Whether Cloudflare Email Routing is managed by OpenTofu."
+  value       = var.enable_email_routing
+}
+
+output "email_routing_aliases" {
+  description = "Sorted list of public aliases forwarded by Cloudflare Email Routing."
+  value       = var.enable_email_routing ? sort([for alias in var.email_routing_aliases : "${alias}@${var.canonical_domain}"]) : []
+}
+
+output "dmarc_dns_record_id" {
+  description = "Cloudflare DNS record ID for the _dmarc TXT record."
+  value       = var.enable_email_routing ? cloudflare_dns_record.dmarc[0].id : null
+}

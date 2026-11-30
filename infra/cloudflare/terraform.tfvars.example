@@ -12,3 +12,9 @@ github_repo             = "notifdex"
 manage_pages_git_source = true
 enable_www_redirect     = true
 enable_hsts             = false
+enable_email_routing    = false
+email_routing_aliases   = ["support", "hello"]
+
+# When enable_email_routing = true, supply the private destination address via
+# environment variable or CI secret (never commit a real address to .tfvars or Git):
+#   export TF_VAR_email_routing_destination="private-inbox@example.com"

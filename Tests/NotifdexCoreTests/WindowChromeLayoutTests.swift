@@ -693,4 +693,123 @@ final class WindowChromeLayoutTests: XCTestCase {
             [.apps, .recovery]
         )
     }
+
+    func testWindowZoomStateMaximizesAndRestoresPreviousSmallerFrameOnSecondDoubleClick() {
+        let screen = WindowRect(x: 0, y: 0, width: 1920, height: 1050)
+        let smallFrame = WindowRect(x: 320, y: 210, width: 780, height: 620)
+        var zoom = WindowZoomState()
+
+        // First double-click expands to visibleFrame and records the pre-maximized frame.
+        let maximized = zoom.toggleZoom(
+            currentFrame: smallFrame,
+            screenVisibleFrame: screen,
+            visibleScreens: [screen]
+        )
+        XCTAssertEqual(maximized, screen)
+        XCTAssertEqual(zoom.restoreFrame, smallFrame)
+
+        // Second double-click while maximized restores the previous smaller frame and clears restoreFrame.
+        let restored = zoom.toggleZoom(
+            currentFrame: screen,
+            screenVisibleFrame: screen,
+            visibleScreens: [screen]
+        )
+        XCTAssertEqual(restored, smallFrame)
+        XCTAssertNil(zoom.restoreFrame)
+
+        // Small tolerance (<= 2pt) on the maximized frame still restores cleanly.
+        _ = zoom.toggleZoom(
+            currentFrame: smallFrame,
+            screenVisibleFrame: screen,
+            visibleScreens: [screen]
+        )
+        let slightlyConstrained = WindowRect(x: 1, y: 1, width: 1919, height: 1049)
+        let restoredWithinTolerance = zoom.toggleZoom(
+            currentFrame: slightlyConstrained,
+            screenVisibleFrame: screen,
+            visibleScreens: [screen]
+        )
+        XCTAssertEqual(restoredWithinTolerance, smallFrame)
+        XCTAssertNil(zoom.restoreFrame)
+    }
+
+    func testWindowZoomStateManualResizeClearsRestoreFrameAndSetsNewBaseline() {
+        let screen = WindowRect(x: 0, y: 0, width: 1920, height: 1050)
+        let originalSmall = WindowRect(x: 200, y: 180, width: 760, height: 600)
+        let manuallyResized = WindowRect(x: 120, y: 100, width: 1100, height: 740)
+        var zoom = WindowZoomState()
+
+        // Maximize from originalSmall.
+        XCTAssertEqual(
+            zoom.toggleZoom(currentFrame: originalSmall, screenVisibleFrame: screen, visibleScreens: [screen]),
+            screen
+        )
+        XCTAssertEqual(zoom.restoreFrame, originalSmall)
+
+        // A stray resize notification matching the maximized frame must NOT clear restoreFrame.
+        zoom.noteManualResize(currentFrame: screen)
+        XCTAssertEqual(zoom.restoreFrame, originalSmall)
+
+        // Manually resizing the window while maximized clears the stored restore frame.
+        zoom.noteManualResize(currentFrame: manuallyResized)
+        XCTAssertNil(zoom.restoreFrame)
+
+        // Next double-click maximizes from the new baseline, and the following double-click restores to it.
+        XCTAssertEqual(
+            zoom.toggleZoom(currentFrame: manuallyResized, screenVisibleFrame: screen, visibleScreens: [screen]),
+            screen
+        )
+        XCTAssertEqual(zoom.restoreFrame, manuallyResized)
+        XCTAssertEqual(
+            zoom.toggleZoom(currentFrame: screen, screenVisibleFrame: screen, visibleScreens: [screen]),
+            manuallyResized
+        )
+        XCTAssertNil(zoom.restoreFrame)
+    }
+
+    func testWindowZoomStateHandlesConstrainedMaximizedFrameNoPriorFrameAndDisconnectedDisplay() {
+        let primary = WindowRect(x: 0, y: 0, width: 1920, height: 1050)
+        let secondary = WindowRect(x: 1920, y: 0, width: 1920, height: 1080)
+        var zoom = WindowZoomState()
+
+        // Already maximized with no stored restore frame is a safe no-op.
+        XCTAssertNil(
+            zoom.toggleZoom(currentFrame: primary, screenVisibleFrame: primary, visibleScreens: [primary])
+        )
+        XCTAssertNil(zoom.restoreFrame)
+
+        // OS-constrained post-animation frame (e.g. notch/dock rounding) still restores on second double-click.
+        let customFrame = WindowRect(x: 250, y: 150, width: 820, height: 640)
+        _ = zoom.toggleZoom(currentFrame: customFrame, screenVisibleFrame: primary, visibleScreens: [primary])
+        let osConstrainedMax = WindowRect(x: 0, y: 4, width: 1920, height: 1042)
+        zoom.recordAppliedMaximizedFrame(osConstrainedMax)
+        XCTAssertEqual(
+            zoom.toggleZoom(currentFrame: osConstrainedMax, screenVisibleFrame: primary, visibleScreens: [primary]),
+            customFrame
+        )
+
+        // If the display where the window was minimized/saved is disconnected before restore,
+        // the restored frame is recovered onto the remaining visible screen.
+        let secondarySmall = WindowRect(x: 2200, y: 200, width: 800, height: 600)
+        _ = zoom.toggleZoom(currentFrame: secondarySmall, screenVisibleFrame: secondary, visibleScreens: [primary, secondary])
+        let recoveredRestore = zoom.toggleZoom(
+            currentFrame: secondary,
+            screenVisibleFrame: primary,
+            visibleScreens: [primary]
+        )
+        XCTAssertNotNil(recoveredRestore)
+        if let recoveredRestore {
+            XCTAssertTrue(
+                WindowPlacementGeometry.hasReachableTitlebar(frame: recoveredRestore, visibleScreens: [primary])
+            )
+            XCTAssertEqual(recoveredRestore.width, secondarySmall.width)
+            XCTAssertEqual(recoveredRestore.height, secondarySmall.height)
+        }
+
+        // Manual drag clears stored restore frame so a moved window doesn't snap back to an old position.
+        _ = zoom.toggleZoom(currentFrame: customFrame, screenVisibleFrame: primary, visibleScreens: [primary])
+        XCTAssertEqual(zoom.restoreFrame, customFrame)
+        zoom.noteManualMove()
+        XCTAssertNil(zoom.restoreFrame)
+    }
 }

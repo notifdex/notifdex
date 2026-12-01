@@ -266,7 +266,8 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertNotIn("ToolbarItemGroup(placement: .primaryAction)", workflow)
         # Native macOS titlebar double-click (Zoom / Minimize per AppleActionOnDoubleClick) remains supported.
         self.assertIn("TitlebarDoubleClickAction", controller)
-        self.assertIn("performZoom", controller)
+        self.assertIn("WindowZoomState", controller)
+        self.assertIn("windowDidResize", controller)
         self.assertIn("miniaturize", controller)
         # LHS sidebar uses legible >=14pt typography and main panel does not repeat the active mode title.
         self.assertIn("WindowChromeState.sidebarLabelFontSize", workflow)

@@ -30,6 +30,8 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
     private let appearance: AppearanceSettings
     private let toolbarDelegate = AppCenterToolbarDelegate()
     private var chromeSync = WindowChromeSyncState()
+    private var zoomState = WindowZoomState()
+    private var isApplyingProgrammaticZoom = false
     private var screenObserver: NSObjectProtocol?
 
     private static let defaultContentSize = NSSize(width: 780, height: 620)
@@ -180,6 +182,10 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
             guard let self, let window else { return false }
             return self.handleTitlebarMouseDown(event, in: window)
         }
+        window.onZoomRequested = { [weak self, weak window] in
+            guard let self, let window else { return }
+            self.toggleTitlebarZoom(in: window)
+        }
     }
 
     private func handleTitlebarMouseDown(_ event: NSEvent, in window: NSWindow) -> Bool {
@@ -305,20 +311,22 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func finishDragIfNeeded(in window: NSWindow) {
+        zoomState.noteManualMove()
         let plan = chromeSync.endDrag()
         apply(plan, to: window)
     }
 
+    private static func windowRect(from rect: NSRect) -> WindowRect {
+        WindowRect(
+            x: Double(rect.origin.x),
+            y: Double(rect.origin.y),
+            width: Double(rect.size.width),
+            height: Double(rect.size.height)
+        )
+    }
+
     private func visibleScreenRects() -> [WindowRect] {
-        NSScreen.screens.map { screen in
-            let rect = screen.visibleFrame
-            return WindowRect(
-                x: Double(rect.origin.x),
-                y: Double(rect.origin.y),
-                width: Double(rect.size.width),
-                height: Double(rect.size.height)
-            )
-        }
+        NSScreen.screens.map { Self.windowRect(from: $0.visibleFrame) }
     }
 
     private func recoverOffscreenTitlebarIfNeeded(in window: NSWindow) {
@@ -370,13 +378,47 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
         )
         switch action {
         case .zoom:
-            window.performZoom(nil)
+            toggleTitlebarZoom(in: window)
             return true
         case .minimize:
             window.miniaturize(nil)
             return true
         case .none:
             return false
+        }
+    }
+
+    private func toggleTitlebarZoom(in window: NSWindow) {
+        guard !window.styleMask.contains(.fullScreen) else { return }
+        let screens = visibleScreenRects()
+        guard let targetScreen = window.screen ?? NSScreen.main ?? NSScreen.screens.first else {
+            return
+        }
+        let screenVisible = Self.windowRect(from: targetScreen.visibleFrame)
+        let currentFrame = Self.windowRect(from: window.frame)
+        let titlebarHeight = max(
+            AppTitlebarStyle.unifiedCompact.nominalHeight,
+            Double(window.frame.height - window.contentLayoutRect.maxY)
+        )
+        guard let nextFrame = zoomState.toggleZoom(
+            currentFrame: currentFrame,
+            screenVisibleFrame: screenVisible,
+            visibleScreens: screens,
+            titlebarHeight: titlebarHeight
+        ) else {
+            return
+        }
+        let targetRect = NSRect(
+            x: nextFrame.x,
+            y: nextFrame.y,
+            width: nextFrame.width,
+            height: nextFrame.height
+        )
+        isApplyingProgrammaticZoom = true
+        window.setFrame(targetRect, display: true, animate: true)
+        isApplyingProgrammaticZoom = false
+        if zoomState.restoreFrame != nil {
+            zoomState.recordAppliedMaximizedFrame(Self.windowRect(from: window.frame))
         }
     }
 
@@ -392,6 +434,11 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
     }
 
     // MARK: - NSWindowDelegate
+
+    func windowDidResize(_ notification: Notification) {
+        guard !isApplyingProgrammaticZoom, let window else { return }
+        zoomState.noteManualResize(currentFrame: Self.windowRect(from: window.frame))
+    }
 
     func windowDidResignKey(_ notification: Notification) {
         guard let window else { return }
@@ -410,6 +457,7 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
 @MainActor
 private final class AppCenterWindow: NSWindow {
     var onTitlebarMouseDown: ((NSEvent) -> Bool)?
+    var onZoomRequested: (() -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown,
@@ -418,6 +466,14 @@ private final class AppCenterWindow: NSWindow {
             return
         }
         super.sendEvent(event)
+    }
+
+    override func zoom(_ sender: Any?) {
+        if let onZoomRequested {
+            onZoomRequested()
+            return
+        }
+        super.zoom(sender)
     }
 }
 

@@ -15,7 +15,7 @@ VARIABLES widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, 
           statusInSidebarFooter, appearanceInSidebarFooter,
           statusInCompactHeader, appearanceInCompactHeader,
           statusPopoverOpen, appearancePopoverOpen,
-          doubleClickPref, zoomed, minimized,
+          doubleClickPref, zoomed, hasRestoreFrame, minimized,
           screen, dragging, draggedSinceMouseDown,
           chromeApplied, desiredTransparent, appliedTransparent,
           pendingChromeSync, chromeMutatedDuringDrag,
@@ -26,7 +26,7 @@ vars == <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, 
           statusInSidebarFooter, appearanceInSidebarFooter,
           statusInCompactHeader, appearanceInCompactHeader,
           statusPopoverOpen, appearancePopoverOpen,
-          doubleClickPref, zoomed, minimized,
+          doubleClickPref, zoomed, hasRestoreFrame, minimized,
           screen, dragging, draggedSinceMouseDown,
           chromeApplied, desiredTransparent, appliedTransparent,
           pendingChromeSync, chromeMutatedDuringDrag,
@@ -81,6 +81,7 @@ Init ==
     /\ appearancePopoverOpen = FALSE
     /\ doubleClickPref \in DoubleClickPrefs
     /\ zoomed = FALSE
+    /\ hasRestoreFrame = FALSE
     /\ minimized = FALSE
     /\ screen \in Screens
     /\ dragging = FALSE
@@ -96,12 +97,14 @@ ResizeWindow(w) ==
     /\ ~dragging
     /\ w \in WidthClasses
     /\ widthClass' = w
+    /\ zoomed' = FALSE
+    /\ hasRestoreFrame' = FALSE
     /\ action' = "resize"
     /\ UNCHANGED <<activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, minimized,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
@@ -114,7 +117,7 @@ SelectMode(m) ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
@@ -127,7 +130,7 @@ ToggleStatusPopover ==
     /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
@@ -140,7 +143,7 @@ ToggleAppearancePopover ==
     /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
@@ -155,7 +158,7 @@ BeginWindowDrag ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
 
@@ -169,7 +172,7 @@ MoveAcrossMonitor(s) ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    dragging, chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
 
@@ -187,7 +190,7 @@ ChangeTransparency(t) ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, chromeMutatedDuringDrag>>
 
@@ -204,7 +207,7 @@ SwiftUIUpdateTick ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, desiredTransparent>>
 
@@ -219,7 +222,7 @@ EndWindowDrag ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, chromeApplied, desiredTransparent, chromeMutatedDuringDrag>>
 
 DoubleClickEmptyTitlebar ==
@@ -227,7 +230,14 @@ DoubleClickEmptyTitlebar ==
     /\ ~minimized
     /\ ~dragging
     /\ ~draggedSinceMouseDown
-    /\ zoomed' = IF doubleClickPref = "maximize" THEN ~zoomed ELSE zoomed
+    /\ IF doubleClickPref = "maximize"
+          THEN IF zoomed /\ hasRestoreFrame
+                  THEN /\ zoomed' = FALSE
+                       /\ hasRestoreFrame' = FALSE
+                  ELSE /\ zoomed' = TRUE
+                       /\ hasRestoreFrame' = TRUE
+          ELSE /\ zoomed' = zoomed
+               /\ hasRestoreFrame' = hasRestoreFrame
     /\ minimized' = IF doubleClickPref = "minimize" THEN TRUE ELSE minimized
     /\ action' = "double_click_empty_titlebar"
     /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
@@ -245,7 +255,7 @@ DoubleClickTitlebarControl ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed, minimized,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
@@ -258,7 +268,7 @@ Deminiaturize ==
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
-                   doubleClickPref, zoomed,
+                   doubleClickPref, zoomed, hasRestoreFrame,
                    screen, dragging, draggedSinceMouseDown,
                    chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
@@ -296,6 +306,7 @@ TypeOK ==
     /\ appearancePopoverOpen \in BOOLEAN
     /\ doubleClickPref \in DoubleClickPrefs
     /\ zoomed \in BOOLEAN
+    /\ hasRestoreFrame \in BOOLEAN
     /\ minimized \in BOOLEAN
     /\ screen \in Screens
     /\ dragging \in BOOLEAN
@@ -343,12 +354,16 @@ NoWindowChromeMutationDuringDrag ==
 PendingChromeSyncFlushedWhenIdle ==
     (~dragging /\ chromeApplied) => (appliedTransparent = desiredTransparent /\ ~pendingChromeSync)
 
+RestoreFrameMatchesZoomed ==
+    hasRestoreFrame <=> zoomed
+
 DoubleClickTitlebarBehavior == [][
-    /\ (action' = "double_click_empty_titlebar" /\ doubleClickPref = "maximize") => (zoomed' # zoomed /\ minimized' = minimized)
-    /\ (action' = "double_click_empty_titlebar" /\ doubleClickPref = "minimize") => (minimized' = TRUE /\ zoomed' = zoomed)
-    /\ (action' = "double_click_empty_titlebar" /\ doubleClickPref = "none") => (zoomed' = zoomed /\ minimized' = minimized)
-    /\ (action' = "double_click_control") => (zoomed' = zoomed /\ minimized' = minimized)
-    /\ (action' = "end_drag") => (zoomed' = zoomed /\ minimized' = minimized)
-    /\ (action' = "move_across_monitor") => (appliedTransparent' = appliedTransparent /\ zoomed' = zoomed /\ minimized' = minimized)
+    /\ (action' = "double_click_empty_titlebar" /\ doubleClickPref = "maximize") => (zoomed' # zoomed /\ hasRestoreFrame' = zoomed' /\ minimized' = minimized)
+    /\ (action' = "double_click_empty_titlebar" /\ doubleClickPref = "minimize") => (minimized' = TRUE /\ zoomed' = zoomed /\ hasRestoreFrame' = hasRestoreFrame)
+    /\ (action' = "double_click_empty_titlebar" /\ doubleClickPref = "none") => (zoomed' = zoomed /\ hasRestoreFrame' = hasRestoreFrame /\ minimized' = minimized)
+    /\ (action' = "resize") => (~zoomed' /\ ~hasRestoreFrame')
+    /\ (action' = "double_click_control") => (zoomed' = zoomed /\ hasRestoreFrame' = hasRestoreFrame /\ minimized' = minimized)
+    /\ (action' = "end_drag") => (zoomed' = zoomed /\ hasRestoreFrame' = hasRestoreFrame /\ minimized' = minimized)
+    /\ (action' = "move_across_monitor") => (appliedTransparent' = appliedTransparent /\ zoomed' = zoomed /\ hasRestoreFrame' = hasRestoreFrame /\ minimized' = minimized)
     ]_vars
 =============================================================================

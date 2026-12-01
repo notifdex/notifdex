@@ -292,6 +292,104 @@ public struct WindowRect: Equatable, Sendable {
     }
 }
 
+/// Deterministic zoom/restore frame state machine for titlebar double-click (Issue #130).
+///
+/// Records the pre-maximized frame before expanding to the active display's visible frame,
+/// restores that frame on a second double-click while maximized (within tolerance), and clears
+/// the stored restore frame when the user manually resizes or moves the window.
+public struct WindowZoomState: Equatable, Sendable {
+    public static let defaultTolerance: Double = 2.0
+
+    public private(set) var restoreFrame: WindowRect?
+    public private(set) var maximizedFrame: WindowRect?
+
+    public init(restoreFrame: WindowRect? = nil, maximizedFrame: WindowRect? = nil) {
+        self.restoreFrame = restoreFrame
+        self.maximizedFrame = maximizedFrame
+    }
+
+    public static func framesApproximatelyEqual(
+        _ lhs: WindowRect,
+        _ rhs: WindowRect,
+        tolerance: Double = defaultTolerance
+    ) -> Bool {
+        abs(lhs.x - rhs.x) <= tolerance
+            && abs(lhs.y - rhs.y) <= tolerance
+            && abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
+    }
+
+    /// Computes the next window frame for a titlebar zoom toggle.
+    ///
+    /// - Returns: The target `WindowRect` to animate to, or `nil` when the window is already
+    ///   maximized and no prior restore frame is stored.
+    public mutating func toggleZoom(
+        currentFrame: WindowRect,
+        screenVisibleFrame: WindowRect,
+        visibleScreens: [WindowRect],
+        titlebarHeight: Double = AppTitlebarStyle.unifiedCompact.nominalHeight,
+        tolerance: Double = defaultTolerance
+    ) -> WindowRect? {
+        let isCurrentlyMaximized = Self.framesApproximatelyEqual(
+            currentFrame,
+            screenVisibleFrame,
+            tolerance: tolerance
+        ) || (maximizedFrame.map { Self.framesApproximatelyEqual(currentFrame, $0, tolerance: tolerance) } ?? false)
+
+        if isCurrentlyMaximized {
+            guard let previous = restoreFrame else {
+                maximizedFrame = nil
+                return nil
+            }
+            restoreFrame = nil
+            maximizedFrame = nil
+            if let recovered = WindowPlacementGeometry.recoveredFrame(
+                for: previous,
+                visibleScreens: visibleScreens,
+                isDragging: false,
+                titlebarHeight: titlebarHeight
+            ) {
+                return recovered
+            }
+            return previous
+        }
+
+        restoreFrame = currentFrame
+        maximizedFrame = screenVisibleFrame
+        return screenVisibleFrame
+    }
+
+    /// Records the actual post-animation maximized frame reported by AppKit so slight OS
+    /// constraints (such as menu bar, notch, or Dock rounding) still match on the next toggle.
+    public mutating func recordAppliedMaximizedFrame(_ actualFrame: WindowRect) {
+        guard restoreFrame != nil else { return }
+        maximizedFrame = actualFrame
+    }
+
+    /// Clears the stored restore frame when the user manually resizes the window away from
+    /// its maximized bounds. Safe to call from `windowDidResize` when not in a programmatic
+    /// zoom animation.
+    public mutating func noteManualResize(
+        currentFrame: WindowRect,
+        tolerance: Double = defaultTolerance
+    ) {
+        guard let maximized = maximizedFrame else {
+            restoreFrame = nil
+            return
+        }
+        if !Self.framesApproximatelyEqual(currentFrame, maximized, tolerance: tolerance) {
+            restoreFrame = nil
+            maximizedFrame = nil
+        }
+    }
+
+    /// Clears any stored restore frame after a user-initiated drag moves the window.
+    public mutating func noteManualMove() {
+        restoreFrame = nil
+        maximizedFrame = nil
+    }
+}
+
 /// Pure multi-monitor placement and offscreen-titlebar recovery policy matching `spec/WindowDrag.tla`.
 ///
 /// Key invariants:

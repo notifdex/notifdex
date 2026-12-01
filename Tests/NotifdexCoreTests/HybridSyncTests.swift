@@ -532,7 +532,25 @@ final class HybridSyncTests: XCTestCase {
         try macStore.setAutoSyncEnabled(true)
         XCTAssertTrue(try macStore.isAutoSyncEnabled())
 
+        final class SyncCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var total = 0
+            private var fulfilled = false
+
+            func add(_ delta: Int, target: Int, fulfill: () -> Void) {
+                lock.lock()
+                total += delta
+                let shouldFulfill = !fulfilled && total >= target
+                if shouldFulfill { fulfilled = true }
+                lock.unlock()
+                if shouldFulfill { fulfill() }
+            }
+        }
+
+        let iosPushedExpectation = expectation(description: "iPhone auto-sync pushes all 3 alerts")
         let appliedExpectation = expectation(description: "Mac auto-sync pulls remote iPhone alert")
+        let iosPushCounter = SyncCounter()
+        let macApplyCounter = SyncCounter()
         let iosCoordinator = HybridSyncCoordinator(store: iosStore, transport: transport)
         let macCoordinator = HybridSyncCoordinator(store: macStore, transport: transport)
 
@@ -540,7 +558,12 @@ final class HybridSyncTests: XCTestCase {
             debounceSeconds: 0.02,
             baseBackoffSeconds: 0.05,
             maxBackoffSeconds: 0.2,
-            syncAction: { try await iosCoordinator.syncNow(localDeviceID: iosID, at: 200) }
+            syncAction: { try await iosCoordinator.syncNow(localDeviceID: iosID, at: 200) },
+            onSyncCompleted: { result in
+                iosPushCounter.add(result.pushedObservations, target: 3) {
+                    iosPushedExpectation.fulfill()
+                }
+            }
         )
         let macEngine = AutoSyncEngine(
             debounceSeconds: 0.02,
@@ -548,14 +571,13 @@ final class HybridSyncTests: XCTestCase {
             maxBackoffSeconds: 0.2,
             syncAction: { try await macCoordinator.syncNow(localDeviceID: macID, at: 210) },
             onSyncCompleted: { result in
-                if result.applied.insertedObservations > 0 {
+                macApplyCounter.add(result.applied.insertedObservations, target: 3) {
                     appliedExpectation.fulfill()
                 }
             }
         )
 
         await iosEngine.configure(paired: true, autoEnabled: true)
-        await macEngine.configure(paired: true, autoEnabled: true)
 
         // Burst 3 captures on iPhone; debounced auto-sync should push them cleanly.
         for i in 1...3 {
@@ -570,10 +592,11 @@ final class HybridSyncTests: XCTestCase {
             await iosEngine.trigger(.localCapture)
         }
 
-        // Wait for iPhone auto-push to settle, then trigger Mac foreground auto-pull.
-        try await Task.sleep(nanoseconds: 120_000_000)
+        // Wait deterministically for iPhone auto-push to finish, then configure and pull on Mac.
+        await fulfillment(of: [iosPushedExpectation], timeout: 5.0)
+        await macEngine.configure(paired: true, autoEnabled: true)
         await macEngine.trigger(.foreground)
-        await fulfillment(of: [appliedExpectation], timeout: 2.0)
+        await fulfillment(of: [appliedExpectation], timeout: 5.0)
 
         let macInbox = try macStore.inbox(InboxQuery())
         XCTAssertEqual(macInbox.count, 3)

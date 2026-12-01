@@ -130,6 +130,7 @@ final class WorkflowModel: ObservableObject {
     @Published var selected: Int64?
     @Published var inboxDetailWidth: CGFloat?
     @Published var hoveredMode: WorkflowMode?
+    @Published var hoveredAppSection: String?
     @Published var hoveringDivider = false
     @Published var draggingDivider = false
     @Published var name = ""
@@ -797,6 +798,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     @GestureState private var detailDragOffset: CGFloat = 0
     @Environment(\.notifdexAppearanceConfig) private var appearanceConfig
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let worker: CaptureWorker
     let ready: Bool
     let total: Int
@@ -958,6 +960,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             }
         }
         .onChange(of: model.inboxPresentation.order) { _, _ in
+            model.hoveredAppSection = nil
             model.clearSelectionIfCollapsed()
         }
         .onChange(of: model.notebookPersonID) { _, _ in
@@ -1673,11 +1676,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                         if section.expanded { listedRows(section.rows) }
                     } header: {
                         if model.mode.hasTriageControls {
-                            Button { model.toggleAppSection(app) } label: {
-                                Label(app, systemImage: section.expanded ? "chevron.down" : "chevron.right")
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(section.expanded ? "Collapse \(app)" : "Expand \(app)")
+                            appSectionHeader(app: app, section: section)
                         } else {
                             Text(app)
                         }
@@ -1694,6 +1693,43 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                     .allowsHitTesting(false)
             }
         }
+    }
+
+    private func appSectionHeader(app: String, section: InboxPresentation.Section) -> some View {
+        let hovered = model.hoveredAppSection == app
+        return Button {
+            model.toggleAppSection(app)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12, height: 12, alignment: .center)
+                    .rotationEffect(.degrees(section.expanded ? 90 : 0))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: section.expanded)
+                Text(app)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text("\(section.rows.count)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(AppGroupDisclosureButtonStyle(hovered: hovered, tokens: themeTokens))
+        .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
+        .onHover { inside in
+            if inside {
+                model.hoveredAppSection = app
+            } else if model.hoveredAppSection == app {
+                model.hoveredAppSection = nil
+            }
+        }
+        .accessibilityLabel(section.disclosureAccessibilityLabel)
+        .accessibilityValue(section.disclosureAccessibilityValue)
+        .accessibilityHint(section.disclosureAccessibilityHint)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func listedRows(_ rows: [InboxEntry]) -> some View {
@@ -2934,6 +2970,39 @@ private final class ResizeCursorNSView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         onHoverChange?(false)
+    }
+}
+
+private struct AppGroupDisclosureButtonStyle: ButtonStyle {
+    let hovered: Bool
+    let tokens: ThemeTokens
+
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let fill: Color = if configuration.isPressed {
+            tokens.selectionFill
+        } else if hovered {
+            tokens.hoverFill
+        } else {
+            .clear
+        }
+        let stroke: Color = (contrast == .increased && (configuration.isPressed || hovered))
+            ? tokens.hairlineStrong
+            : .clear
+
+        configuration.label
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background {
+                shape.fill(fill)
+                    .overlay {
+                        shape.strokeBorder(stroke, lineWidth: 0.75)
+                    }
+            }
+            .contentShape(Rectangle())
     }
 }
 #endif

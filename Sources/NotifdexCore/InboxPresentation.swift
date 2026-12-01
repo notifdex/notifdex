@@ -8,6 +8,21 @@ public struct InboxPresentation {
         public let app: String?
         public let rows: [InboxEntry]
         public let expanded: Bool
+
+        public var disclosureAccessibilityLabel: String {
+            app ?? "Alerts"
+        }
+
+        public var disclosureAccessibilityValue: String {
+            let state = expanded ? "Expanded" : "Collapsed"
+            let countLabel = rows.count == 1 ? "1 alert" : "\(rows.count) alerts"
+            return "\(state), \(countLabel)"
+        }
+
+        public var disclosureAccessibilityHint: String {
+            let name = app ?? "alerts"
+            return expanded ? "Collapses \(name) alerts" : "Expands \(name) alerts"
+        }
     }
 
     public var order: Order

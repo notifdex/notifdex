@@ -11,7 +11,7 @@ github_owner            = "notifdex"
 github_repo             = "notifdex"
 manage_pages_git_source = true
 enable_www_redirect     = true
-enable_hsts             = false
+enable_hsts             = true
 enable_email_routing    = false
 email_routing_aliases   = ["support", "hello"]
 

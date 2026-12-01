@@ -71,9 +71,9 @@ variable "enable_www_redirect" {
 }
 
 variable "enable_hsts" {
-  description = "Whether to enable HSTS via zone security_header setting. Leave false until HTTPS certificate issuance and canonical redirects are verified."
+  description = "Whether to enable HSTS via zone security_header setting. Enabled after external verification of HTTPS certificate issuance and canonical redirects."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "enable_email_routing" {

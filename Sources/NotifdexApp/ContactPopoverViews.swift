@@ -27,6 +27,280 @@ struct PersonMonogram: View {
     }
 }
 
+struct WrappingChipLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    private struct Row {
+        var items: [(subview: LayoutSubview, size: CGSize)] = []
+        var height: CGFloat = 0
+        var width: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        let itemProposal = ProposedViewSize(
+            width: maxWidth.isFinite ? maxWidth : nil,
+            height: nil
+        )
+        var rows: [Row] = []
+        var current = Row()
+
+        for subview in subviews {
+            let measured = subview.sizeThatFits(itemProposal)
+            let clampedWidth = maxWidth.isFinite ? min(measured.width, maxWidth) : measured.width
+            let size = CGSize(width: clampedWidth, height: measured.height)
+            let nextWidth = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
+            if !current.items.isEmpty, nextWidth > maxWidth {
+                rows.append(current)
+                current = Row(items: [(subview, size)], height: size.height, width: size.width)
+            } else {
+                current.items.append((subview, size))
+                current.width = nextWidth
+                current.height = max(current.height, size.height)
+            }
+        }
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+        return rows
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.enumerated().reduce(CGFloat(0)) { partial, pair in
+            partial + pair.element.height + (pair.offset > 0 ? verticalSpacing : 0)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for row in rows {
+            var x = bounds.minX
+            for item in row.items {
+                let itemY = y + (row.height - item.size.height) / 2
+                item.subview.place(
+                    at: CGPoint(x: x, y: itemY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: item.size.width, height: item.size.height)
+                )
+                x += item.size.width + horizontalSpacing
+            }
+            y += row.height + verticalSpacing
+        }
+    }
+}
+
+@MainActor
+struct ContactWorkspacesControl: View {
+    @ObservedObject var model: WorkflowModel
+    let target: WorkflowModel.WorkspaceChecklistTarget
+    let selectedIDs: Set<String>
+    let tokens: ThemeTokens
+    let ready: Bool
+    var prominentTitle: Bool = false
+    let onToggleWorkspace: (WorkspaceRecord, Bool) -> Void
+
+    private var selectedWorkspaces: [WorkspaceRecord] {
+        ContactWorkspaceSelection.selectedWorkspaces(from: model.workspaces, selectedIDs: selectedIDs)
+    }
+
+    private var isOpen: Bool {
+        model.isWorkspaceChecklistOpen(for: target)
+    }
+
+    var body: some View {
+        let selected = selectedWorkspaces
+        let summary = ContactWorkspaceSelection.accessibilitySummary(selectedWorkspaces: selected)
+
+        VStack(alignment: .leading, spacing: 6) {
+            Text(ContactWorkspaceSelection.controlTitle)
+                .font(prominentTitle ? .headline : .caption.weight(.semibold))
+                .foregroundStyle(prominentTitle ? .primary : .secondary)
+
+            WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                if selected.isEmpty {
+                    Text(ContactWorkspaceSelection.emptyStateText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 3)
+                } else {
+                    ForEach(selected) { workspace in
+                        Text(workspace.name)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background {
+                                Capsule(style: .continuous)
+                                    .fill(tokens.selectionFill)
+                                    .overlay {
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(tokens.accent.opacity(0.35), lineWidth: 0.75)
+                                    }
+                            }
+                            .help(workspace.name)
+                    }
+                }
+
+                Button {
+                    model.toggleWorkspaceChecklist(target)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(ContactWorkspaceSelection.editButtonTitle)
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: isOpen ? .regular : .subtle))
+                .disabled(!ready || model.busy)
+                .accessibilityLabel(ContactWorkspaceSelection.editButtonTitle)
+                .accessibilityValue(summary)
+                .accessibilityHint(isOpen ? "Closes workspace checklist" : "Opens workspace checklist")
+            }
+
+            if isOpen {
+                checklistPanel
+            }
+        }
+    }
+
+    private var checklistPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Select workspaces")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(ContactWorkspaceSelection.doneButtonTitle) {
+                    model.closeWorkspaceChecklist()
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                .disabled(model.busy)
+            }
+
+            if model.workspaces.isEmpty {
+                Text("No workspaces yet.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 2)
+            } else {
+                Group {
+                    if model.workspaces.count > 6 {
+                        ScrollView {
+                            checklistRows
+                        }
+                        .frame(maxHeight: 190)
+                    } else {
+                        checklistRows
+                    }
+                }
+            }
+
+            Divider()
+
+            if model.showingInlineNewWorkspace {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        TextField("Workspace name", text: $model.inlineWorkspaceName)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit {
+                                if !model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    model.createInlineWorkspace(for: target)
+                                }
+                            }
+                        Button("Add") {
+                            model.createInlineWorkspace(for: target)
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                        .disabled(!ready || model.busy || model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Cancel") {
+                            model.cancelInlineNewWorkspace()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    if let error = model.inlineWorkspaceError {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                Button {
+                    model.startInlineNewWorkspace()
+                } label: {
+                    Label(ContactWorkspaceSelection.newWorkspaceButtonTitle, systemImage: "plus")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(tokens.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(!ready || model.busy)
+            }
+        }
+        .padding(10)
+        .notifdexSurface(.card)
+    }
+
+    private var checklistRows: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(model.workspaces) { workspace in
+                let isSelected = selectedIDs.contains(workspace.id)
+                Button {
+                    onToggleWorkspace(workspace, !isSelected)
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(isSelected ? tokens.accent : Color.secondary)
+                            .padding(.top, 1)
+                            .accessibilityHidden(true)
+                        Text(workspace.name)
+                            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 5)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(tokens.selectionFill)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!ready || model.busy)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(workspace.name)
+                .accessibilityValue(ContactWorkspaceSelection.checklistRowAccessibilityValue(isSelected: isSelected))
+                .accessibilityHint(ContactWorkspaceSelection.checklistRowAccessibilityHint(workspaceName: workspace.name, isSelected: isSelected))
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+            }
+        }
+    }
+}
+
 @MainActor
 struct NewPersonPopoverView: View {
     @ObservedObject var model: WorkflowModel
@@ -42,7 +316,7 @@ struct NewPersonPopoverView: View {
                     .font(.headline)
                 Spacer()
                 Button {
-                    model.showingNewPersonPopover = false
+                    model.cancelNewPersonPopover()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .medium))
@@ -80,19 +354,17 @@ struct NewPersonPopoverView: View {
                 }
             }
 
-            if !model.workspaces.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Workspace (optional)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Picker("Workspace", selection: $model.newPersonWorkspaceID) {
-                        Text("None").tag(nil as String?)
-                        ForEach(model.workspaces) { workspace in
-                            Text(workspace.name).tag(Optional(workspace.id))
-                        }
-                    }
-                    .labelsHidden()
-                }
+            ContactWorkspacesControl(
+                model: model,
+                target: .newPersonDraft,
+                selectedIDs: model.newPersonWorkspaceIDs,
+                tokens: tokens,
+                ready: ready
+            ) { workspace, _ in
+                model.newPersonWorkspaceIDs = ContactWorkspaceSelection.toggling(
+                    workspace.id,
+                    in: model.newPersonWorkspaceIDs
+                )
             }
 
             if let alert = model.alert, model.newPersonLinkingAlertID == alert.id,
@@ -115,7 +387,7 @@ struct NewPersonPopoverView: View {
 
             HStack {
                 Button("Cancel") {
-                    model.showingNewPersonPopover = false
+                    model.cancelNewPersonPopover()
                 }
                 .keyboardShortcut(.cancelAction)
                 Spacer()
@@ -480,50 +752,21 @@ struct ContactCardPopoverView: View {
                 }
             }
 
-            // Workspaces section
-            if !model.workspaces.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Workspaces")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(model.workspaces) { workspace in
-                                let active = model.personWorkspaceIDs.contains(workspace.id)
-                                Button {
-                                    model.edit {
-                                        try $0.setWorkspaceMembership(
-                                            person: personID,
-                                            workspace: workspace.id,
-                                            isMember: !active
-                                        )
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        if active {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 9.5, weight: .bold))
-                                        }
-                                        Text(workspace.name)
-                                            .font(.caption)
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .foregroundStyle(active ? tokens.accentText : Color.primary)
-                                    .background {
-                                        Capsule(style: .continuous)
-                                            .fill(active ? tokens.accent : tokens.subtleFill)
-                                            .overlay {
-                                                Capsule(style: .continuous)
-                                                    .strokeBorder(active ? Color.clear : tokens.hairline, lineWidth: 0.5)
-                                            }
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
+            // Contact workspaces section
+            ContactWorkspacesControl(
+                model: model,
+                target: .contactPopover(personID),
+                selectedIDs: model.cardID == personID ? model.personWorkspaceIDs : [],
+                tokens: tokens,
+                ready: ready
+            ) { workspace, isMember in
+                model.edit({
+                    try $0.setWorkspaceMembership(
+                        person: personID,
+                        workspace: workspace.id,
+                        isMember: isMember
+                    )
+                }, inPopover: true)
             }
 
             if let error = model.popoverError {

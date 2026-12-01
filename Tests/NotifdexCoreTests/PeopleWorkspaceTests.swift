@@ -123,4 +123,143 @@ final class PeopleWorkspaceTests: XCTestCase {
         XCTAssertEqual(try alerts(reopened, startup), [3, 2, 1])
         XCTAssertEqual(try alerts(reopened), [3, 2, 1])
     }
+
+    func testCreatePersonWithMultipleWorkspacesPersistsAndRollsBackOnInvalidWorkspace() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("capture.db").path
+
+        let personal: String
+        let startup: String
+        let advisory: String
+        let alertID: Int64
+        let personID: String
+
+        do {
+            let store = try CaptureStore(path: path)
+            let run = try store.startRun(at: 10)
+            try store.record(Observation(sourceID: "phone", sourceEventID: "multi-ws-1", capturedAt: 11,
+                                         description: "Messages, Maya Lin, Checking in, from iPhone",
+                                         title: "Maya Lin", body: "Checking in"), runID: run)
+            alertID = try XCTUnwrap(store.inbox(InboxQuery(search: "Checking in")).first?.id)
+            personal = try store.createWorkspace(name: "Personal")
+            startup = try store.createWorkspace(name: "Startup 1")
+            advisory = try store.createWorkspace(name: "Advisory Board")
+
+            // Invalid workspace in a multi-workspace create must roll back atomically.
+            XCTAssertThrowsError(try store.createPerson(
+                name: "Rolled Back",
+                linking: alertID,
+                workspaces: [personal, "missing-workspace-id"]
+            ))
+            XCTAssertTrue(try store.people().isEmpty)
+            XCTAssertNil(try store.inbox(InboxQuery(search: "Checking in")).first?.personID)
+
+            // Valid multi-workspace create links alert, saves handle, and assigns all selected workspaces.
+            personID = try store.createPerson(
+                name: "Maya Lin",
+                linking: alertID,
+                workspaces: [personal, startup],
+                identity: (platform: "Messages", identifier: "+15550199"),
+                rememberMatch: false
+            )
+            try store.setAlertWorkspace(alertID, to: advisory)
+            _ = try store.addPersonNote(person: personID, title: "Intro", body: "Met at demo day", at: 12)
+        }
+
+        // Reopen database to verify persistence across relaunch.
+        let reopened = try CaptureStore(path: path)
+        XCTAssertEqual(try reopened.people().map(\.id), [personID])
+        XCTAssertEqual(try reopened.workspaceIDs(for: personID), [personal, startup])
+        XCTAssertEqual(try reopened.people(in: personal).map(\.id), [personID])
+        XCTAssertEqual(try reopened.people(in: startup).map(\.id), [personID])
+        XCTAssertEqual(try reopened.people(in: advisory).map(\.id), [])
+
+        // Removing one membership keeps other memberships, contact details, history, and alert routing.
+        try reopened.setWorkspaceMembership(person: personID, workspace: personal, isMember: false)
+        XCTAssertEqual(try reopened.workspaceIDs(for: personID), [startup])
+        XCTAssertEqual(try reopened.people(in: personal).map(\.id), [])
+        XCTAssertEqual(try reopened.people(in: startup).map(\.id), [personID])
+        XCTAssertEqual(try reopened.identities(for: personID).map(\.identifier), ["+15550199"])
+        XCTAssertEqual(try reopened.personNotes(for: personID).map(\.body), ["Met at demo day"])
+        let linkedAlert = try XCTUnwrap(reopened.inbox(InboxQuery(scope: .person(personID))).first)
+        XCTAssertEqual(linkedAlert.id, alertID)
+        XCTAssertEqual(linkedAlert.workspaceID, advisory)
+    }
+
+    func testContactWorkspaceSelectionPresentationAndDraftHelpers() {
+        let workspaces = [
+            WorkspaceRecord(id: "w-adv", name: "Enterprise Strategic Advisory Board"),
+            WorkspaceRecord(id: "w-per", name: "Personal"),
+            WorkspaceRecord(id: "w-st1", name: "Startup 1")
+        ]
+
+        XCTAssertEqual(ContactWorkspaceSelection.controlTitle, "Contact workspaces")
+        XCTAssertEqual(ContactWorkspaceSelection.emptyStateText, "No workspaces")
+        XCTAssertEqual(ContactWorkspaceSelection.editButtonTitle, "Edit workspaces…")
+        XCTAssertEqual(ContactWorkspaceSelection.doneButtonTitle, "Done")
+        XCTAssertEqual(ContactWorkspaceSelection.newWorkspaceButtonTitle, "New workspace…")
+
+        // Empty selection
+        let empty = ContactWorkspaceSelection.selectedWorkspaces(from: workspaces, selectedIDs: [])
+        XCTAssertTrue(empty.isEmpty)
+        XCTAssertEqual(ContactWorkspaceSelection.accessibilitySummary(selectedWorkspaces: empty), "No workspaces")
+
+        // Multiple selection preserves workspace list order and drops unknown IDs
+        let selected = ContactWorkspaceSelection.selectedWorkspaces(
+            from: workspaces,
+            selectedIDs: ["w-st1", "w-per", "deleted-id"]
+        )
+        XCTAssertEqual(selected.map(\.name), ["Personal", "Startup 1"])
+        XCTAssertEqual(
+            ContactWorkspaceSelection.accessibilitySummary(selectedWorkspaces: selected),
+            "Personal, Startup 1"
+        )
+
+        // Checklist VoiceOver labels/values/hints
+        XCTAssertEqual(ContactWorkspaceSelection.checklistRowAccessibilityValue(isSelected: true), "Selected")
+        XCTAssertEqual(ContactWorkspaceSelection.checklistRowAccessibilityValue(isSelected: false), "Not selected")
+        XCTAssertEqual(
+            ContactWorkspaceSelection.checklistRowAccessibilityHint(workspaceName: "Startup 1", isSelected: true),
+            "Removes Startup 1 workspace"
+        )
+        XCTAssertEqual(
+            ContactWorkspaceSelection.checklistRowAccessibilityHint(workspaceName: "Startup 1", isSelected: false),
+            "Adds Startup 1 workspace"
+        )
+
+        // Draft initialization and multi-select toggling
+        XCTAssertEqual(
+            ContactWorkspaceSelection.initialDraftSelection(
+                alertWorkspaceID: "w-st1",
+                activePeopleWorkspaceID: "w-per",
+                isPeopleMode: false
+            ),
+            ["w-st1"]
+        )
+        XCTAssertEqual(
+            ContactWorkspaceSelection.initialDraftSelection(
+                alertWorkspaceID: nil,
+                activePeopleWorkspaceID: "w-per",
+                isPeopleMode: true
+            ),
+            ["w-per"]
+        )
+        XCTAssertEqual(
+            ContactWorkspaceSelection.initialDraftSelection(
+                alertWorkspaceID: nil,
+                activePeopleWorkspaceID: "w-per",
+                isPeopleMode: false
+            ),
+            []
+        )
+
+        var draft: Set<String> = []
+        draft = ContactWorkspaceSelection.toggling("w-per", in: draft)
+        draft = ContactWorkspaceSelection.toggling("w-st1", in: draft)
+        XCTAssertEqual(draft, ["w-per", "w-st1"])
+        draft = ContactWorkspaceSelection.toggling("w-per", in: draft)
+        XCTAssertEqual(draft, ["w-st1"])
+    }
 }

@@ -42,3 +42,17 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertIn("configuredApps: appModel.state.settings?.apps ?? []", workflow)
         self.assertIn("observedApps: apps", workflow)
         self.assertNotIn("ForEach(ContactSuggestions.supportedPlatforms", workflow)
+
+    def test_shared_contact_workspaces_control_is_used_across_inbox_and_people(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        popovers = POPOVERS.read_text(encoding="utf-8")
+        self.assertIn("struct WrappingChipLayout: Layout", popovers)
+        self.assertIn("struct ContactWorkspacesControl: View", popovers)
+        self.assertIn("target: .newPersonDraft", popovers)
+        self.assertIn("target: .contactPopover(personID)", popovers)
+        self.assertIn("target: .personCard(id)", workflow)
+        self.assertIn('Picker("Alert workspace"', workflow)
+        self.assertIn("ContactWorkspaceSelection.doneButtonTitle", popovers)
+        self.assertIn("ContactWorkspaceSelection.newWorkspaceButtonTitle", popovers)
+        self.assertIn("ContactWorkspaceSelection.checklistRowAccessibilityValue", popovers)
+        self.assertIn("ContactWorkspaceSelection.checklistRowAccessibilityHint", popovers)

@@ -148,7 +148,7 @@ public struct PersonIdentity: Identifiable, Equatable {
 }
 
 
-public struct InboxRuleMatch: Equatable, Sendable {
+public struct InboxRuleMatch: Hashable, Sendable {
     public enum Field: String, CaseIterable, Identifiable, Codable, Sendable {
         case title, body, app
         public var id: String { rawValue }

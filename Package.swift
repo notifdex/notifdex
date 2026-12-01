@@ -35,6 +35,7 @@ let package = Package(
                 "Sources/NotifdexCore/HybridSync.swift",
                 "Sources/NotifdexCore/Inbox.swift",
                 "Sources/NotifdexCore/InboxPresentation.swift",
+                "Sources/NotifdexCore/InboxSelection.swift",
                 "Sources/NotifdexCore/Observation.swift",
                 "Sources/NotifdexCore/OnboardingChecklist.swift",
                 "Sources/NotifdexCore/RelationshipNetwork.swift",

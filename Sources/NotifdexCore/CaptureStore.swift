@@ -801,6 +801,15 @@ public extension CaptureStore {
         }
     }
 
+    func setRead(_ observations: [Int64], read: Bool) throws {
+        guard !observations.isEmpty else { return }
+        try transaction(operation: "bulk_set_read") {
+            for observation in observations {
+                try setRead(observation, read: read)
+            }
+        }
+    }
+
     func setFlag(_ observation: Int64, flagged: Bool) throws {
         let sql = flagged
             ? "INSERT INTO flagged_observations VALUES (?) ON CONFLICT DO NOTHING"
@@ -813,27 +822,62 @@ public extension CaptureStore {
         }
     }
 
-    func hideAlert(_ observation: Int64, at time: Double = Date().timeIntervalSince1970) throws {
-        try transaction {
-            try execute("INSERT INTO hidden_observations VALUES (?) ON CONFLICT DO NOTHING",
-                        strings: [String(observation)])
-            try? ensureAndBumpHiddenVersion(for: observation, at: time)
-            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-                try? execute("INSERT INTO hidden_observations VALUES (?) ON CONFLICT DO NOTHING",
-                             strings: [String(twinID)])
-                try? ensureAndBumpHiddenVersion(for: twinID, at: time)
+    func setFlag(_ observations: [Int64], flagged: Bool) throws {
+        guard !observations.isEmpty else { return }
+        try transaction(operation: "bulk_set_flag") {
+            for observation in observations {
+                try setFlag(observation, flagged: flagged)
             }
         }
     }
 
-    func restoreAlert(_ observation: Int64, at time: Double = Date().timeIntervalSince1970) throws {
-        try transaction {
-            try execute("DELETE FROM hidden_observations WHERE observation_id = ?", strings: [String(observation)])
-            try? ensureAndBumpHiddenVersion(for: observation, at: time)
-            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-                try? execute("DELETE FROM hidden_observations WHERE observation_id = ?", strings: [String(twinID)])
-                try? ensureAndBumpHiddenVersion(for: twinID, at: time)
+    func hideAlert(_ observation: Int64, at time: Double = Date().timeIntervalSince1970) throws {
+        try transaction(operation: "hide_alert") {
+            try hideAlertInTransaction(observation, at: time)
+        }
+    }
+
+    func hideAlerts(_ observations: [Int64], at time: Double = Date().timeIntervalSince1970) throws {
+        guard !observations.isEmpty else { return }
+        try transaction(operation: "bulk_hide_alerts") {
+            for observation in observations {
+                try hideAlertInTransaction(observation, at: time)
             }
+        }
+    }
+
+    private func hideAlertInTransaction(_ observation: Int64, at time: Double) throws {
+        try execute("INSERT INTO hidden_observations VALUES (?) ON CONFLICT DO NOTHING",
+                    strings: [String(observation)])
+        try? ensureAndBumpHiddenVersion(for: observation, at: time)
+        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+            try? execute("INSERT INTO hidden_observations VALUES (?) ON CONFLICT DO NOTHING",
+                         strings: [String(twinID)])
+            try? ensureAndBumpHiddenVersion(for: twinID, at: time)
+        }
+    }
+
+    func restoreAlert(_ observation: Int64, at time: Double = Date().timeIntervalSince1970) throws {
+        try transaction(operation: "restore_alert") {
+            try restoreAlertInTransaction(observation, at: time)
+        }
+    }
+
+    func restoreAlerts(_ observations: [Int64], at time: Double = Date().timeIntervalSince1970) throws {
+        guard !observations.isEmpty else { return }
+        try transaction(operation: "bulk_restore_alerts") {
+            for observation in observations {
+                try restoreAlertInTransaction(observation, at: time)
+            }
+        }
+    }
+
+    private func restoreAlertInTransaction(_ observation: Int64, at time: Double) throws {
+        try execute("DELETE FROM hidden_observations WHERE observation_id = ?", strings: [String(observation)])
+        try? ensureAndBumpHiddenVersion(for: observation, at: time)
+        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+            try? execute("DELETE FROM hidden_observations WHERE observation_id = ?", strings: [String(twinID)])
+            try? ensureAndBumpHiddenVersion(for: twinID, at: time)
         }
     }
 
@@ -863,26 +907,71 @@ public extension CaptureStore {
         }
     }
 
+    func previewHideRules(_ matches: [InboxRuleMatch]) throws -> Int {
+        guard !matches.isEmpty else { return 0 }
+        var matchedIDs = Set<Int64>()
+        for match in matches {
+            try validateHideRule(match)
+            let ids: [Int64]
+            switch match.field {
+            case .title, .body:
+                ids = try readRows("""
+                    SELECT o.id FROM observations o WHERE \(Self.appCategory) = ? AND o.\(match.field.rawValue) = ?
+                    """, strings: [match.app, match.text]) { sqlite3_column_int64($0, 0) }
+            case .app:
+                ids = try readRows("""
+                    SELECT o.id FROM observations o WHERE \(Self.appCategory) = ?
+                    """, strings: [match.app]) { sqlite3_column_int64($0, 0) }
+            }
+            matchedIDs.formUnion(ids)
+        }
+        return matchedIDs.count
+    }
+
     @discardableResult
     func addHideRule(_ match: InboxRuleMatch, at time: Double = Date().timeIntervalSince1970) throws -> Bool {
         try validateHideRule(match)
-        return try transaction {
-            let existing = try readRows("""
-                SELECT enabled FROM inbox_filters WHERE app = ? AND field = ? AND value = ? LIMIT 1
-                """, strings: [match.app, match.field.rawValue, match.text]) { sqlite3_column_int($0, 0) != 0 }.first
-            if let existing {
-                if existing { return false }
-                try execute("""
-                    UPDATE inbox_filters SET enabled = 1, updated_at = max(updated_at, ?)
-                    WHERE app = ? AND field = ? AND value = ?
-                    """, numbersFirst: [time], strings: [match.app, match.field.rawValue, match.text])
-                return true
-            }
-            try execute("""
-                INSERT INTO inbox_filters (app, field, value, enabled, updated_at) VALUES (?, ?, ?, 1, ?)
-                """, strings: [match.app, match.field.rawValue, match.text], numbers: [time])
-            return sqlite3_changes(database) == 1
+        return try transaction(operation: "add_hide_rule") {
+            try addHideRuleInTransaction(match, at: time)
         }
+    }
+
+    @discardableResult
+    func addHideRules(_ matches: [InboxRuleMatch], at time: Double = Date().timeIntervalSince1970) throws -> [InboxRuleMatch] {
+        guard !matches.isEmpty else { return [] }
+        for match in matches { try validateHideRule(match) }
+        return try transaction(operation: "bulk_add_hide_rules") {
+            var added: [InboxRuleMatch] = []
+            for match in matches {
+                if try addHideRuleInTransaction(match, at: time) {
+                    added.append(match)
+                }
+            }
+            guard !added.isEmpty else {
+                throw StoreError(description: matches.count == 1
+                    ? "That hide rule already exists."
+                    : "Those hide rules already exist.")
+            }
+            return added
+        }
+    }
+
+    private func addHideRuleInTransaction(_ match: InboxRuleMatch, at time: Double) throws -> Bool {
+        let existing = try readRows("""
+            SELECT enabled FROM inbox_filters WHERE app = ? AND field = ? AND value = ? LIMIT 1
+            """, strings: [match.app, match.field.rawValue, match.text]) { sqlite3_column_int($0, 0) != 0 }.first
+        if let existing {
+            if existing { return false }
+            try execute("""
+                UPDATE inbox_filters SET enabled = 1, updated_at = max(updated_at, ?)
+                WHERE app = ? AND field = ? AND value = ?
+                """, numbersFirst: [time], strings: [match.app, match.field.rawValue, match.text])
+            return true
+        }
+        try execute("""
+            INSERT INTO inbox_filters (app, field, value, enabled, updated_at) VALUES (?, ?, ?, 1, ?)
+            """, strings: [match.app, match.field.rawValue, match.text], numbers: [time])
+        return sqlite3_changes(database) == 1
     }
 
     func setHideRuleEnabled(_ match: InboxRuleMatch, enabled: Bool, at time: Double = Date().timeIntervalSince1970) throws {
@@ -894,11 +983,24 @@ public extension CaptureStore {
     }
 
     func removeHideRule(_ match: InboxRuleMatch, at time: Double = Date().timeIntervalSince1970) throws {
-        try transaction {
-            try execute("DELETE FROM inbox_filters WHERE app = ? AND field = ? AND value = ?",
-                        strings: [match.app, match.field.rawValue, match.text])
-            try recordSyncTombstone(entityType: "inbox_filter", entityID: match.canonicalSyncKey, at: time)
+        try transaction(operation: "remove_hide_rule") {
+            try removeHideRuleInTransaction(match, at: time)
         }
+    }
+
+    func removeHideRules(_ matches: [InboxRuleMatch], at time: Double = Date().timeIntervalSince1970) throws {
+        guard !matches.isEmpty else { return }
+        try transaction(operation: "bulk_remove_hide_rules") {
+            for match in matches {
+                try removeHideRuleInTransaction(match, at: time)
+            }
+        }
+    }
+
+    private func removeHideRuleInTransaction(_ match: InboxRuleMatch, at time: Double) throws {
+        try execute("DELETE FROM inbox_filters WHERE app = ? AND field = ? AND value = ?",
+                    strings: [match.app, match.field.rawValue, match.text])
+        try recordSyncTombstone(entityType: "inbox_filter", entityID: match.canonicalSyncKey, at: time)
     }
 
     func inboxFilters() throws -> [InboxFilter] {
@@ -1254,6 +1356,15 @@ public extension CaptureStore {
         for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
             try? execute(sql, strings: [String(twinID)], numbers: [saved ? 1 : 0])
             try? bumpExistingSyncWorkflowVersion(for: twinID)
+        }
+    }
+
+    func setSaved(_ observations: [Int64], saved: Bool) throws {
+        guard !observations.isEmpty else { return }
+        try transaction(operation: "bulk_set_saved") {
+            for observation in observations {
+                try setSaved(observation, saved: saved)
+            }
         }
     }
 

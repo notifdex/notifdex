@@ -77,35 +77,55 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
 
 struct HideRulePreview: Identifiable {
     let id = UUID()
-    let match: InboxRuleMatch
+    let matches: [InboxRuleMatch]
     let count: Int
+
+    init(match: InboxRuleMatch, count: Int) {
+        self.matches = [match]
+        self.count = count
+    }
+
+    init(matches: [InboxRuleMatch], count: Int) {
+        self.matches = matches
+        self.count = count
+    }
 }
 
 enum InboxHide: Equatable {
     case alert(Int64)
+    case alerts([Int64])
     case rule(InboxRuleMatch)
+    case rules([InboxRuleMatch])
 
     var message: String {
         switch self {
         case .alert: return "Alert hidden."
+        case .alerts(let ids): return ids.count == 1 ? "Alert hidden." : "\(ids.count) alerts hidden."
         case .rule: return "Matching alerts hidden."
+        case .rules(let matches):
+            return matches.count == 1 ? "Matching alerts hidden." : "Matching alerts hidden (\(matches.count) rules)."
         }
     }
 
     func apply(to store: CaptureStore) throws {
         switch self {
         case .alert(let id): try store.hideAlert(id)
+        case .alerts(let ids): try store.hideAlerts(ids)
         case .rule(let match):
             guard try store.addHideRule(match) else {
                 throw StoreError(description: "That hide rule already exists.")
             }
+        case .rules(let matches):
+            _ = try store.addHideRules(matches)
         }
     }
 
     func remove(from store: CaptureStore) throws {
         switch self {
         case .alert(let id): try store.restoreAlert(id)
+        case .alerts(let ids): try store.restoreAlerts(ids)
         case .rule(let match): try store.removeHideRule(match)
+        case .rules(let matches): try store.removeHideRules(matches)
         }
     }
 }
@@ -122,7 +142,7 @@ final class WorkflowModel: ObservableObject {
     @Published var workspaceID: String?
     @Published var showingNewWorkspace = false
     @Published var workspaceName = ""
-    @Published var selected: Int64?
+    @Published var selectedIDs: Set<Int64> = []
     @Published var inboxDetailWidth: CGFloat?
     @Published var hoveredMode: WorkflowMode?
     @Published var hoveredUtilityModal: UtilityModalKind?
@@ -247,9 +267,32 @@ final class WorkflowModel: ObservableObject {
         return loadedQuery?.workspaceID == workspaceID ? workspacePeople : []
     }
 
+    var selected: Int64? {
+        get { InboxSelectionState.autoMarkReadID(for: selectedIDs) }
+        set { selectedIDs = newValue.map { [$0] } ?? [] }
+    }
+
+    var isMultiSelecting: Bool { selectedIDs.count > 1 }
+
+    var selectedEntries: [InboxEntry] {
+        InboxSelectionState.resolveTargets(ids: selectedIDs, visibleEntries: visibleEntries)
+    }
+
+    var selectedBulkSummary: InboxBulkActionSummary {
+        InboxBulkActionSummary(entries: selectedEntries)
+    }
+
+    func clearSelection() {
+        selectedIDs.removeAll()
+    }
+
+    func selectAllVisible() {
+        selectedIDs = Set(visibleEntries.prefix(limit).map(\.id))
+    }
+
     var alert: InboxEntry? {
-        guard isCurrentQuery else { return nil }
-        return entries.first { $0.id == selected } ?? (loadedAlert?.id == selected ? loadedAlert : nil)
+        guard isCurrentQuery, let single = selected else { return nil }
+        return entries.first { $0.id == single } ?? (loadedAlert?.id == single ? loadedAlert : nil)
     }
 
     func load(query: InboxQuery) {
@@ -343,6 +386,11 @@ final class WorkflowModel: ObservableObject {
                 if isPeople, person != nil, value.2 == nil { self.person = nil }
                 if isPeople, query.workspaceID != nil, selected != nil, value.8 == nil { self.selected = nil }
                 if keepsOpenDetail, selected != nil, value.8 == nil { self.selected = nil }
+                if self.selectedIDs.count > 1 {
+                    let liveIDs = Set(value.0.map(\.id))
+                    let pruned = self.selectedIDs.intersection(liveIDs)
+                    if pruned != self.selectedIDs { self.selectedIDs = pruned }
+                }
             case .failure(let error): self.error = String(describing: error)
             }
         })
@@ -354,8 +402,17 @@ final class WorkflowModel: ObservableObject {
     }
 
     func clearSelectionIfCollapsed() {
-        guard mode.hasTriageControls, let app = alert?.app, !inboxPresentation.isExpanded(app) else { return }
-        selected = nil
+        guard mode.hasTriageControls else { return }
+        if let app = alert?.app, !inboxPresentation.isExpanded(app) {
+            selected = nil
+            return
+        }
+        let pruned = InboxSelectionState.pruningCollapsed(
+            selection: selectedIDs,
+            entries: entries,
+            presentation: inboxPresentation
+        )
+        if pruned != selectedIDs { selectedIDs = pruned }
     }
 
     func loadMore() { limit = min(1000, limit + 50) }
@@ -556,17 +613,70 @@ final class WorkflowModel: ObservableObject {
         }
     }
 
+    func setRead(_ ids: [Int64], read: Bool) {
+        guard !ids.isEmpty else { return }
+        edit { try $0.setRead(ids, read: read) }
+    }
+
+    func setFlag(_ ids: [Int64], flagged: Bool) {
+        guard !ids.isEmpty else { return }
+        edit { try $0.setFlag(ids, flagged: flagged) }
+    }
+
+    func setSaved(_ ids: [Int64], saved: Bool) {
+        guard !ids.isEmpty else { return }
+        edit { try $0.setSaved(ids, saved: saved) }
+    }
+
+    func hideAlerts(_ ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        let action: InboxHide = ids.count == 1 ? .alert(ids[0]) : .alerts(ids)
+        edit({ try action.apply(to: $0) }) { [weak self] in
+            self?.lastHide = action
+            self?.selectedIDs.subtract(ids)
+        }
+    }
+
+    func restoreAlerts(_ ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        let action: InboxHide = ids.count == 1 ? .alert(ids[0]) : .alerts(ids)
+        edit({ try action.remove(from: $0) }) { [weak self] in
+            if self?.lastHide == action { self?.lastHide = nil }
+            self?.selectedIDs.subtract(ids)
+        }
+    }
+
     func reviewHideRule(_ match: InboxRuleMatch) {
-        guard !busy else { return }
+        reviewHideRules([match])
+    }
+
+    func reviewHideRules(_ matches: [InboxRuleMatch]) {
+        guard !busy, !matches.isEmpty else { return }
         busy = true
         error = nil
-        worker.withStore({ try $0.previewHideRule(match) }) { [weak self] result in
+        worker.withStore({ try $0.previewHideRules(matches) }) { [weak self] result in
             guard let self else { return }
             self.busy = false
             switch result {
-            case .success(let count): self.hideRulePreview = HideRulePreview(match: match, count: count)
+            case .success(let count): self.hideRulePreview = HideRulePreview(matches: matches, count: count)
             case .failure(let error): self.error = String(describing: error)
             }
+        }
+    }
+
+    func applyHideRules(_ matches: [InboxRuleMatch]) {
+        guard !matches.isEmpty else { return }
+        if matches.count == 1 {
+            hide(.rule(matches[0]))
+            return
+        }
+        var added: [InboxRuleMatch] = []
+        edit({ store in
+            added = try store.addHideRules(matches)
+        }) { [weak self] in
+            guard !added.isEmpty else { return }
+            self?.lastHide = added.count == 1 ? .rule(added[0]) : .rules(added)
+            self?.clearSelection()
         }
     }
 
@@ -952,23 +1062,27 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         .onChange(of: appModel.syncDataRevision) { _, _ in
             if ready { model.load(query: model.query) }
         }
-        .onChange(of: model.selected) { _, _ in
+        .onChange(of: model.selectedIDs) { _, newSelection in
             model.name = ""
             model.identifier = ""
             model.closeContactPopovers()
             model.showingAddHandleInline = false
             model.cancelRename()
-            if let alert = model.alert {
-                model.identityApp = ContactSuggestions.defaultPlatform(for: alert.app)
-            }
-            let defaultDue = Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
-            model.due = model.alert?.dueAt.map { Date(timeIntervalSince1970: $0) } ?? defaultDue
-            if ready {
-                if let alert = model.alert, !alert.isRead { model.markOpened(alert) }
-                else { model.load(query: model.query) }
+            if InboxSelectionState.autoMarkReadID(for: newSelection) != nil {
+                if let alert = model.alert {
+                    model.identityApp = ContactSuggestions.defaultPlatform(for: alert.app)
+                }
+                let defaultDue = Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now
+                model.due = model.alert?.dueAt.map { Date(timeIntervalSince1970: $0) } ?? defaultDue
+                if ready {
+                    if let alert = model.alert, !alert.isRead { model.markOpened(alert) }
+                    else { model.load(query: model.query) }
+                }
+            } else if newSelection.isEmpty, ready {
+                model.load(query: model.query)
             }
         }
-        .onChange(of: showsInspector) { _, visible in
+        .onChange(of: showsWideInspector) { _, visible in
             if !visible { model.inboxDetailWidth = nil }
             if !visible {
                 model.hoveringDivider = false
@@ -1405,6 +1519,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         }
     }
 
+    private var showsWideInspector: Bool {
+        showsInspector || model.isMultiSelecting
+    }
+
     private var inboxSplit: some View {
         GeometryReader { geometry in
             let minimumFeedWidth: CGFloat = 250
@@ -1418,7 +1536,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
 
             HStack(spacing: 0) {
                 feed.frame(minWidth: minimumFeedWidth, maxWidth: .infinity)
-                if showsInspector {
+                if showsWideInspector {
                     ZStack {
                         Color.black.opacity(0.001)
                         Rectangle()
@@ -1599,6 +1717,15 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if model.isMultiSelecting, !(model.mode == .people && model.peopleDisplayMode == .map) {
+                floatingBulkActionBar
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.isMultiSelecting)
     }
 
     private func inspector(compact: Bool) -> some View {
@@ -1747,11 +1874,18 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         case .people, .today, .notes, .docs: InboxPresentation()
         }
         // SwiftUI may clear a selection when its row leaves the list. Keep the
-        // detail open in Inbox and Flagged until the user chooses another item.
-        let selection = Binding<Int64?>(
-            get: { rows.contains { $0.id == model.selected } ? model.selected : nil },
-            set: { id in
-                if id != nil || !model.mode.hasTriageControls { model.selected = id }
+        // single-alert detail open in Inbox and Flagged until the user chooses
+        // another item or presses Escape.
+        let visibleIDs = Set(rows.map(\.id))
+        let selection = Binding<Set<Int64>>(
+            get: { model.selectedIDs.intersection(visibleIDs) },
+            set: { next in
+                model.selectedIDs = InboxSelectionState.reconciledSelection(
+                    current: model.selectedIDs,
+                    proposed: next,
+                    visibleIDs: visibleIDs,
+                    retainsSingleMissingRow: model.mode.hasTriageControls
+                )
             }
         )
         return List(selection: selection) {
@@ -1771,12 +1905,228 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 }
             }
         }
+        .contextMenu(forSelectionType: Int64.self) { ids in
+            alertContextMenu(for: ids, rows: rows)
+        }
+        .onKeyPress(.escape) {
+            guard !model.selectedIDs.isEmpty else { return .ignored }
+            model.clearSelection()
+            return .handled
+        }
         .notifdexSurface(.inboxList)
         .overlay {
             if rows.isEmpty {
                 Text(ready ? "No matching alerts" : "Opening inbox…").foregroundStyle(.secondary)
                     .allowsHitTesting(false)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func alertContextMenu(for ids: Set<Int64>, rows: [InboxEntry]) -> some View {
+        let targets = InboxSelectionState.resolveTargets(ids: ids, visibleEntries: rows)
+        let summary = InboxBulkActionSummary(entries: targets)
+        if summary.isSingle, let entry = targets.first {
+            if model.mode != .hidden && InboxDestination.canOpen(entry.app) {
+                Button("Open in \(entry.app)") { model.open(entry) }
+                Divider()
+            }
+            Button(entry.isRead ? "Mark Unread" : "Mark Read") {
+                model.setRead([entry.id], read: !entry.isRead)
+            }
+            .disabled(!ready || model.busy)
+            Button(entry.isFlagged ? "Remove Flag" : "Flag Alert") {
+                model.setFlag([entry.id], flagged: !entry.isFlagged)
+            }
+            .disabled(!ready || model.busy)
+            Button(entry.saved ? "Remove from Saved" : "Save for Later") {
+                model.setSaved([entry.id], saved: !entry.saved)
+            }
+            .disabled(!ready || model.busy)
+            Divider()
+            if model.mode == .hidden {
+                if entry.individuallyHidden {
+                    Button("Restore Alert") { model.restoreAlerts([entry.id]) }
+                        .disabled(!ready || model.busy)
+                }
+                if entry.titleFiltered {
+                    Button("Remove Matching Title Rule") {
+                        model.restore(.rule(InboxRuleMatch(app: entry.app, field: .title, text: entry.title)))
+                    }
+                    .disabled(!ready || model.busy)
+                }
+                if entry.bodyFiltered {
+                    Button("Remove Matching Body Rule") {
+                        model.restore(.rule(InboxRuleMatch(app: entry.app, field: .body, text: entry.body)))
+                    }
+                    .disabled(!ready || model.busy)
+                }
+                if entry.appFiltered {
+                    Button("Remove \(entry.app) App Hide Rule") {
+                        model.restore(.rule(InboxRuleMatch(app: entry.app, field: .app, text: entry.app)))
+                    }
+                    .disabled(!ready || model.busy)
+                }
+            } else {
+                Button("Hide Alert") { model.hideAlerts([entry.id]) }
+                    .disabled(!ready || model.busy)
+                if summary.canHideByTitle {
+                    Button(summary.hideByTitleTitle) { model.reviewHideRules(summary.titleHideRules) }
+                        .disabled(!ready || model.busy)
+                }
+                if summary.canHideByBody {
+                    Button(summary.hideByBodyTitle) { model.reviewHideRules(summary.bodyHideRules) }
+                        .disabled(!ready || model.busy)
+                }
+            }
+        } else if summary.isMultiple {
+            Section("\(summary.count) Alerts Selected") {
+                if summary.canMarkRead {
+                    Button(summary.markReadTitle) { model.setRead(summary.ids, read: true) }
+                        .disabled(!ready || model.busy)
+                }
+                if summary.canMarkUnread {
+                    Button(summary.markUnreadTitle) { model.setRead(summary.ids, read: false) }
+                        .disabled(!ready || model.busy)
+                }
+            }
+            Divider()
+            if summary.canFlag {
+                Button(summary.flagTitle) { model.setFlag(summary.ids, flagged: true) }
+                    .disabled(!ready || model.busy)
+            }
+            if summary.canUnflag {
+                Button(summary.unflagTitle) { model.setFlag(summary.ids, flagged: false) }
+                    .disabled(!ready || model.busy)
+            }
+            if summary.canSave {
+                Button(summary.saveTitle) { model.setSaved(summary.ids, saved: true) }
+                    .disabled(!ready || model.busy)
+            }
+            if summary.canUnsave {
+                Button(summary.unsaveTitle) { model.setSaved(summary.ids, saved: false) }
+                    .disabled(!ready || model.busy)
+            }
+            Divider()
+            if model.mode == .hidden {
+                if summary.canRestore {
+                    Button(summary.restoreTitle) { model.restoreAlerts(summary.individuallyHiddenIDs) }
+                        .disabled(!ready || model.busy)
+                }
+            } else {
+                Button(summary.hideTitle) { model.hideAlerts(summary.ids) }
+                    .disabled(!ready || model.busy)
+                if summary.canHideByTitle {
+                    Button(summary.hideByTitleTitle) { model.reviewHideRules(summary.titleHideRules) }
+                        .disabled(!ready || model.busy)
+                }
+                if summary.canHideByBody {
+                    Button(summary.hideByBodyTitle) { model.reviewHideRules(summary.bodyHideRules) }
+                        .disabled(!ready || model.busy)
+                }
+            }
+        }
+    }
+
+    private var floatingBulkActionBar: some View {
+        let summary = model.selectedBulkSummary
+        let tokens = themeTokens
+        return HStack(spacing: 8) {
+            Text("\(summary.count) selected")
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .padding(.leading, 4)
+
+            Divider().frame(height: 14)
+
+            Button {
+                model.setRead(summary.ids, read: summary.bulkReadTarget)
+            } label: {
+                Label(summary.bulkReadTarget ? "Read" : "Unread",
+                      systemImage: summary.bulkReadTarget ? "envelope.open" : "envelope.badge")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+            .help(summary.bulkReadTarget ? summary.markReadTitle : summary.markUnreadTitle)
+            .disabled(!ready || model.busy || summary.isEmpty)
+
+            Button {
+                model.setFlag(summary.ids, flagged: summary.bulkFlagTarget)
+            } label: {
+                Label(summary.bulkFlagTarget ? "Flag" : "Unflag",
+                      systemImage: summary.bulkFlagTarget ? "flag" : "flag.slash")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+            .help(summary.bulkFlagTarget ? summary.flagTitle : summary.unflagTitle)
+            .disabled(!ready || model.busy || summary.isEmpty)
+
+            Button {
+                model.setSaved(summary.ids, saved: summary.bulkSaveTarget)
+            } label: {
+                Label(summary.bulkSaveTarget ? "Save" : "Unsave",
+                      systemImage: summary.bulkSaveTarget ? "bookmark" : "bookmark.slash")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+            .help(summary.bulkSaveTarget ? summary.saveTitle : summary.unsaveTitle)
+            .disabled(!ready || model.busy || summary.isEmpty)
+
+            if model.mode == .hidden {
+                if summary.canRestore {
+                    Button {
+                        model.restoreAlerts(summary.individuallyHiddenIDs)
+                    } label: {
+                        Label("Restore", systemImage: "arrow.uturn.backward")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .help(summary.restoreTitle)
+                    .disabled(!ready || model.busy)
+                }
+            } else {
+                Menu {
+                    Button(summary.hideTitle) { model.hideAlerts(summary.ids) }
+                    if summary.canHideByTitle {
+                        Button(summary.hideByTitleTitle) { model.reviewHideRules(summary.titleHideRules) }
+                    }
+                    if summary.canHideByBody {
+                        Button(summary.hideByBodyTitle) { model.reviewHideRules(summary.bodyHideRules) }
+                    }
+                } label: {
+                    Label("Hide", systemImage: "eye.slash")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Hide selected alerts or hide all matching their titles or bodies")
+                .disabled(!ready || model.busy || summary.isEmpty)
+            }
+
+            Divider().frame(height: 14)
+
+            Button {
+                model.clearSelection()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear selection")
+            .help("Clear selection (Esc)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background {
+            Capsule(style: .continuous)
+                .fill(.regularMaterial)
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(tokens.hairline, lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.16), radius: 10, x: 0, y: 4)
         }
     }
 
@@ -1820,7 +2170,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     private func listedRows(_ rows: [InboxEntry]) -> some View {
         ForEach(rows) { row in
             entryRow(row, showActions: model.mode.hasTriageControls)
-                .notifdexAlertSelection(model.selected == row.id)
+                .notifdexAlertSelection(model.selectedIDs.contains(row.id))
                 .listRowBackground(Color.clear)
                 .tag(row.id)
         }
@@ -1984,7 +2334,9 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
 
     @ViewBuilder private var detail: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let alert = model.alert {
+            if model.isMultiSelecting {
+                multiSelectionDetail(model.selectedBulkSummary)
+            } else if let alert = model.alert {
                 alertDetail(alert)
                 if model.mode != .people, let id = alert.personID {
                     Divider()
@@ -2002,6 +2354,109 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             }
         }
         .disabled(!ready || model.busy)
+    }
+
+    private func multiSelectionDetail(_ summary: InboxBulkActionSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(summary.count) Alerts Selected")
+                    .font(.system(size: 20, weight: .regular, design: .serif))
+                Spacer()
+                Button("Clear") { model.clearSelection() }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    .help("Clear selection (Esc)")
+            }
+
+            Text("Right-click any selected alert or choose an action below.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                if summary.canMarkRead {
+                    Button {
+                        model.setRead(summary.ids, read: true)
+                    } label: {
+                        Label(summary.markReadTitle, systemImage: "envelope.open")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+                if summary.canMarkUnread {
+                    Button {
+                        model.setRead(summary.ids, read: false)
+                    } label: {
+                        Label(summary.markUnreadTitle, systemImage: "envelope.badge")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+                if summary.canFlag {
+                    Button {
+                        model.setFlag(summary.ids, flagged: true)
+                    } label: {
+                        Label(summary.flagTitle, systemImage: "flag")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+                if summary.canUnflag {
+                    Button {
+                        model.setFlag(summary.ids, flagged: false)
+                    } label: {
+                        Label(summary.unflagTitle, systemImage: "flag.slash")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+                if summary.canSave {
+                    Button {
+                        model.setSaved(summary.ids, saved: true)
+                    } label: {
+                        Label(summary.saveTitle, systemImage: "bookmark")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+                if summary.canUnsave {
+                    Button {
+                        model.setSaved(summary.ids, saved: false)
+                    } label: {
+                        Label(summary.unsaveTitle, systemImage: "bookmark.slash")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+                if model.mode == .hidden {
+                    if summary.canRestore {
+                        Button {
+                            model.restoreAlerts(summary.individuallyHiddenIDs)
+                        } label: {
+                            Label(summary.restoreTitle, systemImage: "arrow.uturn.backward")
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    }
+                } else {
+                    Button {
+                        model.hideAlerts(summary.ids)
+                    } label: {
+                        Label(summary.hideTitle, systemImage: "eye.slash")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    if summary.canHideByTitle {
+                        Button {
+                            model.reviewHideRules(summary.titleHideRules)
+                        } label: {
+                            Label(summary.hideByTitleTitle, systemImage: "text.badge.minus")
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    }
+                    if summary.canHideByBody {
+                        Button {
+                            model.reviewHideRules(summary.bodyHideRules)
+                        } label: {
+                            Label(summary.hideByBodyTitle, systemImage: "doc.badge.minus")
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    }
+                }
+            }
+        }
     }
 
     private func alertDetail(_ alert: InboxEntry) -> some View {
@@ -2406,33 +2861,61 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     }
 
     private func hideRuleReview(_ preview: HideRulePreview) -> some View {
-        let match = preview.match
+        let matches = preview.matches
+        let isSingle = matches.count == 1
+        let first = matches.first
+        let fieldLabel = first?.field.rawValue ?? "text"
+        let heading: String = {
+            if isSingle, let match = first {
+                return match.field == .app
+                    ? "Hide all alerts from \(match.app)?"
+                    : "Hide all with this \(match.field.rawValue)?"
+            }
+            let pluralField = first?.field == .title ? "titles" : "bodies"
+            return "Hide all matching these \(matches.count) \(pluralField)?"
+        }()
         return VStack(alignment: .leading, spacing: 12) {
-            Text(match.field == .app
-                 ? "Hide all alerts from \(match.app)?"
-                 : "Hide all with this \(match.field.rawValue)?").font(.title2)
-            LabeledContent("App", value: match.app)
-            if match.field != .app {
-                Text("Exact \(match.field.rawValue)")
+            Text(heading).font(.title2)
+            if isSingle, let match = first {
+                LabeledContent("App", value: match.app)
+                if match.field != .app {
+                    Text("Exact \(match.field.rawValue)")
+                        .font(.headline)
+                    ScrollView {
+                        Text(verbatim: match.text)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 110)
+                }
+            } else {
+                Text("Rules to add (\(matches.count))")
                     .font(.headline)
                 ScrollView {
-                    Text(verbatim: match.text)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(matches, id: \.self) { match in
+                            Text("\(match.app) · \(match.text)")
+                                .font(.callout)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
-                .frame(maxHeight: 110)
+                .frame(maxHeight: 140)
             }
             Text("Stored alerts that match: \(preview.count)")
-            Text(match.field == .app
-                 ? "This rule hides stored and future alerts from \(match.app) and syncs to your paired devices."
-                 : "This rule also hides future alerts from \(match.app) with the same \(match.field.rawValue) and syncs to your paired devices.")
+            Text(isSingle && first?.field == .app
+                 ? "This rule hides stored and future alerts from \(first?.app ?? "") and syncs to your paired devices."
+                 : (isSingle
+                    ? "This rule also hides future alerts from \(first?.app ?? "") with the same \(fieldLabel) and syncs to your paired devices."
+                    : "These rules also hide future matching alerts and sync to your paired devices."))
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Button("Cancel") { model.hideRulePreview = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Hide matching alerts") {
                     model.hideRulePreview = nil
-                    model.hide(.rule(match))
+                    model.applyHideRules(matches)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!ready || model.busy)

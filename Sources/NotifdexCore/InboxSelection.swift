@@ -1,0 +1,179 @@
+import Foundation
+
+/// Summarizes the aggregate state and available bulk actions for a set of
+/// targeted inbox alerts (either the active multi-selection or a single
+/// right-clicked unselected item).
+public struct InboxBulkActionSummary: Equatable, Sendable {
+    public let ids: [Int64]
+    public let unreadCount: Int
+    public let readCount: Int
+    public let flaggedCount: Int
+    public let unflaggedCount: Int
+    public let savedCount: Int
+    public let unsavedCount: Int
+    public let individuallyHiddenIDs: [Int64]
+    public let titleHideRules: [InboxRuleMatch]
+    public let bodyHideRules: [InboxRuleMatch]
+
+    public init(entries: [InboxEntry]) {
+        var seen = Set<Int64>()
+        var uniqueEntries: [InboxEntry] = []
+        uniqueEntries.reserveCapacity(entries.count)
+        for entry in entries where seen.insert(entry.id).inserted {
+            uniqueEntries.append(entry)
+        }
+        self.ids = uniqueEntries.map(\.id)
+        var unread = 0
+        var read = 0
+        var flagged = 0
+        var unflagged = 0
+        var saved = 0
+        var unsaved = 0
+        var hiddenIDs: [Int64] = []
+        var seenTitleRules = Set<InboxRuleMatch>()
+        var titleRules: [InboxRuleMatch] = []
+        var seenBodyRules = Set<InboxRuleMatch>()
+        var bodyRules: [InboxRuleMatch] = []
+        for entry in uniqueEntries {
+            if entry.isRead { read += 1 } else { unread += 1 }
+            if entry.isFlagged { flagged += 1 } else { unflagged += 1 }
+            if entry.saved { saved += 1 } else { unsaved += 1 }
+            if entry.individuallyHidden { hiddenIDs.append(entry.id) }
+            if entry.app != "Unknown app" {
+                if !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let rule = InboxRuleMatch(app: entry.app, field: .title, text: entry.title)
+                    if seenTitleRules.insert(rule).inserted { titleRules.append(rule) }
+                }
+                if !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let rule = InboxRuleMatch(app: entry.app, field: .body, text: entry.body)
+                    if seenBodyRules.insert(rule).inserted { bodyRules.append(rule) }
+                }
+            }
+        }
+        self.unreadCount = unread
+        self.readCount = read
+        self.flaggedCount = flagged
+        self.unflaggedCount = unflagged
+        self.savedCount = saved
+        self.unsavedCount = unsaved
+        self.individuallyHiddenIDs = hiddenIDs
+        self.titleHideRules = titleRules
+        self.bodyHideRules = bodyRules
+    }
+
+    public var count: Int { ids.count }
+    public var isEmpty: Bool { ids.isEmpty }
+    public var isSingle: Bool { count == 1 }
+    public var isMultiple: Bool { count > 1 }
+
+    public var canMarkRead: Bool { unreadCount > 0 }
+    public var canMarkUnread: Bool { readCount > 0 }
+    public var canFlag: Bool { unflaggedCount > 0 }
+    public var canUnflag: Bool { flaggedCount > 0 }
+    public var canSave: Bool { unsavedCount > 0 }
+    public var canUnsave: Bool { savedCount > 0 }
+    public var canRestore: Bool { !individuallyHiddenIDs.isEmpty }
+    public var canHideByTitle: Bool { !titleHideRules.isEmpty }
+    public var canHideByBody: Bool { !bodyHideRules.isEmpty }
+
+    public var markReadTitle: String {
+        isSingle ? "Mark Read" : "Mark \(count) as Read"
+    }
+
+    public var markUnreadTitle: String {
+        isSingle ? "Mark Unread" : "Mark \(count) as Unread"
+    }
+
+    public var flagTitle: String {
+        isSingle ? "Flag Alert" : "Flag \(count) Alerts"
+    }
+
+    public var unflagTitle: String {
+        isSingle ? "Remove Flag" : "Remove Flag from \(count) Alerts"
+    }
+
+    public var saveTitle: String {
+        isSingle ? "Save for Later" : "Save \(count) Alerts"
+    }
+
+    public var unsaveTitle: String {
+        isSingle ? "Remove from Saved" : "Remove \(count) from Saved"
+    }
+
+    public var hideTitle: String {
+        isSingle ? "Hide Alert" : "Hide \(count) Alerts"
+    }
+
+    public var hideByTitleTitle: String {
+        titleHideRules.count == 1
+            ? "Hide All with This Title"
+            : "Hide All Matching These \(titleHideRules.count) Titles"
+    }
+
+    public var hideByBodyTitle: String {
+        bodyHideRules.count == 1
+            ? "Hide All with This Body"
+            : "Hide All Matching These \(bodyHideRules.count) Bodies"
+    }
+
+    public var restoreTitle: String {
+        let restoreCount = individuallyHiddenIDs.count
+        return restoreCount == 1 ? "Restore Alert" : "Restore \(restoreCount) Alerts"
+    }
+
+    /// Smart target state for compact single-button toggles (e.g., floating bar):
+    /// applies the state when any selected item lacks it, otherwise removes it.
+    public var bulkReadTarget: Bool { unreadCount > 0 }
+    public var bulkFlagTarget: Bool { unflaggedCount > 0 }
+    public var bulkSaveTarget: Bool { unsavedCount > 0 }
+}
+
+/// Pure helpers for deterministic multi-select reconciliation in the alert list.
+public enum InboxSelectionState {
+    /// Auto-mark-read only fires when a single alert is selected.
+    public static func autoMarkReadID(for selection: Set<Int64>) -> Int64? {
+        selection.count == 1 ? selection.first : nil
+    }
+
+    /// Preserves the open single-alert detail in Inbox/Flagged when SwiftUI
+    /// clears selection because that row just left the filtered list (e.g., an
+    /// unread alert marked read under the Unread filter). Explicit clears while
+    /// the row is visible, or any multi-selection change, are accepted as-is.
+    public static func reconciledSelection(
+        current: Set<Int64>,
+        proposed: Set<Int64>,
+        visibleIDs: Set<Int64>,
+        retainsSingleMissingRow: Bool
+    ) -> Set<Int64> {
+        if proposed.isEmpty,
+           retainsSingleMissingRow,
+           current.count == 1,
+           let single = current.first,
+           !visibleIDs.contains(single) {
+            return current
+        }
+        return proposed
+    }
+
+    /// Removes selected alert IDs whose app section is currently collapsed.
+    public static func pruningCollapsed(
+        selection: Set<Int64>,
+        entries: [InboxEntry],
+        presentation: InboxPresentation
+    ) -> Set<Int64> {
+        guard !selection.isEmpty else { return selection }
+        let collapsedIDs = Set(entries.compactMap { entry in
+            presentation.isExpanded(entry.app) ? nil : entry.id
+        })
+        return selection.subtracting(collapsedIDs)
+    }
+
+    /// Resolves a set of targeted IDs against visible entries in list display order.
+    public static func resolveTargets(
+        ids: Set<Int64>,
+        visibleEntries: [InboxEntry]
+    ) -> [InboxEntry] {
+        guard !ids.isEmpty else { return [] }
+        return visibleEntries.filter { ids.contains($0.id) }
+    }
+}

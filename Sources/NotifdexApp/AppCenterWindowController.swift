@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import NotifdexCore
+import NotifdexMac
 import SwiftUI
 
 /// Native AppKit window controller for App Center (Safari/Mail architecture).
@@ -28,7 +29,7 @@ import SwiftUI
 final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
     private let model: AppModel
     private let appearance: AppearanceSettings
-    private let toolbarDelegate = AppCenterToolbarDelegate()
+    private let toolbarDelegate: AppCenterToolbarDelegate
     private var chromeSync = WindowChromeSyncState()
     private var zoomState = WindowZoomState()
     private var isApplyingProgrammaticZoom = false
@@ -40,6 +41,10 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
     init(model: AppModel, appearance: AppearanceSettings) {
         self.model = model
         self.appearance = appearance
+        self.toolbarDelegate = AppCenterToolbarDelegate(
+            onToggleSidebar: { [weak model] in model?.toggleSidebar() },
+            onToggleInspector: { [weak model] in model?.toggleInspector() }
+        )
 
         let window = AppCenterWindow(
             contentRect: NSRect(origin: .zero, size: Self.defaultContentSize),
@@ -423,14 +428,7 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private static func isInteractiveControl(_ view: NSView?) -> Bool {
-        var cursor = view
-        while let current = cursor {
-            if current is NSControl {
-                return true
-            }
-            cursor = current.superview
-        }
-        return false
+        TitlebarHitTesting.isInteractiveControl(view)
     }
 
     // MARK: - NSWindowDelegate
@@ -497,21 +495,48 @@ private final class NonInteractiveBackdropContainer: NSView {
 }
 
 @MainActor
-private final class BrandTitlebarView: NSView {
+private final class BrandTitlebarView: NSView, TitlebarDragPassThroughView {
     override var mouseDownCanMoveWindow: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 @MainActor
 private final class AppCenterToolbarDelegate: NSObject, NSToolbarDelegate {
+    private static let toggleSidebarItemIdentifier = NSToolbarItem.Identifier("com.notifdex.toolbar.toggleSidebar")
     private static let brandItemIdentifier = NSToolbarItem.Identifier("com.notifdex.toolbar.brand")
+    private static let toggleInspectorItemIdentifier = NSToolbarItem.Identifier("com.notifdex.toolbar.toggleInspector")
+
+    private let onToggleSidebar: () -> Void
+    private let onToggleInspector: () -> Void
+
+    init(
+        onToggleSidebar: @escaping () -> Void,
+        onToggleInspector: @escaping () -> Void
+    ) {
+        self.onToggleSidebar = onToggleSidebar
+        self.onToggleInspector = onToggleInspector
+        super.init()
+    }
+
+    @objc private func handleToggleSidebar(_ sender: Any?) {
+        onToggleSidebar()
+    }
+
+    @objc private func handleToggleInspector(_ sender: Any?) {
+        onToggleInspector()
+    }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.brandItemIdentifier]
+        [
+            Self.toggleSidebarItemIdentifier,
+            Self.brandItemIdentifier,
+            .flexibleSpace,
+            Self.toggleInspectorItemIdentifier,
+        ]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.brandItemIdentifier]
+        toolbarDefaultItemIdentifiers(toolbar)
     }
 
     func toolbar(
@@ -519,6 +544,35 @@ private final class AppCenterToolbarDelegate: NSObject, NSToolbarDelegate {
         itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
+        if itemIdentifier == Self.toggleSidebarItemIdentifier {
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.isBordered = true
+            item.isNavigational = true
+            item.label = "Sidebar"
+            item.toolTip = "Toggle Sidebar (⌃⌘S)"
+            item.image = NSImage(
+                systemSymbolName: "sidebar.left",
+                accessibilityDescription: "Toggle Sidebar"
+            )
+            item.target = self
+            item.action = #selector(handleToggleSidebar(_:))
+            return item
+        }
+
+        if itemIdentifier == Self.toggleInspectorItemIdentifier {
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.isBordered = true
+            item.label = "Inspector"
+            item.toolTip = "Toggle Inspector (⌥⌘I)"
+            item.image = NSImage(
+                systemSymbolName: "sidebar.right",
+                accessibilityDescription: "Toggle Inspector"
+            )
+            item.target = self
+            item.action = #selector(handleToggleInspector(_:))
+            return item
+        }
+
         guard itemIdentifier == Self.brandItemIdentifier else { return nil }
 
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)

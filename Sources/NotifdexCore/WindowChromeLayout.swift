@@ -638,6 +638,7 @@ public struct WindowChromeState: Equatable, Sendable {
 
     public var widthClass: AppWindowWidthClass
     public var activeDestination: AppNavigationDestination
+    public var sidebarCollapsed: Bool
     public var windowOwner: AppWindowOwner
     public var toolbarOwner: AppTitlebarOwner
     public var titlebarHitTarget: AppTitlebarHitTarget
@@ -660,6 +661,7 @@ public struct WindowChromeState: Equatable, Sendable {
     public init(
         widthClass: AppWindowWidthClass = .wide,
         activeDestination: AppNavigationDestination = .inbox,
+        sidebarCollapsed: Bool = false,
         windowOwner: AppWindowOwner = .appKitWindowController,
         toolbarOwner: AppTitlebarOwner = .appKitToolbar,
         titlebarHitTarget: AppTitlebarHitTarget = .nativeThemeFrame,
@@ -679,6 +681,7 @@ public struct WindowChromeState: Equatable, Sendable {
     ) {
         self.widthClass = widthClass
         self.activeDestination = activeDestination
+        self.sidebarCollapsed = sidebarCollapsed
         self.windowOwner = windowOwner
         self.toolbarOwner = toolbarOwner
         self.titlebarHitTarget = titlebarHitTarget
@@ -728,11 +731,11 @@ public struct WindowChromeState: Equatable, Sendable {
     }
 
     public var statusReachable: Bool {
-        widthClass == .wide ? statusInSidebarFooter : statusInCompactHeader
+        showsSidebar ? statusInSidebarFooter : statusInCompactHeader
     }
 
     public var appearanceReachable: Bool {
-        widthClass == .wide ? appearanceInSidebarFooter : appearanceInCompactHeader
+        showsSidebar ? appearanceInSidebarFooter : appearanceInCompactHeader
     }
 
     public var atMostOnePopoverOpen: Bool {
@@ -740,11 +743,11 @@ public struct WindowChromeState: Equatable, Sendable {
     }
 
     public var showsSidebar: Bool {
-        widthClass == .wide
+        widthClass == .wide && !sidebarCollapsed
     }
 
     public var showsCompactPicker: Bool {
-        widthClass == .compact
+        !showsSidebar
     }
 
     /// The active section is indicated by the LHS sidebar (wide) or the View picker (compact),
@@ -767,6 +770,10 @@ public struct WindowChromeState: Equatable, Sendable {
 
     public mutating func selectDestination(_ destination: AppNavigationDestination) {
         activeDestination = destination
+    }
+
+    public mutating func toggleSidebar() {
+        sidebarCollapsed.toggle()
     }
 
     public mutating func toggleStatusPopover() {
@@ -795,5 +802,77 @@ public struct WindowChromeState: Equatable, Sendable {
         case .none:
             break
         }
+    }
+}
+
+/// Pure, platform-independent state machine for dismissing and reopening the RHS
+/// info/detail inspector pane (issue #149).
+public struct InspectorPaneState: Equatable, Sendable {
+    public var isDismissed: Bool
+    public var lastInspectedIDs: Set<Int64>
+
+    public init(isDismissed: Bool = false, lastInspectedIDs: Set<Int64> = []) {
+        self.isDismissed = isDismissed
+        self.lastInspectedIDs = lastInspectedIDs
+    }
+
+    public func isVisible(isPeopleMode: Bool, currentSelection: Set<Int64>) -> Bool {
+        guard !isDismissed else { return false }
+        return isPeopleMode || !currentSelection.isEmpty
+    }
+
+    @discardableResult
+    public mutating func dismiss(isPeopleMode: Bool, currentSelection: Set<Int64>) -> Set<Int64> {
+        if !currentSelection.isEmpty {
+            lastInspectedIDs = currentSelection
+        }
+        isDismissed = true
+        return isPeopleMode ? currentSelection : []
+    }
+
+    @discardableResult
+    public mutating func toggle(
+        isPeopleMode: Bool,
+        currentSelection: Set<Int64>,
+        visibleIDs: [Int64]
+    ) -> Set<Int64> {
+        if isVisible(isPeopleMode: isPeopleMode, currentSelection: currentSelection) {
+            return dismiss(isPeopleMode: isPeopleMode, currentSelection: currentSelection)
+        }
+        if isPeopleMode {
+            isDismissed = false
+            return currentSelection
+        }
+        if !currentSelection.isEmpty {
+            isDismissed = false
+            lastInspectedIDs = currentSelection
+            return currentSelection
+        }
+        let visibleSet = Set(visibleIDs)
+        let restored = lastInspectedIDs.intersection(visibleSet)
+        if !restored.isEmpty {
+            isDismissed = false
+            lastInspectedIDs = restored
+            return restored
+        }
+        if let first = visibleIDs.first {
+            isDismissed = false
+            lastInspectedIDs = [first]
+            return [first]
+        }
+        isDismissed = false
+        return []
+    }
+
+    public mutating func noteSelectionChanged(_ selection: Set<Int64>) {
+        if !selection.isEmpty {
+            isDismissed = false
+            lastInspectedIDs = selection
+        }
+    }
+
+    public mutating func resetForModeChange() {
+        isDismissed = false
+        lastInspectedIDs = []
     }
 }

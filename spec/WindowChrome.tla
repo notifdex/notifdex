@@ -10,7 +10,8 @@ TitlebarHitTargets == {"native_theme_frame", "swiftui_hosting_view"}
 ToolbarStyles == {"unifiedCompact", "unified"}
 DoubleClickPrefs == {"maximize", "minimize", "none"}
 
-VARIABLES widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle,
+VARIABLES widthClass, activeMode, sidebarCollapsed,
+          windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle,
           brandInToolbar, brandPillHidden,
           statusInSidebarFooter, appearanceInSidebarFooter,
           statusInCompactHeader, appearanceInCompactHeader,
@@ -21,7 +22,8 @@ VARIABLES widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, 
           pendingChromeSync, chromeMutatedDuringDrag,
           action
 
-vars == <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle,
+vars == <<widthClass, activeMode, sidebarCollapsed,
+          windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle,
           brandInToolbar, brandPillHidden,
           statusInSidebarFooter, appearanceInSidebarFooter,
           statusInCompactHeader, appearanceInCompactHeader,
@@ -43,17 +45,17 @@ ControlsOccluded ==
 BrandVisible ==
     brandInToolbar /\ ~ControlsOccluded
 
-StatusReachable ==
-    IF widthClass = "wide" THEN statusInSidebarFooter ELSE statusInCompactHeader
-
-AppearanceReachable ==
-    IF widthClass = "wide" THEN appearanceInSidebarFooter ELSE appearanceInCompactHeader
-
 ShowsSidebar ==
-    widthClass = "wide"
+    widthClass = "wide" /\ ~sidebarCollapsed
 
 ShowsCompactPicker ==
-    widthClass = "compact"
+    ~ShowsSidebar
+
+StatusReachable ==
+    IF ShowsSidebar THEN statusInSidebarFooter ELSE statusInCompactHeader
+
+AppearanceReachable ==
+    IF ShowsSidebar THEN appearanceInSidebarFooter ELSE appearanceInCompactHeader
 
 ShowsMainPanelHeading ==
     FALSE
@@ -67,6 +69,7 @@ SidebarSectionsPartitionModes ==
 Init ==
     /\ widthClass = "wide"
     /\ activeMode \in PrimaryModes
+    /\ sidebarCollapsed = FALSE
     /\ windowOwner = "appkit_window_controller"
     /\ toolbarOwner = "appkit_toolbar"
     /\ titlebarHitTarget = "native_theme_frame"
@@ -100,7 +103,7 @@ ResizeWindow(w) ==
     /\ zoomed' = FALSE
     /\ hasRestoreFrame' = FALSE
     /\ action' = "resize"
-    /\ UNCHANGED <<activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -113,7 +116,7 @@ SelectMode(m) ==
     /\ m \in Modes
     /\ activeMode' = m
     /\ action' = "select_mode"
-    /\ UNCHANGED <<widthClass, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -127,7 +130,7 @@ ToggleStatusPopover ==
     /\ statusPopoverOpen' = ~statusPopoverOpen
     /\ appearancePopoverOpen' = IF statusPopoverOpen' THEN FALSE ELSE appearancePopoverOpen
     /\ action' = "toggle_status"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    doubleClickPref, zoomed, hasRestoreFrame, minimized,
@@ -140,7 +143,7 @@ ToggleAppearancePopover ==
     /\ appearancePopoverOpen' = ~appearancePopoverOpen
     /\ statusPopoverOpen' = IF appearancePopoverOpen' THEN FALSE ELSE statusPopoverOpen
     /\ action' = "toggle_appearance"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    doubleClickPref, zoomed, hasRestoreFrame, minimized,
@@ -154,7 +157,7 @@ BeginWindowDrag ==
     /\ dragging' = TRUE
     /\ draggedSinceMouseDown' = FALSE
     /\ action' = "begin_drag"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -168,7 +171,7 @@ MoveAcrossMonitor(s) ==
     /\ screen' = s
     /\ draggedSinceMouseDown' = TRUE
     /\ action' = "move_across_monitor"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -186,7 +189,7 @@ ChangeTransparency(t) ==
           ELSE /\ appliedTransparent' = t
                /\ pendingChromeSync' = FALSE
     /\ action' = "change_transparency"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -203,7 +206,7 @@ SwiftUIUpdateTick ==
                /\ pendingChromeSync' = FALSE
                /\ chromeMutatedDuringDrag' = chromeMutatedDuringDrag
     /\ action' = "swiftui_update_tick"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -218,7 +221,7 @@ EndWindowDrag ==
     /\ appliedTransparent' = desiredTransparent
     /\ pendingChromeSync' = FALSE
     /\ action' = "end_drag"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -240,7 +243,7 @@ DoubleClickEmptyTitlebar ==
                /\ hasRestoreFrame' = hasRestoreFrame
     /\ minimized' = IF doubleClickPref = "minimize" THEN TRUE ELSE minimized
     /\ action' = "double_click_empty_titlebar"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen, doubleClickPref,
@@ -251,7 +254,7 @@ DoubleClickEmptyTitlebar ==
 DoubleClickTitlebarControl ==
     /\ ~minimized
     /\ action' = "double_click_control"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -264,7 +267,7 @@ Deminiaturize ==
     /\ minimized
     /\ minimized' = FALSE
     /\ action' = "deminiaturize"
-    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+    /\ UNCHANGED <<widthClass, activeMode, sidebarCollapsed, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
                    statusInSidebarFooter, appearanceInSidebarFooter,
                    statusInCompactHeader, appearanceInCompactHeader,
                    statusPopoverOpen, appearancePopoverOpen,
@@ -273,9 +276,23 @@ Deminiaturize ==
                    chromeApplied, desiredTransparent, appliedTransparent,
                    pendingChromeSync, chromeMutatedDuringDrag>>
 
+ToggleSidebar ==
+    /\ ~dragging
+    /\ sidebarCollapsed' = ~sidebarCollapsed
+    /\ action' = "toggle_sidebar"
+    /\ UNCHANGED <<widthClass, activeMode, windowOwner, toolbarOwner, titlebarHitTarget, toolbarStyle, brandInToolbar, brandPillHidden,
+                   statusInSidebarFooter, appearanceInSidebarFooter,
+                   statusInCompactHeader, appearanceInCompactHeader,
+                   statusPopoverOpen, appearancePopoverOpen,
+                   doubleClickPref, zoomed, hasRestoreFrame, minimized,
+                   screen, dragging, draggedSinceMouseDown,
+                   chromeApplied, desiredTransparent, appliedTransparent,
+                   pendingChromeSync, chromeMutatedDuringDrag>>
+
 Next ==
     \/ \E w \in WidthClasses : ResizeWindow(w)
     \/ \E m \in Modes : SelectMode(m)
+    \/ ToggleSidebar
     \/ ToggleStatusPopover
     \/ ToggleAppearancePopover
     \/ BeginWindowDrag
@@ -292,6 +309,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ widthClass \in WidthClasses
     /\ activeMode \in Modes
+    /\ sidebarCollapsed \in BOOLEAN
     /\ windowOwner \in WindowOwners
     /\ toolbarOwner \in ToolbarOwners
     /\ titlebarHitTarget \in TitlebarHitTargets

@@ -434,6 +434,10 @@ extension View {
     func notifdexSurface(_ surface: AppearanceSurface) -> some View {
         modifier(AppSurfaceModifier(surface: surface))
     }
+
+    func notifdexGlassModal(cornerRadius: CGFloat = CGFloat(UtilityModalGeometry.defaultCornerRadius)) -> some View {
+        modifier(GlassModalSurfaceModifier(cornerRadius: cornerRadius))
+    }
 }
 
 struct VisualEffectBackdrop: NSViewRepresentable {
@@ -817,6 +821,125 @@ struct NotifdexGlassButtonStyle: ButtonStyle {
                     .overlay { shape.strokeBorder(borderColor, lineWidth: 0.5) }
             }
             .opacity(isEnabled ? 1.0 : 0.42)
+    }
+}
+
+/// Cohesive macOS glassmorphic surface for floating utility modals (Apps, Recovery).
+/// Combines native `NSVisualEffectView` within-window blur, subtle pigment glaze,
+/// directional specular rim highlight, inner top-left sheen, and soft outer elevation shadow.
+private struct GlassModalSurfaceModifier: ViewModifier {
+    let cornerRadius: CGFloat
+
+    @Environment(\.notifdexAppearanceConfig) private var config
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var usesGlass: Bool {
+        config.state.usesGlassPanels(
+            reduceTransparency: reduceTransparency,
+            increaseContrast: contrast == .increased
+        )
+    }
+
+    private var appliesSolidPigment: Bool {
+        config.state.appliesSolidPigment(increaseContrast: contrast == .increased)
+    }
+
+    func body(content: Content) -> some View {
+        let dark = colorScheme == .dark
+        let tokens = ThemeTokens(theme: config.colorTheme, dark: dark)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        content
+            .background {
+                modalFill(tokens: tokens, dark: dark)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .clipShape(shape)
+            .overlay {
+                modalRimHighlight(shape: shape, tokens: tokens, dark: dark)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .shadow(
+                color: Color.black.opacity(dark ? 0.44 : 0.16),
+                radius: 28,
+                x: 0,
+                y: 14
+            )
+            .shadow(
+                color: Color.black.opacity(dark ? 0.24 : 0.08),
+                radius: 5,
+                x: 0,
+                y: 2
+            )
+    }
+
+    @ViewBuilder
+    private func modalFill(tokens: ThemeTokens, dark: Bool) -> some View {
+        if usesGlass {
+            ZStack {
+                VisualEffectBackdrop(
+                    material: dark ? .hudWindow : .popover,
+                    blendingMode: .withinWindow,
+                    alpha: dark ? 0.92 : 0.88
+                )
+                LinearGradient(
+                    colors: tokens.windowTint.map { $0.opacity(dark ? 0.34 : 0.24) },
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [Color.white.opacity(dark ? 0.10 : 0.34), .clear],
+                    center: .topLeading,
+                    startRadius: 4,
+                    endRadius: 260
+                )
+            }
+        } else if appliesSolidPigment {
+            LinearGradient(
+                colors: tokens.windowTint,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        } else {
+            Color(nsColor: .windowBackgroundColor)
+        }
+    }
+
+    @ViewBuilder
+    private func modalRimHighlight(
+        shape: RoundedRectangle,
+        tokens: ThemeTokens,
+        dark: Bool
+    ) -> some View {
+        if usesGlass {
+            ZStack {
+                shape.strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(dark ? 0.34 : 0.78), location: 0.0),
+                            .init(color: Color.white.opacity(dark ? 0.08 : 0.24), location: 0.45),
+                            .init(color: Color.white.opacity(dark ? 0.18 : 0.46), location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+                shape.stroke(
+                    Color.black.opacity(dark ? 0.34 : 0.08),
+                    lineWidth: 0.5
+                )
+            }
+        } else {
+            shape.strokeBorder(
+                contrast == .increased ? Color.primary.opacity(0.35) : tokens.hairlineStrong,
+                lineWidth: contrast == .increased ? 1 : 0.75
+            )
+        }
     }
 }
 #endif

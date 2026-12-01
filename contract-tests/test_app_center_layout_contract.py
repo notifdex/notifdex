@@ -180,3 +180,14 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("Smoke test: minimized window restored", smoke_app)
         self.assertIn("ActivationPolicyAlwaysRegular", window_drag_tla)
         self.assertIn("App Center", render_cask)
+
+    def test_inbox_app_group_headers_use_full_row_disclosure_button(self):
+        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        self.assertIn("appSectionHeader(app: app, section: section)", workflow)
+        self.assertIn("struct AppGroupDisclosureButtonStyle: ButtonStyle", workflow)
+        self.assertIn(".frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)", workflow)
+        self.assertIn(".contentShape(Rectangle())", workflow)
+        self.assertIn(".accessibilityLabel(section.disclosureAccessibilityLabel)", workflow)
+        self.assertIn(".accessibilityValue(section.disclosureAccessibilityValue)", workflow)
+        self.assertIn(".accessibilityHint(section.disclosureAccessibilityHint)", workflow)
+        self.assertIn(".accessibilityAddTraits(.isHeader)", workflow)

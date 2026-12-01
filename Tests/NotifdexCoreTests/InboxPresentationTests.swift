@@ -34,4 +34,83 @@ final class InboxPresentationTests: XCTestCase {
         layout.toggle("X")
         XCTAssertEqual(layout.sections(for: rows).last?.expanded, true)
     }
+
+    func testDisclosureAccessibilityReportsAppNameStateAndCount() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let run = try store.startRun(at: 1)
+        try store.record(Observation(sourceID: "fixture", sourceEventID: "1", capturedAt: 2,
+                                     description: "Messages, Alice, Ping, from iPhone",
+                                     title: "Alice", body: "Ping"), runID: run)
+        try store.record(Observation(sourceID: "fixture", sourceEventID: "2", capturedAt: 3,
+                                     description: "X, Bob, First, from iPhone",
+                                     title: "Bob", body: "First"), runID: run)
+        try store.record(Observation(sourceID: "fixture", sourceEventID: "3", capturedAt: 4,
+                                     description: "X, Carol, Second, from iPhone",
+                                     title: "Carol", body: "Second"), runID: run)
+
+        let rows = try store.inbox(InboxQuery())
+        var layout = InboxPresentation(order: .byApp)
+
+        let expandedSections = layout.sections(for: rows)
+        let messages = try XCTUnwrap(expandedSections.first { $0.app == "Messages" })
+        XCTAssertEqual(messages.disclosureAccessibilityLabel, "Messages")
+        XCTAssertEqual(messages.disclosureAccessibilityValue, "Expanded, 1 alert")
+        XCTAssertEqual(messages.disclosureAccessibilityHint, "Collapses Messages alerts")
+
+        let xExpanded = try XCTUnwrap(expandedSections.first { $0.app == "X" })
+        XCTAssertEqual(xExpanded.disclosureAccessibilityLabel, "X")
+        XCTAssertEqual(xExpanded.disclosureAccessibilityValue, "Expanded, 2 alerts")
+        XCTAssertEqual(xExpanded.disclosureAccessibilityHint, "Collapses X alerts")
+
+        layout.toggle("X")
+        let xCollapsed = try XCTUnwrap(layout.sections(for: rows).first { $0.app == "X" })
+        XCTAssertEqual(xCollapsed.disclosureAccessibilityLabel, "X")
+        XCTAssertEqual(xCollapsed.disclosureAccessibilityValue, "Collapsed, 2 alerts")
+        XCTAssertEqual(xCollapsed.disclosureAccessibilityHint, "Expands X alerts")
+    }
+
+    func testRapidTogglesAndLiveArrivalsPreserveCollapsedState() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let run = try store.startRun(at: 1)
+        try store.record(Observation(sourceID: "fixture", sourceEventID: "1", capturedAt: 2,
+                                     description: "Messages, Alice, Hello, from iPhone",
+                                     title: "Alice", body: "Hello"), runID: run)
+        try store.record(Observation(sourceID: "fixture", sourceEventID: "2", capturedAt: 3,
+                                     description: "X, Bob, Update, from iPhone",
+                                     title: "Bob", body: "Update"), runID: run)
+
+        var layout = InboxPresentation(order: .byApp)
+        // Rapid odd number of toggles leaves Messages collapsed.
+        for _ in 0..<5 { layout.toggle("Messages") }
+        XCTAssertFalse(layout.isExpanded("Messages"))
+        XCTAssertTrue(layout.isExpanded("X"))
+
+        // Rapid even number of toggles leaves X expanded.
+        for _ in 0..<4 { layout.toggle("X") }
+        XCTAssertTrue(layout.isExpanded("X"))
+
+        // New alerts arrive in both the collapsed app and a brand-new app.
+        try store.record(Observation(sourceID: "fixture", sourceEventID: "3", capturedAt: 4,
+                                     description: "Messages, Alice, Follow-up, from iPhone",
+                                     title: "Alice", body: "Follow-up"), runID: run)
+        try store.record(Observation(sourceID: "fixture", sourceEventID: "4", capturedAt: 5,
+                                     description: "WhatsApp, Dana, Hey, from iPhone",
+                                     title: "Dana", body: "Hey"), runID: run)
+
+        let updatedRows = try store.inbox(InboxQuery())
+        let sections = layout.sections(for: updatedRows)
+        let messages = try XCTUnwrap(sections.first { $0.app == "Messages" })
+        let whatsApp = try XCTUnwrap(sections.first { $0.app == "WhatsApp" })
+        XCTAssertFalse(messages.expanded)
+        XCTAssertEqual(messages.rows.count, 2)
+        XCTAssertTrue(whatsApp.expanded)
+        XCTAssertEqual(whatsApp.rows.count, 1)
+
+        // Switching to Recent and back to By App preserves collapsed state.
+        layout.order = .recent
+        XCTAssertTrue(layout.isExpanded("Messages"))
+        layout.order = .byApp
+        XCTAssertFalse(layout.isExpanded("Messages"))
+        XCTAssertTrue(layout.isExpanded("WhatsApp"))
+    }
 }

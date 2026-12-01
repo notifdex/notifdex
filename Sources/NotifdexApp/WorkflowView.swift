@@ -2674,18 +2674,42 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 }
                 .fixedSize()
             }
-            if !model.workspaces.isEmpty || model.mode == .hidden {
+            let contactWorkspaceIDs: Set<String> = (alert.personID != nil && model.cardID == alert.personID)
+                ? model.personWorkspaceIDs
+                : []
+            let showAlertWorkspace = ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+                workspacesCount: model.workspaces.count,
+                isLinkedToPerson: alert.personID != nil,
+                contactWorkspaceCount: contactWorkspaceIDs.count,
+                currentAlertWorkspaceID: alert.workspaceID
+            )
+            if showAlertWorkspace || model.mode == .hidden {
                 Divider()
                 Text("Context").font(.headline)
-                if !model.workspaces.isEmpty {
-                    Picker("Alert workspace", selection: Binding(
-                        get: { alert.workspaceID },
-                        set: { workspace in model.edit { try $0.setAlertWorkspace(alert.id, to: workspace) } }
-                    )) {
-                        Text("Unassigned").tag(nil as String?)
-                        ForEach(model.workspaces) { workspace in Text(workspace.name).tag(Optional(workspace.id)) }
+                if showAlertWorkspace {
+                    let choices = ContactWorkspaceSelection.alertWorkspaceChoices(
+                        allWorkspaces: model.workspaces,
+                        contactWorkspaceIDs: contactWorkspaceIDs,
+                        isLinkedToPerson: alert.personID != nil,
+                        currentAlertWorkspaceID: alert.workspaceID
+                    )
+                    let defaultOption = ContactWorkspaceSelection.alertWorkspaceDefaultOptionTitle(
+                        personName: alert.personID == nil ? nil : alert.personName
+                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("Alert workspace", selection: Binding(
+                            get: { alert.workspaceID },
+                            set: { workspace in model.edit { try $0.setAlertWorkspace(alert.id, to: workspace) } }
+                        )) {
+                            Text(defaultOption).tag(nil as String?)
+                            ForEach(choices) { workspace in Text(workspace.name).tag(Optional(workspace.id)) }
+                        }
+                        .help("Route this alert independently of the person's workspace memberships.")
+                        Text(ContactWorkspaceSelection.alertWorkspaceCaption)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .help("Route this alert independently of the person's workspace memberships.")
                 }
                 if model.mode == .hidden {
                     if alert.individuallyHidden {

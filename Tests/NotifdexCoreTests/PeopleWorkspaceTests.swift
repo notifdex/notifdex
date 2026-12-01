@@ -262,4 +262,66 @@ final class PeopleWorkspaceTests: XCTestCase {
         draft = ContactWorkspaceSelection.toggling("w-per", in: draft)
         XCTAssertEqual(draft, ["w-st1"])
     }
+
+    func testAlertWorkspaceProgressiveDisclosureAndChoices() {
+        let workspaces = [
+            WorkspaceRecord(id: "w-adv", name: "Advisory"),
+            WorkspaceRecord(id: "w-per", name: "Personal"),
+            WorkspaceRecord(id: "w-st1", name: "Startup 1")
+        ]
+
+        // Hidden when no workspaces exist
+        XCTAssertFalse(ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+            workspacesCount: 0, isLinkedToPerson: true, contactWorkspaceCount: 2, currentAlertWorkspaceID: nil
+        ))
+        // Hidden for unlinked alert without an existing override
+        XCTAssertFalse(ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+            workspacesCount: 3, isLinkedToPerson: false, contactWorkspaceCount: 0, currentAlertWorkspaceID: nil
+        ))
+        // Hidden for linked contact in 0 or 1 workspace without an existing override
+        XCTAssertFalse(ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+            workspacesCount: 3, isLinkedToPerson: true, contactWorkspaceCount: 0, currentAlertWorkspaceID: nil
+        ))
+        XCTAssertFalse(ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+            workspacesCount: 3, isLinkedToPerson: true, contactWorkspaceCount: 1, currentAlertWorkspaceID: nil
+        ))
+        // Shown for linked contact in 2+ workspaces
+        XCTAssertTrue(ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+            workspacesCount: 3, isLinkedToPerson: true, contactWorkspaceCount: 2, currentAlertWorkspaceID: nil
+        ))
+        // Shown whenever an explicit override already exists so user can inspect or clear it
+        XCTAssertTrue(ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+            workspacesCount: 3, isLinkedToPerson: false, contactWorkspaceCount: 0, currentAlertWorkspaceID: "w-per"
+        ))
+        XCTAssertTrue(ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
+            workspacesCount: 3, isLinkedToPerson: true, contactWorkspaceCount: 1, currentAlertWorkspaceID: "w-per"
+        ))
+
+        // Clear default option labels
+        XCTAssertEqual(
+            ContactWorkspaceSelection.alertWorkspaceDefaultOptionTitle(personName: "Alex"),
+            "All of Alex's workspaces"
+        )
+        XCTAssertEqual(
+            ContactWorkspaceSelection.alertWorkspaceDefaultOptionTitle(personName: nil),
+            "All contact workspaces"
+        )
+
+        // Linked choices scope to contact's workspaces plus any existing override
+        let scoped = ContactWorkspaceSelection.alertWorkspaceChoices(
+            allWorkspaces: workspaces,
+            contactWorkspaceIDs: ["w-per", "w-st1"],
+            isLinkedToPerson: true,
+            currentAlertWorkspaceID: nil
+        )
+        XCTAssertEqual(scoped.map(\.name), ["Personal", "Startup 1"])
+
+        let withStaleOverride = ContactWorkspaceSelection.alertWorkspaceChoices(
+            allWorkspaces: workspaces,
+            contactWorkspaceIDs: ["w-per", "w-st1"],
+            isLinkedToPerson: true,
+            currentAlertWorkspaceID: "w-adv"
+        )
+        XCTAssertEqual(withStaleOverride.map(\.name), ["Advisory", "Personal", "Startup 1"])
+    }
 }

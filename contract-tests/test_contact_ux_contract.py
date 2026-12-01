@@ -52,6 +52,8 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertIn("target: .contactPopover(personID)", popovers)
         self.assertIn("target: .personCard(id)", workflow)
         self.assertIn('Picker("Alert workspace"', workflow)
+        self.assertIn("ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(", workflow)
+        self.assertIn("ContactWorkspaceSelection.alertWorkspaceDefaultOptionTitle(", workflow)
         self.assertIn("ContactWorkspaceSelection.doneButtonTitle", popovers)
         self.assertIn("ContactWorkspaceSelection.newWorkspaceButtonTitle", popovers)
         self.assertIn("ContactWorkspaceSelection.checklistRowAccessibilityValue", popovers)

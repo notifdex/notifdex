@@ -33,6 +33,7 @@ final class AppModel: ObservableObject {
     // Command Line Tools may lack the SwiftUI State macro plugin.
     @Published var customLabel = ""
     @Published var showingCollectionStatus = false
+    @Published var activeUtilityModal: UtilityModalKind?
     @Published var syncPaired = false
     @Published var autoSyncEnabled = true
     @Published var syncDevices: [SyncDeviceRecord] = []
@@ -246,6 +247,28 @@ final class AppModel: ObservableObject {
 
     var enabledAppCount: Int {
         state.settings?.apps.filter(\.enabled).count ?? 0
+    }
+
+    func openUtilityModal(_ kind: UtilityModalKind) {
+        showingCollectionStatus = false
+        appearance.showingStudio = false
+        if kind != .recovery {
+            confirmingStorageCleanup = nil
+        }
+        activeUtilityModal = kind
+    }
+
+    func toggleUtilityModal(_ kind: UtilityModalKind) {
+        if activeUtilityModal == kind {
+            dismissUtilityModal()
+        } else {
+            openUtilityModal(kind)
+        }
+    }
+
+    func dismissUtilityModal() {
+        activeUtilityModal = nil
+        confirmingStorageCleanup = nil
     }
 
     private func setupAutoSyncEngine() {
@@ -915,47 +938,57 @@ struct AppCenter: View {
     }
 
     private var appsView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            List(model.state.settings?.apps ?? []) { app in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(app.name)
-                            .font(.system(size: 13.5, weight: .medium))
-                        let summaries = model.state.summaries.filter { app.labels.contains($0.appLabel) }
-                        let count = summaries.reduce(0) { $0 + $1.count }
-                        HStack(spacing: 6) {
-                            Text(count == 0 ? "Awaiting first alert" : "\(count) saved")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            if let last = summaries.map(\.lastCapturedAt).max() {
-                                Text("·")
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                                Text(Date(timeIntervalSince1970: last), style: .relative)
+        let configuredApps = model.state.settings?.apps ?? []
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(configuredApps.enumerated()), id: \.element.id) { index, app in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(height: 0.5)
+                    }
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(app.name)
+                                .font(.system(size: 13.5, weight: .medium))
+                            let summaries = model.state.summaries.filter { app.labels.contains($0.appLabel) }
+                            let count = summaries.reduce(0) { $0 + $1.count }
+                            HStack(spacing: 6) {
+                                Text(count == 0 ? "Awaiting first alert" : "\(count) saved")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    Spacer()
-                    Toggle(app.name, isOn: Binding(
-                        get: { app.enabled },
-                        set: { enabled in
-                            model.change { settings in
-                                if let index = settings.apps.firstIndex(where: { $0.id == app.id }) {
-                                    settings.apps[index].enabled = enabled
+                                if let last = summaries.map(\.lastCapturedAt).max() {
+                                    Text("·")
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                    Text(Date(timeIntervalSince1970: last), style: .relative)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                         }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .disabled(!model.state.ready || model.saving)
+                        Spacer(minLength: 12)
+                        Toggle(app.name, isOn: Binding(
+                            get: { app.enabled },
+                            set: { enabled in
+                                model.change { settings in
+                                    if let idx = settings.apps.firstIndex(where: { $0.id == app.id }) {
+                                        settings.apps[idx].enabled = enabled
+                                    }
+                                }
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(!model.state.ready || model.saving)
+                    }
+                    .padding(.vertical, 9)
                 }
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
             }
-            .notifdexSurface(.list)
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.09))
+                .frame(height: 0.5)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
@@ -981,215 +1014,211 @@ struct AppCenter: View {
                 Text("App labels must match notifications as shown by macOS. Enable each app you want to collect.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, 4)
         }
     }
 
     private var recoveryView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Retained notifications")
+                            .font(.system(size: 16, weight: .regular, design: .serif))
+                        Text("Opens Notification Center, expands selected app stacks, and scrolls retained alerts. May briefly interrupt your screen.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 16)
+                    Button(model.state.recovering ? "Recovering…" : "Recover now") {
+                        model.worker.recoverNow()
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .disabled(!model.recoveryEnabled)
+                }
+
+                Toggle("Recover on launch, wake, and app selection changes", isOn: Binding(
+                    get: { model.state.settings?.automaticRecovery ?? false },
+                    set: { enabled in model.change { $0.automaticRecovery = enabled } }
+                ))
+                .toggleStyle(.switch)
+                .disabled(!model.state.ready || model.saving)
+
+                if let recoveryError = model.state.recoveryError {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Retained notifications")
-                                .font(.system(size: 16, weight: .regular, design: .serif))
-                            Text("Opens Notification Center, expands selected app stacks, and scrolls retained alerts. May briefly interrupt your screen.")
+                            Text(recoveryError)
                                 .font(.callout)
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                            Text("Live capture is still running. Open Notification Center manually or click Recover now to retry.")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 16)
-                        Button(model.state.recovering ? "Recovering…" : "Recover now") {
-                            model.worker.recoverNow()
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .notifdexSurface(.card)
+                }
+            }
+
+            Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Diagnostics")
+                    .font(.system(size: 16, weight: .regular, design: .serif))
+                LabeledContent("Recovery status") {
+                    Text(model.state.recoveryStatus)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                if let blocker = model.state.recoveryBlocker {
+                    LabeledContent("Blocker") {
+                        Text(blocker)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                if let saved = model.state.lastSavedAt {
+                    LabeledContent("Last new capture this session") {
+                        Text(saved.formatted(date: .abbreviated, time: .standard))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let issue = model.state.lastCaptureIssue {
+                    LabeledContent("Last scan issue") {
+                        Text(issue)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                Text("Cleared, hidden, or undelivered alerts may be unavailable. A completed scan leaves delivery coverage unknown.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("iOS & iCloud Sync")
+                            .font(.system(size: 16, weight: .regular, design: .serif))
+                        Text("Opt-in private CloudKit sync between macOS and Notifdex iOS. Alerts, read/flag/save states, hide rules, people, workspaces, and notes sync automatically; locally hidden Mac alert text and per-device capture/window settings stay local.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 16)
+                    if !model.syncPaired {
+                        Button("Enable & Pair") {
+                            model.enableCloudKitSync()
                         }
                         .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                        .disabled(!model.recoveryEnabled)
+                    } else {
+                        Button(model.syncBusy ? "Syncing…" : "Sync Now") {
+                            model.syncNowWithCloudKit()
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                        .disabled(model.syncBusy)
                     }
+                }
 
-                    Toggle("Recover on launch, wake, and app selection changes", isOn: Binding(
-                        get: { model.state.settings?.automaticRecovery ?? false },
-                        set: { enabled in model.change { $0.automaticRecovery = enabled } }
+                LabeledContent("Sync status") {
+                    Text(model.syncPaired ? (model.autoSyncEnabled ? "Paired · Auto-sync on" : "Paired · Manual only") : "Local-only")
+                        .foregroundStyle(.secondary)
+                }
+                if model.syncPaired {
+                    Toggle("Automatic iCloud Sync", isOn: Binding(
+                        get: { model.autoSyncEnabled },
+                        set: { enabled in model.setAutoSyncEnabled(enabled) }
                     ))
                     .toggleStyle(.switch)
-                    .disabled(!model.state.ready || model.saving)
-
-                    if let recoveryError = model.state.recoveryError {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                                .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(recoveryError)
-                                    .font(.callout)
-                                    .foregroundStyle(.primary)
-                                    .textSelection(.enabled)
-                                Text("Live capture is still running. Open Notification Center manually or click Recover now to retry.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
+                    if let lastSyncedAt = model.lastSyncedAt {
+                        LabeledContent("Last synced") {
+                            Text(lastSyncedAt.formatted(date: .omitted, time: .standard))
+                                .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .notifdexSurface(.card)
                     }
                 }
-
-                Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Diagnostics")
-                        .font(.system(size: 16, weight: .regular, design: .serif))
-                    LabeledContent("Recovery status") {
-                        Text(model.state.recoveryStatus)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    if let blocker = model.state.recoveryBlocker {
-                        LabeledContent("Blocker") {
-                            Text(blocker)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    if let saved = model.state.lastSavedAt {
-                        LabeledContent("Last new capture this session") {
-                            Text(saved.formatted(date: .abbreviated, time: .standard))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if let issue = model.state.lastCaptureIssue {
-                        LabeledContent("Last scan issue") {
-                            Text(issue)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    Text("Cleared, hidden, or undelivered alerts may be unavailable. A completed scan leaves delivery coverage unknown.")
+                if let syncMessage = model.syncMessage {
+                    Text(syncMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("iOS & iCloud Sync")
-                                .font(.system(size: 16, weight: .regular, design: .serif))
-                            Text("Opt-in private CloudKit sync between macOS and Notifdex iOS. Alerts, read/flag/save states, hide rules, people, workspaces, and notes sync automatically; locally hidden Mac alert text and per-device capture/window settings stay local.")
-                                .font(.callout)
+                if let syncError = model.syncError {
+                    Text(syncError)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .textSelection(.enabled)
+                }
+                if let health = model.forwardingHealth, health.status == .degraded {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(health.summary, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.orange)
+                        if let hint = health.remediationHint {
+                            Text(hint)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 16)
-                        if !model.syncPaired {
-                            Button("Enable & Pair") {
-                                model.enableCloudKitSync()
-                            }
-                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                        } else {
-                            Button(model.syncBusy ? "Syncing…" : "Sync Now") {
-                                model.syncNowWithCloudKit()
-                            }
-                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                            .disabled(model.syncBusy)
-                        }
                     }
-
-                    LabeledContent("Sync status") {
-                        Text(model.syncPaired ? (model.autoSyncEnabled ? "Paired · Auto-sync on" : "Paired · Manual only") : "Local-only")
-                            .foregroundStyle(.secondary)
-                    }
-                    if model.syncPaired {
-                        Toggle("Automatic iCloud Sync", isOn: Binding(
-                            get: { model.autoSyncEnabled },
-                            set: { enabled in model.setAutoSyncEnabled(enabled) }
-                        ))
-                        .toggleStyle(.switch)
-                        if let lastSyncedAt = model.lastSyncedAt {
-                            LabeledContent("Last synced") {
-                                Text(lastSyncedAt.formatted(date: .omitted, time: .standard))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let syncMessage = model.syncMessage {
-                        Text(syncMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let syncError = model.syncError {
-                        Text(syncError)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .textSelection(.enabled)
-                    }
-                    if let health = model.forwardingHealth, health.status == .degraded {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(health.summary, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
-                            if let hint = health.remediationHint {
-                                Text(hint)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .notifdexSurface(.card)
-                    }
-                    ForEach(model.syncDevices) { device in
-                        HStack {
-                            Text("\(device.displayName) (\(device.platform.displayLabel) · \(device.status.rawValue))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if device.status == .paired {
-                                Button("Revoke") {
-                                    model.revokeSyncDevice(device.deviceID)
-                                }
-                                .font(.caption)
-                            }
-                        }
-                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .notifdexSurface(.card)
                 }
-
-                Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
-
-                StorageManagementView(model: model)
-
-                Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("System")
-                        .font(.system(size: 16, weight: .regular, design: .serif))
-                    Toggle("Launch at login", isOn: Binding(
-                        get: { model.loginEnabled },
-                        set: { enabled in model.setLogin(enabled) }
-                    ))
-                    .toggleStyle(.switch)
-                    .disabled(model.loginPending)
-                    if model.loginPending {
-                        Text("Updating login item…")
+                ForEach(model.syncDevices) { device in
+                    HStack {
+                        Text("\(device.displayName) (\(device.platform.displayLabel) · \(device.status.rawValue))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    }
-                    LabeledContent("Saved source identity") {
-                        Text(model.state.settings?.sourceID ?? "pending")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        Spacer()
+                        if device.status == .paired {
+                            Button("Revoke") {
+                                model.revokeSyncDevice(device.deviceID)
+                            }
+                            .font(.caption)
+                        }
                     }
                 }
             }
-            .frame(maxWidth: 640, alignment: .leading)
-            .padding(.top, 4)
+
+            Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
+
+            StorageManagementView(model: model)
+
+            Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("System")
+                    .font(.system(size: 16, weight: .regular, design: .serif))
+                Toggle("Launch at login", isOn: Binding(
+                    get: { model.loginEnabled },
+                    set: { enabled in model.setLogin(enabled) }
+                ))
+                .toggleStyle(.switch)
+                .disabled(model.loginPending)
+                if model.loginPending {
+                    Text("Updating login item…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Saved source identity") {
+                    Text(model.state.settings?.sourceID ?? "pending")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
         }
         .onAppear {
             model.refreshLoginState()

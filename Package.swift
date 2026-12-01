@@ -40,6 +40,7 @@ let package = Package(
                 "Sources/NotifdexCore/RelationshipNetwork.swift",
                 "Sources/NotifdexCore/RelationshipTemplate.swift",
                 "Sources/NotifdexCore/StorageManagement.swift",
+                "Sources/NotifdexCore/UtilityModalLayout.swift",
                 "Sources/NotifdexCore/WindowChromeLayout.swift"
             ],
             resources: [

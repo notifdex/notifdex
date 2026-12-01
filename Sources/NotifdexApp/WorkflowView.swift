@@ -56,13 +56,10 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
     case flagged = "Flagged"
     case saved = "Saved"
     case hidden = "Hidden"
-    case apps = "Apps"
-    case recovery = "Recovery"
 
     var id: String { rawValue }
     var hasTriageControls: Bool { self == .inbox || self == .flagged }
-    var isUtility: Bool { self == .apps || self == .recovery }
-    var isLibrary: Bool { self == .notes || self == .docs || isUtility }
+    var isLibrary: Bool { self == .notes || self == .docs }
 
     var symbol: String {
         switch self {
@@ -74,8 +71,6 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
         case .flagged: "flag"
         case .saved: "bookmark"
         case .hidden: "eye.slash"
-        case .apps: "square.grid.2x2"
-        case .recovery: "arrow.clockwise"
         }
     }
 }
@@ -130,6 +125,7 @@ final class WorkflowModel: ObservableObject {
     @Published var selected: Int64?
     @Published var inboxDetailWidth: CGFloat?
     @Published var hoveredMode: WorkflowMode?
+    @Published var hoveredUtilityModal: UtilityModalKind?
     @Published var hoveredAppSection: String?
     @Published var hoveringDivider = false
     @Published var draggingDivider = false
@@ -227,7 +223,7 @@ final class WorkflowModel: ObservableObject {
         case .hidden: return .hidden(app: app)
         case .people: return .person(person ?? "")
         case .today: return .followUps
-        case .notes, .docs, .apps, .recovery: return .person("")
+        case .notes, .docs: return .person("")
         }
     }
 
@@ -260,7 +256,7 @@ final class WorkflowModel: ObservableObject {
         guard self.query == query else { return }
         generation += 1
         let request = generation
-        guard mode != .docs && !mode.isUtility else { return }
+        guard mode != .docs else { return }
         if mode == .notes {
             loadNotebook(request: request)
             return
@@ -844,50 +840,70 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width < 860
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(themeTokens.hairline)
-                    .frame(height: 0.5)
-                HStack(alignment: .top, spacing: 0) {
-                    if !compact {
-                        sidebar
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        globalBanners
-                        workflowHeader(compact: compact)
-                        if model.mode == .notes {
-                            notebook
-                        } else if model.mode == .docs {
-                            UserGuideView(onShowSetupChecklist: {
-                                appModel.reopenOnboarding()
-                                model.mode = .inbox
-                            })
-                        } else if model.mode == .apps {
-                            appsView()
-                        } else if model.mode == .recovery {
-                            recoveryView()
-                        } else if model.mode == .people {
-                            if compact {
+            ZStack {
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(themeTokens.hairline)
+                        .frame(height: 0.5)
+                    HStack(alignment: .top, spacing: 0) {
+                        if !compact {
+                            sidebar
+                        }
+                        VStack(alignment: .leading, spacing: 12) {
+                            globalBanners
+                            workflowHeader(compact: compact)
+                            if model.mode == .notes {
+                                notebook
+                            } else if model.mode == .docs {
+                                UserGuideView(onShowSetupChecklist: {
+                                    appModel.reopenOnboarding()
+                                    model.mode = .inbox
+                                })
+                            } else if model.mode == .people {
+                                if compact {
+                                    compactContent
+                                } else {
+                                    HSplitView {
+                                        feed.frame(minWidth: 250, idealWidth: 550)
+                                        inspector(compact: false)
+                                            .frame(minWidth: 280, idealWidth: 320, maxWidth: 430)
+                                    }
+                                }
+                            } else if geometry.size.width < 700 {
                                 compactContent
                             } else {
-                                HSplitView {
-                                    feed.frame(minWidth: 250, idealWidth: 550)
-                                    inspector(compact: false)
-                                        .frame(minWidth: 280, idealWidth: 320, maxWidth: 430)
-                                }
+                                inboxSplit
                             }
-                        } else if geometry.size.width < 700 {
-                            compactContent
-                        } else {
-                            inboxSplit
+                        }
+                        .padding(.top, 14)
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, 16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                }
+
+                if let activeModal = appModel.activeUtilityModal {
+                    UtilityModalOverlay(
+                        kind: activeModal,
+                        badgeText: activeModal == .apps && appModel.enabledAppCount > 0
+                            ? "\(appModel.enabledAppCount) enabled"
+                            : nil,
+                        showsActivityDot: activeModal == .recovery && appModel.state.recovering,
+                        containerSize: geometry.size,
+                        onDismiss: { appModel.dismissUtilityModal() }
+                    ) {
+                        switch activeModal {
+                        case .apps:
+                            appsView()
+                        case .recovery:
+                            recoveryView()
                         }
                     }
-                    .padding(.top, 14)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(10)
                 }
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: appModel.activeUtilityModal)
         }
         .sheet(item: $model.matchPreview) { preview in
             matchReview(preview)
@@ -1089,15 +1105,18 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 if mode == .flagged {
                     Spacer().frame(height: 14)
                 }
-                if mode == .apps {
-                    Spacer(minLength: 16)
-                    Rectangle()
-                        .fill(tokens.hairline)
-                        .frame(height: 0.5)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 10)
-                }
                 sidebarNavButton(mode, tokens: tokens)
+            }
+
+            Spacer(minLength: 16)
+            Rectangle()
+                .fill(tokens.hairline)
+                .frame(height: 0.5)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+
+            ForEach(UtilityModalKind.allCases) { modal in
+                sidebarUtilityButton(modal, tokens: tokens)
             }
 
             Rectangle()
@@ -1118,7 +1137,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         HStack(spacing: 8) {
             Button {
                 let next = !appModel.showingCollectionStatus
-                if next { appearance.showingStudio = false }
+                if next {
+                    appearance.showingStudio = false
+                    appModel.dismissUtilityModal()
+                }
                 appModel.showingCollectionStatus = next
             } label: {
                 HStack(spacing: 6) {
@@ -1143,7 +1165,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
 
             Button {
                 let next = !appearance.showingStudio
-                if next { appModel.showingCollectionStatus = false }
+                if next {
+                    appModel.showingCollectionStatus = false
+                    appModel.dismissUtilityModal()
+                }
                 appearance.showingStudio = next
             } label: {
                 Image(systemName: "slider.horizontal.3")
@@ -1164,9 +1189,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     }
 
     private func sidebarNavButton(_ mode: WorkflowMode, tokens: ThemeTokens) -> some View {
-        let selected = model.mode == mode
+        let selected = model.mode == mode && appModel.activeUtilityModal == nil
         let hovered = model.hoveredMode == mode
         return Button {
+            appModel.dismissUtilityModal()
             model.mode = mode
         } label: {
             HStack(spacing: 10) {
@@ -1181,15 +1207,6 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                     .font(.system(size: CGFloat(WindowChromeState.sidebarLabelFontSize), weight: selected ? .medium : .regular))
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
                 Spacer(minLength: 4)
-                if mode == .apps && appModel.enabledAppCount > 0 {
-                    Text("\(appModel.enabledAppCount)")
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                } else if mode == .recovery && appModel.state.recovering {
-                    Circle()
-                        .fill(tokens.accent)
-                        .frame(width: 5.5, height: 5.5)
-                }
             }
             .padding(.leading, 10)
             .padding(.trailing, 14)
@@ -1209,6 +1226,54 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             else if model.hoveredMode == mode { model.hoveredMode = nil }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func sidebarUtilityButton(_ modal: UtilityModalKind, tokens: ThemeTokens) -> some View {
+        let active = appModel.activeUtilityModal == modal
+        let hovered = model.hoveredUtilityModal == modal
+        return Button {
+            appModel.toggleUtilityModal(modal)
+        } label: {
+            HStack(spacing: 10) {
+                Rectangle()
+                    .fill(active ? tokens.accent : Color.clear)
+                    .frame(width: 2, height: 16)
+                Image(systemName: modal.symbol)
+                    .font(.system(size: 14, weight: active ? .regular : .light))
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .frame(width: 18)
+                Text(modal.title)
+                    .font(.system(size: CGFloat(WindowChromeState.sidebarLabelFontSize), weight: active ? .medium : .regular))
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                Spacer(minLength: 4)
+                if modal == .apps && appModel.enabledAppCount > 0 {
+                    Text("\(appModel.enabledAppCount)")
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                } else if modal == .recovery && appModel.state.recovering {
+                    Circle()
+                        .fill(tokens.accent)
+                        .frame(width: 5.5, height: 5.5)
+                }
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 14)
+            .padding(.vertical, 7)
+            .background {
+                if active {
+                    Rectangle().fill(tokens.selectionFill)
+                } else if hovered {
+                    Rectangle().fill(tokens.hoverFill)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { model.hoveredUtilityModal = modal }
+            else if model.hoveredUtilityModal == modal { model.hoveredUtilityModal = nil }
+        }
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func searchField(tokens: ThemeTokens) -> some View {
@@ -1265,7 +1330,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                         }
                         Button {
                             let next = !appModel.showingCollectionStatus
-                            if next { appearance.showingStudio = false }
+                            if next {
+                                appearance.showingStudio = false
+                                appModel.dismissUtilityModal()
+                            }
                             appModel.showingCollectionStatus = next
                         } label: {
                             HStack(spacing: 5) {
@@ -1284,9 +1352,26 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                             collectionStatusPopover
                         }
 
+                        ForEach(UtilityModalKind.allCases) { modal in
+                            Button {
+                                appModel.toggleUtilityModal(modal)
+                            } label: {
+                                Image(systemName: modal.symbol)
+                                    .font(.system(size: 12, weight: appModel.activeUtilityModal == modal ? .medium : .light))
+                                    .foregroundStyle(appModel.activeUtilityModal == modal ? tokens.accent : Color.secondary)
+                                    .padding(5)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(modal.title)
+                            .help(modal.title)
+                        }
+
                         Button {
                             let next = !appearance.showingStudio
-                            if next { appModel.showingCollectionStatus = false }
+                            if next {
+                                appModel.showingCollectionStatus = false
+                                appModel.dismissUtilityModal()
+                            }
                             appearance.showingStudio = next
                         } label: {
                             Image(systemName: "slider.horizontal.3")
@@ -1659,7 +1744,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         let presentation = switch model.mode {
         case .inbox, .flagged: model.inboxPresentation
         case .saved, .hidden: InboxPresentation(order: .byApp)
-        case .people, .today, .notes, .docs, .apps, .recovery: InboxPresentation()
+        case .people, .today, .notes, .docs: InboxPresentation()
         }
         // SwiftUI may clear a selection when its row leaves the list. Keep the
         // detail open in Inbox and Flagged until the user chooses another item.

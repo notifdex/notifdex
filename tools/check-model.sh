@@ -27,6 +27,7 @@ run_tlc Notebook.cfg Notebook.tla
 run_tlc Appearance.cfg Appearance.tla
 run_tlc WindowChrome.cfg WindowChrome.tla
 run_tlc WindowDrag.cfg WindowDrag.tla
+run_tlc UtilityModals.cfg UtilityModals.tla
 run_tlc IOSCapture.cfg IOSCapture.tla
 run_tlc HybridSync.cfg HybridSync.tla
 run_tlc AutoSync.cfg AutoSync.tla

@@ -55,7 +55,7 @@ struct OnboardingChecklistView: View {
                     done: progress.isAppsComplete,
                     highlighted: progress.nextRecommendedStep == .chooseApps
                 ) {
-                    Button("Open Apps") { model.mode = .apps }
+                    Button("Open Apps") { appModel.openUtilityModal(.apps) }
                         .buttonStyle(NotifdexGlassButtonStyle(emphasis: progress.isAppsComplete ? .subtle : .prominent))
                 }
 
@@ -86,7 +86,7 @@ struct OnboardingChecklistView: View {
                     highlighted: progress.nextRecommendedStep == .firstCapture
                 ) {
                     if !progress.isFirstCaptureComplete {
-                        Button("Open Recovery") { model.mode = .recovery }
+                        Button("Open Recovery") { appModel.openUtilityModal(.recovery) }
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                     }
                 }

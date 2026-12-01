@@ -2,7 +2,9 @@ import sqlite3
 import unittest
 from pathlib import Path
 
-SCHEMAS = Path(__file__).resolve().parents[1] / "Sources" / "NotifdexCore"
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMAS = ROOT / "Sources" / "NotifdexCore"
+WORKFLOW_VIEW = ROOT / "Sources" / "NotifdexApp" / "WorkflowView.swift"
 
 
 class NotificationHideRuleContractTests(unittest.TestCase):
@@ -25,3 +27,19 @@ class NotificationHideRuleContractTests(unittest.TestCase):
                 (10, "Gmail", "title", stored),
                 (11, "X", "body", stored),
             ])
+
+    def test_alert_hide_menu_omits_hide_all_from_app_while_preserving_existing_app_rule_management(self):
+        source = WORKFLOW_VIEW.read_text(encoding="utf-8")
+        start = source.index("private func hideMenu(_ entry: InboxEntry)")
+        end = source.index("private var hideRules:", start)
+        hide_menu = source[start:end]
+
+        self.assertIn('Button("Hide this alert")', hide_menu)
+        self.assertIn('Button("Hide all with this \\(field.rawValue)")', hide_menu)
+        self.assertNotIn("Hide all from", hide_menu)
+        self.assertNotIn("case .app:", hide_menu)
+        self.assertNotIn("hide all alerts from this app", hide_menu)
+
+        # Existing app-level hide rules remain manageable and removable in Hidden.
+        self.assertIn('Button("Remove \\(alert.app) app hide rule")', source)
+        self.assertIn('match.field == .app', source)

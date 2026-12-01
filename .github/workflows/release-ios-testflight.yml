@@ -1,0 +1,105 @@
+name: Release iOS TestFlight
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "archive-only verifies the signed archive without uploading; upload pushes to TestFlight"
+        type: choice
+        required: true
+        default: upload
+        options:
+          - upload
+          - archive-only
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ios-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and monotonic build number
+        id: meta
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          if [[ ! -f VERSION ]]; then
+            echo "Missing repo root VERSION file." >&2
+            exit 1
+          fi
+
+          repo_version="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$repo_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid VERSION file contents: $repo_version" >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [[ "$tag_version" != "$repo_version" ]]; then
+              echo "Tag version ($tag_version) does not match repo VERSION ($repo_version). Keep macOS and iOS versions unified." >&2
+              exit 1
+            fi
+            mode="upload"
+          else
+            mode="${INPUT_MODE:-upload}"
+          fi
+
+          build_number="$(git rev-list --count HEAD)"
+          echo "version=${repo_version}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${build_number}" >> "$GITHUB_OUTPUT"
+          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
+          echo "Resolved iOS TestFlight v${repo_version} (build ${build_number}, mode=${mode})"
+
+      - name: Verify required App Store Connect secrets
+        env:
+          ASC_KEY: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          missing=()
+          [[ -z "$ASC_KEY" ]] && missing+=("APPLE_NOTARY_KEY_P8_BASE64")
+          [[ -z "$ASC_KEY_ID" ]] && missing+=("APPLE_NOTARY_KEY_ID")
+          [[ -z "$ASC_ISSUER_ID" ]] && missing+=("APPLE_NOTARY_ISSUER_ID")
+          if (( ${#missing[@]} > 0 )); then
+            echo "Missing required GitHub Actions secrets: ${missing[*]}" >&2
+            echo "See docs/release-signing.md for the App Store Connect API key setup." >&2
+            exit 1
+          fi
+
+      - name: Archive and upload NotifdexiOS to TestFlight
+        env:
+          ASC_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          NOTIFDEX_IOS_VERSION: ${{ steps.meta.outputs.version }}
+          NOTIFDEX_IOS_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          MODE: ${{ steps.meta.outputs.mode }}
+        run: |
+          key_path="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$key_path"
+          chmod 600 "$key_path"
+          export APP_STORE_CONNECT_API_KEY_PATH="$key_path"
+
+          if [[ "$MODE" == "archive-only" ]]; then
+            bash tools/archive-ios-testflight.sh --archive-only
+          else
+            bash tools/archive-ios-testflight.sh --upload
+          fi
+
+      - name: Clean up API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8

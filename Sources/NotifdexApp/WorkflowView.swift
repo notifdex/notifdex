@@ -2285,18 +2285,11 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         Menu {
             Button("Hide this alert") { model.hide(.alert(entry.id)) }
             if entry.app != "Unknown app" {
-                ForEach(InboxRuleMatch.Field.allCases) { field in
-                    switch field {
-                    case .title, .body:
-                        let text = field == .title ? entry.title : entry.body
-                        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Button("Hide all with this \(field.rawValue)") {
-                                model.reviewHideRule(InboxRuleMatch(app: entry.app, field: field, text: text))
-                            }
-                        }
-                    case .app:
-                        Button("Hide all from \(entry.app)") {
-                            model.reviewHideRule(InboxRuleMatch(app: entry.app, field: .app, text: entry.app))
+                ForEach([InboxRuleMatch.Field.title, .body]) { field in
+                    let text = field == .title ? entry.title : entry.body
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("Hide all with this \(field.rawValue)") {
+                            model.reviewHideRule(InboxRuleMatch(app: entry.app, field: field, text: text))
                         }
                     }
                 }
@@ -2306,7 +2299,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Hide this alert, match its title or body, or hide all alerts from this app")
+        .help("Hide this alert or hide all matching its title or body")
         .disabled(!ready || model.busy)
     }
 

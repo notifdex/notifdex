@@ -143,6 +143,7 @@ final class WorkflowModel: ObservableObject {
     @Published var showingNewWorkspace = false
     @Published var workspaceName = ""
     @Published var selectedIDs: Set<Int64> = []
+    @Published var inspectorPane = InspectorPaneState()
     @Published var inboxDetailWidth: CGFloat?
     @Published var hoveredMode: WorkflowMode?
     @Published var hoveredUtilityModal: UtilityModalKind?
@@ -284,6 +285,29 @@ final class WorkflowModel: ObservableObject {
 
     func clearSelection() {
         selectedIDs.removeAll()
+    }
+
+    func dismissInspector() {
+        let nextSelection = inspectorPane.dismiss(
+            isPeopleMode: mode == .people,
+            currentSelection: selectedIDs
+        )
+        if selectedIDs != nextSelection {
+            selectedIDs = nextSelection
+        }
+    }
+
+    func toggleInspector() {
+        guard !mode.isLibrary else { return }
+        let visibleIDs = visibleEntries.prefix(limit).map(\.id)
+        let nextSelection = inspectorPane.toggle(
+            isPeopleMode: mode == .people,
+            currentSelection: selectedIDs,
+            visibleIDs: visibleIDs
+        )
+        if selectedIDs != nextSelection {
+            selectedIDs = nextSelection
+        }
     }
 
     func selectAllVisible() {
@@ -950,18 +974,20 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width < 860
+            let showsSidebar = !compact && !appModel.sidebarCollapsed
             ZStack {
                 VStack(spacing: 0) {
                     Rectangle()
                         .fill(themeTokens.hairline)
                         .frame(height: 0.5)
                     HStack(alignment: .top, spacing: 0) {
-                        if !compact {
+                        if showsSidebar {
                             sidebar
+                                .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                         }
                         VStack(alignment: .leading, spacing: 12) {
                             globalBanners
-                            workflowHeader(compact: compact)
+                            workflowHeader(compact: !showsSidebar)
                             if model.mode == .notes {
                                 notebook
                             } else if model.mode == .docs {
@@ -972,6 +998,8 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                             } else if model.mode == .people {
                                 if compact {
                                     compactContent
+                                } else if model.inspectorPane.isDismissed {
+                                    feed.frame(maxWidth: .infinity, maxHeight: .infinity)
                                 } else {
                                     HSplitView {
                                         feed.frame(minWidth: 250, idealWidth: 550)
@@ -990,6 +1018,8 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                         .padding(.bottom, 16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsSidebar)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.inspectorPane.isDismissed)
                 }
 
                 if let activeModal = appModel.activeUtilityModal {
@@ -1063,6 +1093,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             if ready { model.load(query: model.query) }
         }
         .onChange(of: model.selectedIDs) { _, newSelection in
+            model.inspectorPane.noteSelectionChanged(newSelection)
             model.name = ""
             model.identifier = ""
             model.closeContactPopovers()
@@ -1100,6 +1131,9 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             if ready, model.mode == .people { model.load(query: model.query) }
         }
         .onChange(of: model.person) { _, next in
+            if next != nil {
+                model.inspectorPane.isDismissed = false
+            }
             if let next,
                let node = model.relationshipSnapshot?.nodes.first(where: { $0.personID == next }) {
                 model.relationshipCategoryDraft = node.category
@@ -1108,6 +1142,8 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             }
         }
         .onChange(of: model.mode) { previous, next in
+            model.inspectorPane.resetForModeChange()
+            appModel.inspectorAvailable = !next.isLibrary
             model.selected = nil
             model.search = ""
             model.identifier = ""
@@ -1118,12 +1154,18 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             model.resetLimit()
             if ready, previous.isLibrary || next.isLibrary { model.load(query: model.query) }
         }
+        .onChange(of: appModel.inspectorToggleRequestID) { _, _ in
+            model.toggleInspector()
+        }
+        .onAppear {
+            appModel.inspectorAvailable = !model.mode.isLibrary
+        }
     }
 
     private var showsInspector: Bool {
         // Selection can outlive its visible row when opening an unread alert
         // or removing its flag. People also has a profile without an alert.
-        model.mode == .people || model.selected != nil
+        (model.mode == .people || model.selected != nil) && !model.inspectorPane.isDismissed
     }
 
     @ViewBuilder private var globalBanners: some View {
@@ -1520,7 +1562,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     }
 
     private var showsWideInspector: Bool {
-        showsInspector || model.isMultiSelecting
+        !model.inspectorPane.isDismissed && (showsInspector || model.isMultiSelecting)
     }
 
     private var inboxSplit: some View {
@@ -1581,8 +1623,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                         }
                     }
                     inspector(compact: false).frame(width: width)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .animation(reduceMotion || model.draggingDivider ? nil : .easeInOut(duration: 0.18), value: showsWideInspector)
             .frame(maxHeight: .infinity, alignment: .top)
         }
     }
@@ -1729,22 +1773,55 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     }
 
     private func inspector(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if model.mode == .people, model.alert != nil {
-                Button { model.selected = nil } label: {
-                    Label("Back to person", systemImage: "chevron.left")
+        let headerTitle: String = {
+            if model.isMultiSelecting { return "Selection" }
+            if model.mode == .people { return "Person" }
+            return "Details"
+        }()
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                if model.mode == .people, model.alert != nil {
+                    Button { model.selected = nil } label: {
+                        Label("Back to person", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                } else if compact, model.mode != .people {
+                    Button { model.selected = nil } label: {
+                        Label("Back to alerts", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                } else {
+                    Text(headerTitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
-                .padding(12)
-                Divider()
-            } else if compact, model.mode != .people {
-                Button { model.selected = nil } label: {
-                    Label("Back to alerts", systemImage: "chevron.left")
+                Spacer(minLength: 8)
+                if !compact || model.mode == .people {
+                    Button {
+                        model.dismissInspector()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close info pane")
+                    .help("Close info pane (Esc or ⌥⌘I)")
                 }
-                .padding(12)
-                Divider()
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            Divider()
             ScrollView { detail.padding(12).frame(maxWidth: .infinity, alignment: .leading) }
                 .id(model.mode == .people ? model.selected : nil)
+        }
+        .onKeyPress(.escape) {
+            model.dismissInspector()
+            return .handled
         }
         .notifdexSurface(.inspector)
     }
@@ -1909,8 +1986,10 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             alertContextMenu(for: ids, rows: rows)
         }
         .onKeyPress(.escape) {
-            guard !model.selectedIDs.isEmpty else { return .ignored }
-            model.clearSelection()
+            guard !model.selectedIDs.isEmpty || (model.mode == .people && !model.inspectorPane.isDismissed) else {
+                return .ignored
+            }
+            model.dismissInspector()
             return .handled
         }
         .notifdexSurface(.inboxList)

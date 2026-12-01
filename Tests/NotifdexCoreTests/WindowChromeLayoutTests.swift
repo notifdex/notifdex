@@ -812,4 +812,88 @@ final class WindowChromeLayoutTests: XCTestCase {
         zoom.noteManualMove()
         XCTAssertNil(zoom.restoreFrame)
     }
+
+    func testSidebarCollapsePreservesGlobalControlsAndModeIndicator() {
+        var chrome = WindowChromeState.production
+        XCTAssertFalse(chrome.sidebarCollapsed)
+        XCTAssertTrue(chrome.showsSidebar)
+        XCTAssertFalse(chrome.showsCompactPicker)
+        XCTAssertTrue(chrome.statusReachable)
+        XCTAssertTrue(chrome.appearanceReachable)
+        XCTAssertTrue(chrome.activeModeAlwaysIndicated)
+
+        // Collapsing sidebar in wide mode falls back to compact header picker & controls.
+        chrome.toggleSidebar()
+        XCTAssertTrue(chrome.sidebarCollapsed)
+        XCTAssertFalse(chrome.showsSidebar)
+        XCTAssertTrue(chrome.showsCompactPicker)
+        XCTAssertTrue(chrome.statusReachable)
+        XCTAssertTrue(chrome.appearanceReachable)
+        XCTAssertTrue(chrome.activeModeAlwaysIndicated)
+        XCTAssertFalse(chrome.hasDuplicateModeHeading)
+
+        // Resizing to compact and back to wide preserves the user's collapsed preference.
+        chrome.resize(windowWidth: 720)
+        XCTAssertFalse(chrome.showsSidebar)
+        XCTAssertTrue(chrome.showsCompactPicker)
+        chrome.resize(windowWidth: 1120)
+        XCTAssertTrue(chrome.sidebarCollapsed)
+        XCTAssertFalse(chrome.showsSidebar)
+        XCTAssertTrue(chrome.showsCompactPicker)
+
+        // Expanding sidebar restores the wide LHS sidebar.
+        chrome.toggleSidebar()
+        XCTAssertFalse(chrome.sidebarCollapsed)
+        XCTAssertTrue(chrome.showsSidebar)
+        XCTAssertFalse(chrome.showsCompactPicker)
+    }
+
+    func testInspectorPaneStateDismissReopenAndSelectionSync() {
+        var pane = InspectorPaneState()
+        XCTAssertFalse(pane.isDismissed)
+        XCTAssertTrue(pane.lastInspectedIDs.isEmpty)
+
+        // Dismissing an open alert remembers its selection and clears active selection.
+        let cleared = pane.dismiss(isPeopleMode: false, currentSelection: [42])
+        XCTAssertTrue(pane.isDismissed)
+        XCTAssertEqual(pane.lastInspectedIDs, [42])
+        XCTAssertTrue(cleared.isEmpty)
+
+        // Reopening via toggle restores the previously inspected alert if still visible.
+        let reopened = pane.toggle(isPeopleMode: false, currentSelection: [], visibleIDs: [10, 42, 99])
+        XCTAssertFalse(pane.isDismissed)
+        XCTAssertEqual(reopened, [42])
+
+        // Toggling while already open dismisses again.
+        let dismissedAgain = pane.toggle(isPeopleMode: false, currentSelection: [42], visibleIDs: [10, 42, 99])
+        XCTAssertTrue(pane.isDismissed)
+        XCTAssertTrue(dismissedAgain.isEmpty)
+
+        // If the previously inspected alert is no longer visible, reopen falls back to the first visible alert.
+        let fallback = pane.toggle(isPeopleMode: false, currentSelection: [], visibleIDs: [10, 99])
+        XCTAssertFalse(pane.isDismissed)
+        XCTAssertEqual(fallback, [10])
+
+        // If no alerts are visible, toggle leaves selection empty without crashing.
+        _ = pane.dismiss(isPeopleMode: false, currentSelection: [10])
+        let emptyToggle = pane.toggle(isPeopleMode: false, currentSelection: [], visibleIDs: [])
+        XCTAssertTrue(emptyToggle.isEmpty)
+
+        // Selecting a new alert automatically reveals the inspector.
+        pane.noteSelectionChanged([99])
+        XCTAssertFalse(pane.isDismissed)
+        XCTAssertEqual(pane.lastInspectedIDs, [99])
+
+        // People mode can dismiss and reopen even with no alert selected.
+        _ = pane.dismiss(isPeopleMode: true, currentSelection: [])
+        XCTAssertTrue(pane.isDismissed)
+        _ = pane.toggle(isPeopleMode: true, currentSelection: [], visibleIDs: [])
+        XCTAssertFalse(pane.isDismissed)
+
+        // Mode changes reset dismissed state and remembered selection.
+        _ = pane.dismiss(isPeopleMode: false, currentSelection: [99])
+        pane.resetForModeChange()
+        XCTAssertFalse(pane.isDismissed)
+        XCTAssertTrue(pane.lastInspectedIDs.isEmpty)
+    }
 }

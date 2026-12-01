@@ -24,6 +24,9 @@ final class AppModel: ObservableObject {
     @Published var onboardingDismissed: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingDismissed")
     @Published var onboardingIPhoneAcknowledged: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingIPhoneAcknowledged")
     @Published var showingOnboardingChecklist = false
+    @Published var sidebarCollapsed: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.sidebarCollapsed")
+    @Published var inspectorAvailable = true
+    @Published var inspectorToggleRequestID = 0
     private var accessibilityPromptPolicy = AccessibilityPromptPolicy()
 
     var saving: Bool { savingCount > 0 }
@@ -69,6 +72,7 @@ final class AppModel: ObservableObject {
         worker = CaptureWorker(directory: directory)
         appearance = AppearanceSettings(directory: directory)
         if smoke {
+            sidebarCollapsed = false
             // Exercise real startup/storage without touching user data or navigating UI.
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -206,6 +210,23 @@ final class AppModel: ObservableObject {
     func acknowledgeIPhoneStep() {
         onboardingIPhoneAcknowledged = true
         UserDefaults.standard.set(true, forKey: "notifdex.macos.onboardingIPhoneAcknowledged")
+    }
+
+    func setSidebarCollapsed(_ collapsed: Bool) {
+        guard sidebarCollapsed != collapsed else { return }
+        sidebarCollapsed = collapsed
+        if !CommandLine.arguments.contains("--smoke-test") {
+            UserDefaults.standard.set(collapsed, forKey: "notifdex.macos.sidebarCollapsed")
+        }
+    }
+
+    func toggleSidebar() {
+        setSidebarCollapsed(!sidebarCollapsed)
+    }
+
+    func toggleInspector() {
+        guard inspectorAvailable else { return }
+        inspectorToggleRequestID += 1
     }
 
     func setLogin(_ enabled: Bool) {
@@ -664,12 +685,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.insertItem(fileMenuItem, at: insertIndex)
     }
 
+    private func ensureViewMenuShortcuts() {
+        guard let mainMenu = NSApp.mainMenu else { return }
+        let existingViewMenu = mainMenu.items.first { $0.title == "View" }?.submenu
+        let viewMenu = existingViewMenu ?? NSMenu(title: "View")
+
+        let hasSidebarShortcut = viewMenu.items.contains {
+            $0.action == #selector(toggleSidebarAction(_:))
+        }
+        if !hasSidebarShortcut {
+            let sidebarItem = NSMenuItem(
+                title: "Toggle Sidebar",
+                action: #selector(toggleSidebarAction(_:)),
+                keyEquivalent: "s"
+            )
+            sidebarItem.keyEquivalentModifierMask = [.command, .control]
+            sidebarItem.target = self
+            viewMenu.addItem(sidebarItem)
+        }
+
+        let hasInspectorShortcut = viewMenu.items.contains {
+            $0.action == #selector(toggleInspectorAction(_:))
+        }
+        if !hasInspectorShortcut {
+            let inspectorItem = NSMenuItem(
+                title: "Toggle Inspector",
+                action: #selector(toggleInspectorAction(_:)),
+                keyEquivalent: "i"
+            )
+            inspectorItem.keyEquivalentModifierMask = [.command, .option]
+            inspectorItem.target = self
+            viewMenu.addItem(inspectorItem)
+        }
+
+        if existingViewMenu == nil {
+            let viewMenuItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
+            viewMenuItem.submenu = viewMenu
+            let insertIndex = min(2, mainMenu.items.count)
+            mainMenu.insertItem(viewMenuItem, at: insertIndex)
+        }
+    }
+
+    @objc private func toggleSidebarAction(_ sender: Any?) {
+        AppModel.shared.toggleSidebar()
+    }
+
+    @objc private func toggleInspectorAction(_ sender: Any?) {
+        AppModel.shared.toggleInspector()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
         smokeTrace("application did finish launching")
         NSApp.setActivationPolicy(.regular)
         AppIconCatalog.applyDockIcon()
         ensureCloseWindowShortcut()
+        ensureViewMenuShortcuts()
         if CommandLine.arguments.contains("--smoke-test") {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

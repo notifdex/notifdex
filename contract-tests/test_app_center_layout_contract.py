@@ -314,3 +314,33 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn(".accessibilityValue(section.disclosureAccessibilityValue)", workflow)
         self.assertIn(".accessibilityHint(section.disclosureAccessibilityHint)", workflow)
         self.assertIn(".accessibilityAddTraits(.isHeader)", workflow)
+
+    def test_sidebar_collapse_and_inspector_dismiss_controls_are_wired(self):
+        root = Path(__file__).resolve().parents[1]
+        app_source = (APP_DIR / "NotifdexApp.swift").read_text()
+        controller = (APP_DIR / "AppCenterWindowController.swift").read_text()
+        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        chrome_core = (root / "Sources" / "NotifdexCore" / "WindowChromeLayout.swift").read_text()
+        tla_text = (root / "spec" / "WindowChrome.tla").read_text()
+
+        # LHS sidebar collapse state is persisted across launches and toggled via native AppKit toolbar + View menu shortcut.
+        self.assertIn("notifdex.macos.sidebarCollapsed", app_source)
+        self.assertIn("func toggleSidebar()", app_source)
+        self.assertIn("sidebar.left", controller)
+        self.assertIn("toggleSidebar", controller)
+        self.assertIn("TitlebarHitTesting.isInteractiveControl", controller)
+        self.assertIn("TitlebarDragPassThroughView", controller)
+        self.assertIn("Toggle Sidebar", app_source)
+
+        # RHS info pane has explicit close button, Esc dismissal, and Cmd+Option+I / toolbar inspector toggle.
+        self.assertIn("sidebar.right", controller)
+        self.assertIn("toggleInspector", controller)
+        self.assertIn("Toggle Inspector", app_source)
+        self.assertIn('accessibilityLabel("Close info pane")', workflow)
+        self.assertIn("InspectorPaneState", chrome_core)
+        self.assertIn("dismissInspector()", workflow)
+
+        # Collapsed sidebar falls back to compact header so global controls and mode picker stay reachable.
+        self.assertIn("let showsSidebar = !compact && !appModel.sidebarCollapsed", workflow)
+        self.assertIn("sidebarCollapsed", tla_text)
+        self.assertIn("ToggleSidebar", tla_text)

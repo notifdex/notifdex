@@ -17,12 +17,19 @@ while [[ $# -gt 0 ]]; do
             mode="upload"
             shift
             ;;
+        --print-developer-dir)
+            mode="print-developer-dir"
+            shift
+            ;;
         -h|--help)
             cat <<'USAGE'
-Usage: bash tools/archive-ios-testflight.sh [--archive-only | --export-only | --upload]
+Usage: bash tools/archive-ios-testflight.sh [--archive-only | --export-only | --upload | --print-developer-dir]
 
 Environment overrides:
-  NOTIFDEX_IOS_VERSION            CFBundleShortVersionString / MARKETING_VERSION (default: 0.2.0)
+  DEVELOPER_DIR                   Explicit Xcode Developer directory (default: auto-select newest installed Xcode)
+  NOTIFDEX_XCODE_SEARCH_DIR       Directory scanned for Xcode*.app when DEVELOPER_DIR is unset (default: /Applications)
+  NOTIFDEX_REQUIRE_IOS_SDK_27     Set to 1 to fail if resolved iOS SDK is below 27.0
+  NOTIFDEX_IOS_VERSION            CFBundleShortVersionString / MARKETING_VERSION (default: repo VERSION)
   NOTIFDEX_IOS_BUILD_NUMBER       CFBundleVersion / CURRENT_PROJECT_VERSION (default: git rev-list --count HEAD)
   NOTIFDEX_IOS_OUTPUT_DIR         Output directory (default: dist/ios)
   APP_STORE_CONNECT_API_KEY_PATH  Optional .p8 path for headless xcodebuild auth
@@ -37,6 +44,58 @@ USAGE
             ;;
     esac
 done
+
+resolve_developer_dir() {
+    if [[ -n "${DEVELOPER_DIR:-}" ]]; then
+        printf '%s\n' "$DEVELOPER_DIR"
+        return 0
+    fi
+
+    python3 - "${NOTIFDEX_XCODE_SEARCH_DIR:-/Applications}" <<'PY'
+import plistlib
+import re
+import sys
+from pathlib import Path
+
+search_dir = Path(sys.argv[1])
+fallback = Path("/Applications/Xcode.app/Contents/Developer")
+
+def parse_version(text: str) -> tuple[int, ...]:
+    nums = [int(n) for n in re.findall(r"\d+", text)]
+    return tuple(nums) if nums else (0,)
+
+candidates = []
+if search_dir.is_dir():
+    for app in sorted(search_dir.glob("Xcode*.app")):
+        dev_dir = app / "Contents" / "Developer"
+        if not dev_dir.is_dir():
+            continue
+        ver_str = ""
+        info_plist = app / "Contents" / "Info.plist"
+        if info_plist.is_file():
+            try:
+                info = plistlib.loads(info_plist.read_bytes())
+                ver_str = str(info.get("CFBundleShortVersionString") or "")
+            except Exception:
+                ver_str = ""
+        version_tuple = parse_version(ver_str or app.name)
+        is_stable = 0 if "beta" in app.name.lower() else 1
+        candidates.append((version_tuple, is_stable, app.name, dev_dir))
+
+if candidates:
+    candidates.sort()
+    print(candidates[-1][3])
+else:
+    print(fallback)
+PY
+}
+
+export DEVELOPER_DIR="$(resolve_developer_dir)"
+
+if [[ "$mode" == "print-developer-dir" ]]; then
+    printf '%s\n' "$DEVELOPER_DIR"
+    exit 0
+fi
 
 default_version="$(tr -d '[:space:]' < VERSION 2>/dev/null || echo 0.3.0)"
 version="${NOTIFDEX_IOS_VERSION:-$default_version}"
@@ -55,7 +114,21 @@ if [[ ! "$build_number" =~ ^[0-9]+$ ]] || [[ "$build_number" == "0" ]]; then
     exit 1
 fi
 
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+echo "Using DEVELOPER_DIR=${DEVELOPER_DIR}"
+xcodebuild -version || true
+ios_sdk_version="$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
+if [[ -n "$ios_sdk_version" ]]; then
+    echo "Resolved iOS SDK version: ${ios_sdk_version}"
+    ios_sdk_major="${ios_sdk_version%%.*}"
+    if [[ "$ios_sdk_major" =~ ^[0-9]+$ ]] && (( ios_sdk_major < 27 )); then
+        echo "Warning: Building with iOS ${ios_sdk_version} SDK (ITMS-90725 requires iOS 27 SDK / Xcode 27+ starting April 2027)." >&2
+        if [[ "${NOTIFDEX_REQUIRE_IOS_SDK_27:-0}" == "1" ]]; then
+            echo "Error: NOTIFDEX_REQUIRE_IOS_SDK_27=1 and iOS SDK is ${ios_sdk_version}." >&2
+            exit 1
+        fi
+    fi
+fi
+
 mkdir -p "$output_dir"
 rm -rf "$archive_path" "$export_dir"
 
@@ -82,7 +155,7 @@ xcodebuild \
     MARKETING_VERSION="$version" \
     CURRENT_PROJECT_VERSION="$build_number" \
     -allowProvisioningUpdates \
-    ${auth_args[@]+"${auth_args[@]}"} \
+    ${auth_args+"${auth_args[@]}"} \
     archive
 
 app_bundle="${archive_path}/Products/Applications/NotifdexiOS.app"
@@ -154,7 +227,7 @@ xcodebuild \
     -exportPath "$export_dir" \
     -exportOptionsPlist "$export_plist" \
     -allowProvisioningUpdates \
-    ${auth_args[@]+"${auth_args[@]}"}
+    ${auth_args+"${auth_args[@]}"}
 
 if [[ "$mode" == "export-only" ]]; then
     ipa_path="${export_dir}/NotifdexiOS.ipa"

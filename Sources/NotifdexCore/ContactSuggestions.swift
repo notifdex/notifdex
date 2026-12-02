@@ -213,3 +213,65 @@ public enum ContactSuggestions {
         return (7...15).contains(digits.count)
     }
 }
+
+/// Shared presentation, draft-selection, and accessibility helpers for the Contact workspaces control.
+public enum ContactWorkspaceSelection {
+    public static let controlTitle = "Contact workspaces"
+    public static let emptyStateText = "No workspaces"
+    public static let editButtonTitle = "Edit workspaces…"
+    public static let doneButtonTitle = "Done"
+    public static let newWorkspaceButtonTitle = "New workspace…"
+
+    public static func selectedWorkspaces(
+        from workspaces: [WorkspaceRecord],
+        selectedIDs: Set<String>
+    ) -> [WorkspaceRecord] {
+        workspaces.filter { selectedIDs.contains($0.id) }
+    }
+
+    public static func accessibilitySummary(selectedWorkspaces: [WorkspaceRecord]) -> String {
+        guard !selectedWorkspaces.isEmpty else { return emptyStateText }
+        return selectedWorkspaces.map(\.name).joined(separator: ", ")
+    }
+
+    public static func checklistRowAccessibilityValue(isSelected: Bool) -> String {
+        isSelected ? "Selected" : "Not selected"
+    }
+
+    public static func checklistRowAccessibilityHint(workspaceName: String, isSelected: Bool) -> String {
+        isSelected ? "Removes \(workspaceName) workspace" : "Adds \(workspaceName) workspace"
+    }
+
+    public static func initialDraftSelection(
+        alertWorkspaceID: String?,
+        activePeopleWorkspaceID: String?,
+        isPeopleMode: Bool
+    ) -> Set<String> {
+        if let alertWorkspaceID {
+            return [alertWorkspaceID]
+        }
+        if isPeopleMode, let activePeopleWorkspaceID {
+            return [activePeopleWorkspaceID]
+        }
+        return []
+    }
+
+    public static func toggling(_ workspaceID: String, in selectedIDs: Set<String>) -> Set<String> {
+        var next = selectedIDs
+        if next.contains(workspaceID) {
+            next.remove(workspaceID)
+        } else {
+            next.insert(workspaceID)
+        }
+        return next
+    }
+
+    /// Resolves a legacy per-alert workspace override name so older alerts can be cleared in one click.
+    public static func legacyAlertWorkspaceName(
+        for workspaceID: String?,
+        in workspaces: [WorkspaceRecord]
+    ) -> String? {
+        guard let workspaceID else { return nil }
+        return workspaces.first(where: { $0.id == workspaceID })?.name
+    }
+}

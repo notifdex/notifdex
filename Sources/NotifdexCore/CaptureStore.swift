@@ -1132,6 +1132,7 @@ public extension CaptureStore {
         name: String,
         linking observation: Int64? = nil,
         workspace: String? = nil,
+        workspaces: Set<String> = [],
         identity: (platform: String, identifier: String)? = nil,
         rememberMatch: Bool = false
     ) throws -> String {
@@ -1141,11 +1142,15 @@ public extension CaptureStore {
         }
         let id = UUID().uuidString
         let now = Date().timeIntervalSince1970
+        var membershipIDs = workspaces
+        if let workspace { membershipIDs.insert(workspace) }
         try transaction {
             try execute("INSERT INTO people (id, display_name, updated_at) VALUES (?, ?, ?)",
                         strings: [id, name], numbers: [now])
             if let observation { try linkInTransaction(observation, to: id) }
-            if let workspace { try setWorkspaceMembership(person: id, workspace: workspace, isMember: true) }
+            for workspaceID in membershipIDs.sorted() {
+                try setWorkspaceMembership(person: id, workspace: workspaceID, isMember: true)
+            }
             if let identity {
                 let trimmedIdentifier = identity.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmedIdentifier.isEmpty {

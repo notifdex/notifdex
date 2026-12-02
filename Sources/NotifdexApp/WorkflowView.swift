@@ -196,6 +196,12 @@ final class WorkflowModel: ObservableObject {
     @Published private(set) var sheetError: String?
     @Published private(set) var popoverError: String?
 
+    enum WorkspaceChecklistTarget: Equatable {
+        case newPersonDraft
+        case contactPopover(String)
+        case personCard(String)
+    }
+
     // Contact UX popover & inline edit state
     @Published var showingNewPersonPopover = false
     @Published var showingPeopleNewPersonPopover = false
@@ -203,7 +209,11 @@ final class WorkflowModel: ObservableObject {
     @Published var showingContactCardPopover = false
     @Published var showingPeopleSwitcherPopover = false
     @Published var newPersonLinkingAlertID: Int64?
-    @Published var newPersonWorkspaceID: String?
+    @Published var newPersonWorkspaceIDs: Set<String> = []
+    @Published var openWorkspaceChecklist: WorkspaceChecklistTarget?
+    @Published var showingInlineNewWorkspace = false
+    @Published var inlineWorkspaceName = ""
+    @Published var inlineWorkspaceError: String?
     @Published var newPersonPlatform = "Messages"
     @Published var newPersonHandle = ""
     @Published var newPersonRememberMatch = false
@@ -747,13 +757,90 @@ final class WorkflowModel: ObservableObject {
         }
     }
 
+    func isWorkspaceChecklistOpen(for target: WorkspaceChecklistTarget) -> Bool {
+        openWorkspaceChecklist == target
+    }
+
+    func toggleWorkspaceChecklist(_ target: WorkspaceChecklistTarget) {
+        if openWorkspaceChecklist == target {
+            closeWorkspaceChecklist()
+        } else {
+            openWorkspaceChecklist = target
+            showingInlineNewWorkspace = false
+            inlineWorkspaceName = ""
+            inlineWorkspaceError = nil
+        }
+    }
+
+    func closeWorkspaceChecklist() {
+        openWorkspaceChecklist = nil
+        showingInlineNewWorkspace = false
+        inlineWorkspaceName = ""
+        inlineWorkspaceError = nil
+    }
+
+    func startInlineNewWorkspace() {
+        showingInlineNewWorkspace = true
+        inlineWorkspaceName = ""
+        inlineWorkspaceError = nil
+    }
+
+    func cancelInlineNewWorkspace() {
+        showingInlineNewWorkspace = false
+        inlineWorkspaceName = ""
+        inlineWorkspaceError = nil
+    }
+
+    func createInlineWorkspace(for target: WorkspaceChecklistTarget) {
+        guard !busy else { return }
+        let name = inlineWorkspaceName
+        busy = true
+        inlineWorkspaceError = nil
+        worker.withStore({ store -> String in
+            let createdID = try store.createWorkspace(name: name)
+            switch target {
+            case .newPersonDraft:
+                break
+            case .contactPopover(let personID), .personCard(let personID):
+                try store.setWorkspaceMembership(person: personID, workspace: createdID, isMember: true)
+            }
+            return createdID
+        }) { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let createdID):
+                if case .newPersonDraft = target {
+                    self.newPersonWorkspaceIDs.insert(createdID)
+                }
+                self.showingInlineNewWorkspace = false
+                self.inlineWorkspaceName = ""
+                self.inlineWorkspaceError = nil
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error):
+                self.inlineWorkspaceError = String(describing: error)
+            }
+        }
+    }
+
     func closeContactPopovers() {
         showingNewPersonPopover = false
         showingPeopleNewPersonPopover = false
         showingExistingPersonPopover = false
         showingContactCardPopover = false
         showingPeopleSwitcherPopover = false
+        closeWorkspaceChecklist()
         popoverError = nil
+    }
+
+    func cancelNewPersonPopover() {
+        name = ""
+        newPersonHandle = ""
+        newPersonWorkspaceIDs = []
+        newPersonRememberMatch = false
+        newPersonLinkingAlertID = nil
+        closeContactPopovers()
     }
 
     func openNewPersonPopover(for alert: InboxEntry?, inPeopleBar: Bool = false) {
@@ -769,14 +856,22 @@ final class WorkflowModel: ObservableObject {
                 name = trimmedTitle
                 newPersonHandle = ""
             }
-            newPersonWorkspaceID = alert.workspaceID
+            newPersonWorkspaceIDs = ContactWorkspaceSelection.initialDraftSelection(
+                alertWorkspaceID: alert.workspaceID,
+                activePeopleWorkspaceID: workspaceID,
+                isPeopleMode: false
+            )
             newPersonRememberMatch = alert.app != "Unknown app" && !trimmedTitle.isEmpty
         } else {
             newPersonLinkingAlertID = nil
             name = ""
             newPersonPlatform = "Messages"
             newPersonHandle = ""
-            newPersonWorkspaceID = mode == .people ? workspaceID : nil
+            newPersonWorkspaceIDs = ContactWorkspaceSelection.initialDraftSelection(
+                alertWorkspaceID: nil,
+                activePeopleWorkspaceID: workspaceID,
+                isPeopleMode: mode == .people
+            )
             newPersonRememberMatch = false
         }
         if inPeopleBar {
@@ -810,7 +905,7 @@ final class WorkflowModel: ObservableObject {
     func submitNewPersonPopover() {
         let trimmedName = name
         let linkingID = newPersonLinkingAlertID
-        let workspace = newPersonWorkspaceID
+        let workspaces = newPersonWorkspaceIDs
         let platform = newPersonPlatform
         let handle = newPersonHandle.trimmingCharacters(in: .whitespacesAndNewlines)
         let remember = newPersonRememberMatch
@@ -820,7 +915,7 @@ final class WorkflowModel: ObservableObject {
             createdPersonID = try store.createPerson(
                 name: trimmedName,
                 linking: linkingID,
-                workspace: workspace,
+                workspaces: workspaces,
                 identity: handle.isEmpty ? nil : (platform: platform, identifier: handle),
                 rememberMatch: remember
             )
@@ -828,6 +923,7 @@ final class WorkflowModel: ObservableObject {
             guard let self else { return }
             self.name = ""
             self.newPersonHandle = ""
+            self.newPersonWorkspaceIDs = []
             self.closeContactPopovers()
             if isPeopleMode, let createdPersonID {
                 self.person = createdPersonID
@@ -2578,18 +2674,25 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 }
                 .fixedSize()
             }
-            if !model.workspaces.isEmpty || model.mode == .hidden {
+            let legacyAlertWorkspace = ContactWorkspaceSelection.legacyAlertWorkspaceName(
+                for: alert.workspaceID,
+                in: model.workspaces
+            )
+            if legacyAlertWorkspace != nil || model.mode == .hidden {
                 Divider()
                 Text("Context").font(.headline)
-                if !model.workspaces.isEmpty {
-                    Picker("Alert workspace", selection: Binding(
-                        get: { alert.workspaceID },
-                        set: { workspace in model.edit { try $0.setAlertWorkspace(alert.id, to: workspace) } }
-                    )) {
-                        Text("Unassigned").tag(nil as String?)
-                        ForEach(model.workspaces) { workspace in Text(workspace.name).tag(Optional(workspace.id)) }
+                if let legacyAlertWorkspace {
+                    HStack(spacing: 8) {
+                        Text("Only in \(legacyAlertWorkspace)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Clear") {
+                            model.edit { try $0.setAlertWorkspace(alert.id, to: nil) }
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .help("Show this alert across all of the contact's workspaces.")
                     }
-                    .help("Route this alert independently of the person's workspace memberships.")
                 }
                 if model.mode == .hidden {
                     if alert.individuallyHidden {
@@ -3256,31 +3359,6 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         .notifdexSurface(.card)
     }
 
-    private func workspaceMembershipMenu(for person: String) -> some View {
-        let memberships = model.workspaces.filter { model.personWorkspaceIDs.contains($0.id) }
-        let summary = memberships.isEmpty ? "None" : memberships.map(\.name).joined(separator: ", ")
-        return LabeledContent("Workspaces") {
-            Menu(summary) {
-                ForEach(model.workspaces) { workspace in
-                    Toggle(workspace.name, isOn: Binding(
-                        get: { model.personWorkspaceIDs.contains(workspace.id) },
-                        set: { isMember in
-                            model.edit {
-                                try $0.setWorkspaceMembership(person: person, workspace: workspace.id, isMember: isMember)
-                            }
-                        }
-                    ))
-                }
-                if !model.workspaces.isEmpty { Divider() }
-                Button("New workspace…") { model.openWorkspaceEditor() }
-            }
-            .lineLimit(1)
-            .accessibilityLabel("Workspace memberships")
-            .accessibilityValue(summary)
-            .help(summary)
-        }
-    }
-
     private func personCard(id: String, name: String, showRecentActivity: Bool) -> some View {
         let tokens = themeTokens
         let cardIdentities = model.cardID == id ? model.identities : []
@@ -3331,9 +3409,21 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                     }
                 }
             }
-            if model.mode == .people, model.cardID == id {
-                workspaceMembershipMenu(for: id)
-                if let node = model.relationshipSnapshot?.nodes.first(where: { $0.personID == id }) {
+            if model.cardID == id {
+                ContactWorkspacesControl(
+                    model: model,
+                    target: .personCard(id),
+                    selectedIDs: model.personWorkspaceIDs,
+                    tokens: tokens,
+                    ready: ready,
+                    prominentTitle: true
+                ) { workspace, isMember in
+                    model.edit {
+                        try $0.setWorkspaceMembership(person: id, workspace: workspace.id, isMember: isMember)
+                    }
+                }
+                if model.mode == .people,
+                   let node = model.relationshipSnapshot?.nodes.first(where: { $0.personID == id }) {
                     relationshipActivitySection(for: node, tokens: tokens)
                 }
             }

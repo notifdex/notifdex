@@ -47,7 +47,6 @@ struct CaptureSetupView: View {
                                 viewModel.openShortcutsAutomations()
                             } label: {
                                 Label("Open Shortcuts", systemImage: "arrow.up.forward.app.fill")
-                                    .labelStyle(.titleAndIcon)
                                     .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity)
                             }
@@ -57,11 +56,11 @@ struct CaptureSetupView: View {
                                 showingGuideSheet = true
                             } label: {
                                 Label("Setup Guide", systemImage: "list.number")
-                                    .labelStyle(.titleAndIcon)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
                         }
+                        .labelStyle(.titleAndIcon)
                         .padding(.top, 4)
                     }
                     .padding(.vertical, 6)

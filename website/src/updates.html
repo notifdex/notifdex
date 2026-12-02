@@ -59,8 +59,67 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 11 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 12 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.3.1" rel="noopener">v0.3.1</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 2, 2026</span>
+      </div>
+      <h2>Bulk Inbox triage, unified Channels, iOS search &amp; serialized sync storage</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Added <code>Cmd</code>/<code>Shift+Click</code> multi-select and right-click bulk
+            actions in <strong>Inbox</strong>, and removed the accidental
+            <strong>Hide all from &lt;App&gt;</strong> menu item to prevent unintended app-wide
+            muting.
+          </li>
+          <li>
+            Unified contact handles and matching rules into a single <strong>Channels</strong> view,
+            and shared a multi-select <strong>Contact Workspaces</strong> editor across Inbox and
+            People.
+          </li>
+          <li>
+            Refined App Center layout with a collapsible left sidebar, a dismissible right
+            inspector, and compact glassmorphic <strong>Apps</strong> and <strong>Recovery</strong>
+            modals.
+          </li>
+          <li>
+            Fixed the <strong>Inbox By App</strong> disclosure header hit target, restored
+            titlebar double-click window size zoom, and deduplicated the Accessibility permission
+            prompt modal.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Added search in <strong>People</strong>, tap-to-scroll-to-top when re-tapping the
+            active <strong>Inbox</strong> tab, and layout and icon tint fixes for the
+            <strong>Open Shortcuts</strong> button.
+          </li>
+          <li>
+            Surfaced actionable <code>StoreError</code> diagnostics when Apple Shortcuts capture
+            encounters a storage issue, and automated Xcode 27 / iOS 27 SDK TestFlight releases.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="shared">
+        <h3>macOS &amp; iOS (Shared Core &amp; Sync)</h3>
+        <ul>
+          <li>
+            Serialized concurrent <code>CaptureStore</code> SQLite transactions to prevent
+            write-lock contention across capture, triage, and CloudKit sync.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">

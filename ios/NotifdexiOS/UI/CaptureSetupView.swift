@@ -47,6 +47,7 @@ struct CaptureSetupView: View {
                                 viewModel.openShortcutsAutomations()
                             } label: {
                                 Label("Open Shortcuts", systemImage: "arrow.up.forward.app.fill")
+                                    .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
@@ -59,6 +60,7 @@ struct CaptureSetupView: View {
                             }
                             .buttonStyle(.bordered)
                         }
+                        .labelStyle(.titleAndIcon)
                         .padding(.top, 4)
                     }
                     .padding(.vertical, 6)
@@ -213,6 +215,8 @@ private struct ShortcutsGuideSheet: View {
                         onOpenShortcuts()
                     } label: {
                         Label("Open Apple Shortcuts", systemImage: "arrow.up.forward.app.fill")
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)

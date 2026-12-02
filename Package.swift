@@ -38,6 +38,7 @@ let package = Package(
                 "Sources/NotifdexCore/InboxSelection.swift",
                 "Sources/NotifdexCore/Observation.swift",
                 "Sources/NotifdexCore/OnboardingChecklist.swift",
+                "Sources/NotifdexCore/PersonChannels.swift",
                 "Sources/NotifdexCore/RelationshipNetwork.swift",
                 "Sources/NotifdexCore/RelationshipTemplate.swift",
                 "Sources/NotifdexCore/StorageManagement.swift",

@@ -142,8 +142,7 @@ public extension CaptureStore {
     private static let protectedObservationClause = """
         (EXISTS (SELECT 1 FROM flagged_observations f WHERE f.observation_id = o.id)
          OR EXISTS (SELECT 1 FROM observation_work w WHERE w.observation_id = o.id AND (w.saved = 1 OR (w.due_at IS NOT NULL AND w.done = 0)))
-         OR EXISTS (SELECT 1 FROM person_observations po WHERE po.observation_id = o.id)
-         OR EXISTS (SELECT 1 FROM observation_workspaces ow WHERE ow.observation_id = o.id))
+         OR EXISTS (SELECT 1 FROM person_observations po WHERE po.observation_id = o.id))
         """
 
     private static func fileSize(at url: URL) -> Int64 {

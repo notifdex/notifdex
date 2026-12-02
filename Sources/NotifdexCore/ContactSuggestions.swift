@@ -174,7 +174,7 @@ public enum ContactSuggestions {
         return nil
     }
 
-    private static func matchesHandle(
+    public static func matchesHandle(
         title: String,
         alertPlatform: String,
         identity: PersonIdentity
@@ -243,13 +243,9 @@ public enum ContactWorkspaceSelection {
     }
 
     public static func initialDraftSelection(
-        alertWorkspaceID: String?,
         activePeopleWorkspaceID: String?,
         isPeopleMode: Bool
     ) -> Set<String> {
-        if let alertWorkspaceID {
-            return [alertWorkspaceID]
-        }
         if isPeopleMode, let activePeopleWorkspaceID {
             return [activePeopleWorkspaceID]
         }
@@ -264,14 +260,5 @@ public enum ContactWorkspaceSelection {
             next.insert(workspaceID)
         }
         return next
-    }
-
-    /// Resolves a legacy per-alert workspace override name so older alerts can be cleared in one click.
-    public static func legacyAlertWorkspaceName(
-        for workspaceID: String?,
-        in workspaces: [WorkspaceRecord]
-    ) -> String? {
-        guard let workspaceID else { return nil }
-        return workspaces.first(where: { $0.id == workspaceID })?.name
     }
 }

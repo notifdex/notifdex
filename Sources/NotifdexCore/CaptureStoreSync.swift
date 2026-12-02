@@ -563,13 +563,11 @@ public extension CaptureStore {
                        coalesce(w.saved, 0),
                        w.due_at,
                        coalesce(w.done, 0),
-                       po.person_id,
-                       ow.workspace_id
+                       po.person_id
                 FROM observations o
                 LEFT JOIN sync_observation_links l ON l.observation_id = o.id
                 LEFT JOIN observation_work w ON w.observation_id = o.id
                 LEFT JOIN person_observations po ON po.observation_id = o.id
-                LEFT JOIN observation_workspaces ow ON ow.observation_id = o.id
                 WHERE NOT \(hiddenClause)
                 ORDER BY o.captured_at DESC, o.id DESC
                 """, strings: [deviceID]) { row in
@@ -594,8 +592,7 @@ public extension CaptureStore {
                     saved: sqlite3_column_int(row, 17) != 0,
                     dueAt: sqlite3_column_type(row, 18) == SQLITE_NULL ? nil : sqlite3_column_double(row, 18),
                     done: sqlite3_column_int(row, 19) != 0,
-                    personID: sqlite3_column_type(row, 20) == SQLITE_NULL ? nil : columnString(row, 20),
-                    workspaceID: sqlite3_column_type(row, 21) == SQLITE_NULL ? nil : columnString(row, 21)
+                    personID: sqlite3_column_type(row, 20) == SQLITE_NULL ? nil : columnString(row, 20)
                 )
             }
 
@@ -653,7 +650,7 @@ public extension CaptureStore {
                 ))
 
                 let hasWorkflowState = row.workflowVersion > 0 || row.isRead || row.isFlagged
-                    || row.saved || row.dueAt != nil || row.personID != nil || row.workspaceID != nil
+                    || row.saved || row.dueAt != nil || row.personID != nil
                 if hasWorkflowState {
                     workflows.append(SyncedWorkflowRecord(
                         syncUUID: syncUUID,
@@ -663,7 +660,7 @@ public extension CaptureStore {
                         dueAt: row.dueAt,
                         done: row.done,
                         personID: row.personID,
-                        workspaceID: row.workspaceID,
+                        workspaceID: nil,
                         workflowVersion: max(1, row.workflowVersion),
                         updatedAt: row.updatedAt
                     ))
@@ -1586,18 +1583,6 @@ public extension CaptureStore {
                 """, strings: [String(targetID), personID])
         } else {
             try execute("DELETE FROM person_observations WHERE observation_id = ?",
-                        strings: [String(targetID)])
-        }
-
-        if let workspaceID = wf.workspaceID,
-           try scalar("SELECT count(*) FROM workspaces WHERE id = ?", strings: [workspaceID]) > 0 {
-            try execute("""
-                INSERT INTO observation_workspaces (observation_id, workspace_id)
-                VALUES (?, ?)
-                ON CONFLICT(observation_id) DO UPDATE SET workspace_id = excluded.workspace_id
-                """, strings: [String(targetID), workspaceID])
-        } else {
-            try execute("DELETE FROM observation_workspaces WHERE observation_id = ?",
                         strings: [String(targetID)])
         }
 

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct InboxView: View {
     @ObservedObject var viewModel: AppViewModel
+    var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
     @State private var inspectedItem: HybridInboxItem?
     @State private var showingHideRules = false
@@ -68,59 +69,68 @@ struct InboxView: View {
                 if viewModel.hybridItems.isEmpty {
                     emptyState
                 } else {
-                    List {
-                        ForEach(viewModel.hybridItems) { item in
-                            Button {
-                                inspectedItem = item
-                            } label: {
-                                HybridInboxRowView(item: item)
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    ScrollViewReader { proxy in
+                        List {
+                            ForEach(viewModel.hybridItems) { item in
                                 Button {
-                                    viewModel.toggleRead(item.primary)
+                                    inspectedItem = item
                                 } label: {
-                                    Label(item.primary.isRead ? "Unread" : "Read",
-                                          systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
+                                    HybridInboxRowView(item: item)
                                 }
-                                .tint(NotifdexTheme.prussian)
-
-                                Button {
-                                    viewModel.toggleFlag(item.primary)
-                                } label: {
-                                    Label(item.primary.isFlagged ? "Unflag" : "Flag",
-                                          systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
-                                }
-                                .tint(NotifdexTheme.sienna)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if viewModel.inboxFilter == .hidden {
+                                .buttonStyle(.plain)
+                                .id(item.id)
+                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                     Button {
-                                        viewModel.restoreAlert(item.primary)
+                                        viewModel.toggleRead(item.primary)
                                     } label: {
-                                        Label("Restore", systemImage: "arrow.uturn.backward")
+                                        Label(item.primary.isRead ? "Unread" : "Read",
+                                              systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
+                                    }
+                                    .tint(NotifdexTheme.prussian)
+
+                                    Button {
+                                        viewModel.toggleFlag(item.primary)
+                                    } label: {
+                                        Label(item.primary.isFlagged ? "Unflag" : "Flag",
+                                              systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
+                                    }
+                                    .tint(NotifdexTheme.sienna)
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    if viewModel.inboxFilter == .hidden {
+                                        Button {
+                                            viewModel.restoreAlert(item.primary)
+                                        } label: {
+                                            Label("Restore", systemImage: "arrow.uturn.backward")
+                                        }
+                                        .tint(NotifdexTheme.celadon)
+                                    } else {
+                                        Button(role: .destructive) {
+                                            viewModel.hideAlert(item.primary)
+                                        } label: {
+                                            Label("Hide", systemImage: "eye.slash")
+                                        }
+                                    }
+                                    Button {
+                                        viewModel.toggleSaved(item.primary)
+                                    } label: {
+                                        Label(item.primary.saved ? "Unsave" : "Save",
+                                              systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
                                     }
                                     .tint(NotifdexTheme.celadon)
-                                } else {
-                                    Button(role: .destructive) {
-                                        viewModel.hideAlert(item.primary)
-                                    } label: {
-                                        Label("Hide", systemImage: "eye.slash")
-                                    }
                                 }
-                                Button {
-                                    viewModel.toggleSaved(item.primary)
-                                } label: {
-                                    Label(item.primary.saved ? "Unsave" : "Save",
-                                          systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
-                                }
-                                .tint(NotifdexTheme.celadon)
                             }
                         }
-                    }
-                    .listStyle(.plain)
-                    .refreshable {
-                        viewModel.reload()
+                        .listStyle(.plain)
+                        .refreshable {
+                            viewModel.reload()
+                        }
+                        .onChange(of: scrollToTopToken) { _, _ in
+                            guard let firstID = viewModel.hybridItems.first?.id else { return }
+                            withAnimation {
+                                proxy.scrollTo(firstID, anchor: .top)
+                            }
+                        }
                     }
                 }
             }

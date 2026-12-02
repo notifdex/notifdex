@@ -1,9 +1,21 @@
 import SwiftUI
 
+struct TabSelectionCoordinator: Equatable {
+    var selectedTab: RootTabView.Tab = .inbox
+    var inboxScrollToTopToken: Int = 0
+
+    mutating func select(_ tab: RootTabView.Tab) {
+        if tab == selectedTab, tab == .inbox {
+            inboxScrollToTopToken += 1
+        }
+        selectedTab = tab
+    }
+}
+
 struct RootTabView: View {
     @ObservedObject var viewModel: AppViewModel
     @AppStorage("notifdex.ios.hasSeenWelcome") private var hasSeenWelcome = false
-    @State private var selectedTab: Tab = .inbox
+    @State private var tabCoordinator = TabSelectionCoordinator()
     @State private var showingWelcome = false
 
     enum Tab: Hashable {
@@ -14,9 +26,20 @@ struct RootTabView: View {
         case setup
     }
 
+    private var tabSelection: Binding<Tab> {
+        Binding(
+            get: { tabCoordinator.selectedTab },
+            set: { tabCoordinator.select($0) }
+        )
+    }
+
     var body: some View {
-        TabView(selection: $selectedTab) {
-            InboxView(viewModel: viewModel, onOpenCapture: { selectedTab = .setup })
+        TabView(selection: tabSelection) {
+            InboxView(
+                viewModel: viewModel,
+                scrollToTopToken: tabCoordinator.inboxScrollToTopToken,
+                onOpenCapture: { tabCoordinator.select(.setup) }
+            )
                 .tabItem {
                     Label("Inbox", systemImage: "tray.full.fill")
                 }
@@ -58,12 +81,12 @@ struct RootTabView: View {
                 onSetupCapture: {
                     hasSeenWelcome = true
                     showingWelcome = false
-                    selectedTab = .setup
+                    tabCoordinator.select(.setup)
                 },
                 onTrySamples: {
                     hasSeenWelcome = true
                     showingWelcome = false
-                    selectedTab = .inbox
+                    tabCoordinator.select(.inbox)
                     viewModel.loadSampleAlerts()
                 },
                 onDismiss: {

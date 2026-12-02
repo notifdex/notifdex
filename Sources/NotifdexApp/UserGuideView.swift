@@ -45,7 +45,7 @@ struct UserGuideView: View {
 
                 topic("People and workspaces", paragraphs: [
                     "Link an alert to an existing person or create and link a new one. Open People to see that person's linked alerts, identities, and notes. After reading a linked alert, choose Back to person to return to their profile.",
-                    "A person can belong to several workspaces. Person notes are shared across those workspaces. Assign an alert's workspace separately from the person's memberships. Use a relationship template if you want to track stages and milestones."
+                    "A person can belong to several workspaces. Person notes and linked alerts are shared across those workspaces. Use a relationship template if you want to track stages and milestones."
                 ])
 
                 topic("Notes", paragraphs: [

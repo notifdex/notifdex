@@ -2674,41 +2674,24 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 }
                 .fixedSize()
             }
-            let contactWorkspaceIDs: Set<String> = (alert.personID != nil && model.cardID == alert.personID)
-                ? model.personWorkspaceIDs
-                : []
-            let showAlertWorkspace = ContactWorkspaceSelection.shouldShowAlertWorkspaceRouting(
-                workspacesCount: model.workspaces.count,
-                isLinkedToPerson: alert.personID != nil,
-                contactWorkspaceCount: contactWorkspaceIDs.count,
-                currentAlertWorkspaceID: alert.workspaceID
+            let legacyAlertWorkspace = ContactWorkspaceSelection.legacyAlertWorkspaceName(
+                for: alert.workspaceID,
+                in: model.workspaces
             )
-            if showAlertWorkspace || model.mode == .hidden {
+            if legacyAlertWorkspace != nil || model.mode == .hidden {
                 Divider()
                 Text("Context").font(.headline)
-                if showAlertWorkspace {
-                    let choices = ContactWorkspaceSelection.alertWorkspaceChoices(
-                        allWorkspaces: model.workspaces,
-                        contactWorkspaceIDs: contactWorkspaceIDs,
-                        isLinkedToPerson: alert.personID != nil,
-                        currentAlertWorkspaceID: alert.workspaceID
-                    )
-                    let defaultOption = ContactWorkspaceSelection.alertWorkspaceDefaultOptionTitle(
-                        personName: alert.personID == nil ? nil : alert.personName
-                    )
-                    VStack(alignment: .leading, spacing: 4) {
-                        Picker("Alert workspace", selection: Binding(
-                            get: { alert.workspaceID },
-                            set: { workspace in model.edit { try $0.setAlertWorkspace(alert.id, to: workspace) } }
-                        )) {
-                            Text(defaultOption).tag(nil as String?)
-                            ForEach(choices) { workspace in Text(workspace.name).tag(Optional(workspace.id)) }
-                        }
-                        .help("Route this alert independently of the person's workspace memberships.")
-                        Text(ContactWorkspaceSelection.alertWorkspaceCaption)
+                if let legacyAlertWorkspace {
+                    HStack(spacing: 8) {
+                        Text("Only in \(legacyAlertWorkspace)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Clear") {
+                            model.edit { try $0.setAlertWorkspace(alert.id, to: nil) }
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .help("Show this alert across all of the contact's workspaces.")
                     }
                 }
                 if model.mode == .hidden {

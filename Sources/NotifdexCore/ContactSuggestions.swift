@@ -266,37 +266,12 @@ public enum ContactWorkspaceSelection {
         return next
     }
 
-    public static let alertWorkspaceCaption =
-        "Limit this single alert to one workspace, or leave on default to follow the contact's workspaces."
-
-    public static func shouldShowAlertWorkspaceRouting(
-        workspacesCount: Int,
-        isLinkedToPerson: Bool,
-        contactWorkspaceCount: Int,
-        currentAlertWorkspaceID: String?
-    ) -> Bool {
-        guard workspacesCount > 0 else { return false }
-        if currentAlertWorkspaceID != nil { return true }
-        return isLinkedToPerson && contactWorkspaceCount >= 2
-    }
-
-    public static func alertWorkspaceDefaultOptionTitle(personName: String?) -> String {
-        let trimmed = personName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmed.isEmpty {
-            return "All of \(trimmed)'s workspaces"
-        }
-        return "All contact workspaces"
-    }
-
-    public static func alertWorkspaceChoices(
-        allWorkspaces: [WorkspaceRecord],
-        contactWorkspaceIDs: Set<String>,
-        isLinkedToPerson: Bool,
-        currentAlertWorkspaceID: String?
-    ) -> [WorkspaceRecord] {
-        guard isLinkedToPerson else { return allWorkspaces }
-        var allowed = contactWorkspaceIDs
-        if let currentAlertWorkspaceID { allowed.insert(currentAlertWorkspaceID) }
-        return allWorkspaces.filter { allowed.contains($0.id) }
+    /// Resolves a legacy per-alert workspace override name so older alerts can be cleared in one click.
+    public static func legacyAlertWorkspaceName(
+        for workspaceID: String?,
+        in workspaces: [WorkspaceRecord]
+    ) -> String? {
+        guard let workspaceID else { return nil }
+        return workspaces.first(where: { $0.id == workspaceID })?.name
     }
 }

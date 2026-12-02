@@ -21,8 +21,19 @@ struct PeopleView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                } else if viewModel.filteredPeople.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Matching People", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("No people match \"\(viewModel.peopleSearchText.trimmingCharacters(in: .whitespacesAndNewlines))\".")
+                    } actions: {
+                        Button("Clear Search") {
+                            viewModel.peopleSearchText = ""
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 } else {
-                    List(viewModel.people) { person in
+                    List(viewModel.filteredPeople) { person in
                         NavigationLink {
                             PersonProfileView(person: person, viewModel: viewModel)
                         } label: {
@@ -44,6 +55,7 @@ struct PeopleView: View {
                 }
             }
             .navigationTitle("People")
+            .searchable(text: $viewModel.peopleSearchText, prompt: "Search people")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

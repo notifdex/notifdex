@@ -717,4 +717,50 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertTrue(secondRetry.lowercased().contains("already captured"))
         XCTAssertEqual(try service.coreStore.observationCount(), 1)
     }
+
+    // MARK: - Issue #158: People Search & Inbox Double-Tap Scroll to Top
+
+    @MainActor
+    func testFilterPeopleMatchesCaseInsensitivelyAndHandlesBlankQueries() {
+        let people = [
+            PersonRecord(id: "p1", name: "Alex Chen"),
+            PersonRecord(id: "p2", name: "Jordan Patel"),
+            PersonRecord(id: "p3", name: "Samira Al-Mansoor"),
+        ]
+
+        XCTAssertEqual(AppViewModel.filterPeople(people, query: ""), people)
+        XCTAssertEqual(AppViewModel.filterPeople(people, query: "   \n\t "), people)
+        XCTAssertEqual(AppViewModel.filterPeople(people, query: "alex").map(\.id), ["p1"])
+        XCTAssertEqual(AppViewModel.filterPeople(people, query: "  PATEL ").map(\.id), ["p2"])
+        XCTAssertEqual(AppViewModel.filterPeople(people, query: "al").map(\.id), ["p1", "p3"])
+        XCTAssertTrue(AppViewModel.filterPeople(people, query: "nonexistent").isEmpty)
+    }
+
+    func testTabSelectionCoordinatorTriggersInboxScrollToTopOnlyOnRetap() {
+        var coordinator = TabSelectionCoordinator()
+        XCTAssertEqual(coordinator.selectedTab, .inbox)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
+
+        // Re-tapping Inbox while already on Inbox requests scroll-to-top.
+        coordinator.select(.inbox)
+        XCTAssertEqual(coordinator.selectedTab, .inbox)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 1)
+
+        // Switching away and returning to Inbox with a single tap preserves scroll position.
+        coordinator.select(.people)
+        XCTAssertEqual(coordinator.selectedTab, .people)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 1)
+
+        // Re-tapping another tab does not trigger Inbox scroll-to-top.
+        coordinator.select(.people)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 1)
+
+        coordinator.select(.inbox)
+        XCTAssertEqual(coordinator.selectedTab, .inbox)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 1)
+
+        // Second tap on Inbox (double-tap) scrolls to top.
+        coordinator.select(.inbox)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 2)
+    }
 }

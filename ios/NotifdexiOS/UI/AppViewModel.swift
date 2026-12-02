@@ -49,6 +49,7 @@ final class AppViewModel: ObservableObject {
     @Published var searchText: String = "" {
         didSet { reloadInboxOnly() }
     }
+    @Published var peopleSearchText: String = ""
 
     @Published var isSyncPaired: Bool = false
     @Published var autoSyncEnabled: Bool = true
@@ -232,6 +233,16 @@ final class AppViewModel: ObservableObject {
             if lCount != rCount { return lCount > rCount }
             return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
         }
+    }
+
+    static func filterPeople(_ people: [PersonRecord], query: String) -> [PersonRecord] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return people }
+        return people.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    var filteredPeople: [PersonRecord] {
+        Self.filterPeople(people, query: peopleSearchText)
     }
 
     var databaseFileSizeDescription: String {

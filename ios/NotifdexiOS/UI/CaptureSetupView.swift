@@ -42,7 +42,7 @@ struct CaptureSetupView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
 
-                        HStack(spacing: 10) {
+                        VStack(spacing: 8) {
                             Button {
                                 viewModel.openShortcutsAutomations()
                             } label: {

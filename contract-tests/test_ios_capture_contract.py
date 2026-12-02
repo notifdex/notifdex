@@ -218,3 +218,25 @@ class IOSCaptureContractTests(unittest.TestCase):
             "iCloud.com.notifdex.shared",
         ):
             self.assertIn(required, archive_script)
+
+    def test_ios_people_search_inbox_scroll_to_top_and_setup_button_layout_contract(self):
+        people_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
+        self.assertIn(".searchable(text: $viewModel.peopleSearchText", people_view)
+        self.assertIn("viewModel.filteredPeople", people_view)
+        self.assertIn("No Matching People", people_view)
+
+        root_tab_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "RootTabView.swift").read_text(encoding="utf-8")
+        self.assertIn("TabSelectionCoordinator", root_tab_view)
+        self.assertIn("scrollToTopToken:", root_tab_view)
+
+        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
+        self.assertIn("ScrollViewReader", inbox_view)
+        self.assertIn(".onChange(of: scrollToTopToken)", inbox_view)
+
+        setup_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "CaptureSetupView.swift").read_text(encoding="utf-8")
+        open_shortcuts_idx = setup_view.index('Label("Open Shortcuts"')
+        # Ensure "Open Shortcuts" and "Setup Guide" are stacked in a VStack rather than squeezed in an HStack.
+        snippet = setup_view[max(0, open_shortcuts_idx - 220):open_shortcuts_idx + 500]
+        self.assertIn("VStack(spacing:", snippet)
+        self.assertNotIn("HStack(spacing:", snippet)
+        self.assertIn('Label("Setup Guide"', snippet)

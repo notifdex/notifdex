@@ -219,6 +219,8 @@ final class WorkflowModel: ObservableObject {
     @Published var newPersonRememberMatch = false
     @Published var personSearchQuery = ""
     @Published var showingAddHandleInline = false
+    @Published var addHandleCreateMatchRule = false
+    @Published var inlineMatchAlsoSaveHandle = true
     @Published var renamingPersonID: String?
     @Published var renamePersonDraft = ""
     @Published var personToDelete: PersonRecord?
@@ -729,9 +731,13 @@ final class WorkflowModel: ObservableObject {
         }
     }
 
-    func confirmMatch(_ preview: PersonMatchPreview, includeExisting: Bool) {
+    func confirmMatch(_ preview: PersonMatchPreview, includeExisting: Bool, alsoSaveHandle: Bool = false) {
         matchPreview = nil
-        edit { try $0.confirmPersonMatch(preview, includeExisting: includeExisting) }
+        edit({ try $0.confirmPersonMatch(preview, includeExisting: includeExisting, alsoSaveHandle: alsoSaveHandle) }) { [weak self] in
+            if alsoSaveHandle {
+                self?.dismissedHandleBannerAlertIDs.insert(preview.observationID)
+            }
+        }
     }
 
     func openWorkspaceEditor() {
@@ -857,7 +863,6 @@ final class WorkflowModel: ObservableObject {
                 newPersonHandle = ""
             }
             newPersonWorkspaceIDs = ContactWorkspaceSelection.initialDraftSelection(
-                alertWorkspaceID: alert.workspaceID,
                 activePeopleWorkspaceID: workspaceID,
                 isPeopleMode: false
             )
@@ -868,7 +873,6 @@ final class WorkflowModel: ObservableObject {
             newPersonPlatform = "Messages"
             newPersonHandle = ""
             newPersonWorkspaceIDs = ContactWorkspaceSelection.initialDraftSelection(
-                alertWorkspaceID: nil,
                 activePeopleWorkspaceID: workspaceID,
                 isPeopleMode: mode == .people
             )
@@ -892,6 +896,7 @@ final class WorkflowModel: ObservableObject {
         identityApp = ContactSuggestions.defaultPlatform(for: alert.app)
         identifier = ""
         showingAddHandleInline = false
+        addHandleCreateMatchRule = false
         renamingPersonID = nil
         showingContactCardPopover = true
     }
@@ -941,7 +946,6 @@ final class WorkflowModel: ObservableObject {
             _ = try store.createPerson(
                 name: personName,
                 linking: alert.id,
-                workspace: alert.workspaceID,
                 identity: identity,
                 rememberMatch: false
             )
@@ -1005,14 +1009,31 @@ final class WorkflowModel: ObservableObject {
         mode = .people
     }
 
-    func addIdentity(to person: String, collapseAfter: Bool = false) {
+    func addIdentity(to person: String, collapseAfter: Bool = false, createMatchRule: Bool = false) {
         let platform = identityApp
         let identifier = identifier
         let inPopover = showingContactCardPopover
-        edit({ try $0.addIdentity(person: person, platform: platform, identifier: identifier) }, inPopover: inPopover) { [weak self] in
+        edit(
+            { try $0.addIdentity(person: person, platform: platform, identifier: identifier, createMatchRule: createMatchRule) },
+            inPopover: inPopover
+        ) { [weak self] in
             self?.identifier = ""
+            self?.addHandleCreateMatchRule = false
             if collapseAfter { self?.showingAddHandleInline = false }
         }
+    }
+
+    func saveHandleFromRule(_ rule: PersonMatchRule, personID: String, inPopover: Bool = false) {
+        let platform = ContactSuggestions.defaultPlatform(for: rule.app)
+        let handle = rule.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        edit({ try $0.addIdentity(person: personID, platform: platform, identifier: handle) }, inPopover: inPopover)
+    }
+
+    func createRuleFromIdentity(_ identity: PersonIdentity, personID: String, inPopover: Bool = false) {
+        edit(
+            { try $0.addPersonMatchRule(person: personID, app: identity.platform, title: identity.identifier, includeExisting: false) },
+            inPopover: inPopover
+        )
     }
 }
 
@@ -1194,6 +1215,8 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             model.identifier = ""
             model.closeContactPopovers()
             model.showingAddHandleInline = false
+            model.addHandleCreateMatchRule = false
+            model.inlineMatchAlsoSaveHandle = true
             model.cancelRename()
             if InboxSelectionState.autoMarkReadID(for: newSelection) != nil {
                 if let alert = model.alert {
@@ -1246,6 +1269,8 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
             model.name = ""
             model.closeContactPopovers()
             model.showingAddHandleInline = false
+            model.addHandleCreateMatchRule = false
+            model.inlineMatchAlsoSaveHandle = true
             model.cancelRename()
             model.resetLimit()
             if ready, previous.isLibrary || next.isLibrary { model.load(query: model.query) }
@@ -2674,44 +2699,25 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 }
                 .fixedSize()
             }
-            let legacyAlertWorkspace = ContactWorkspaceSelection.legacyAlertWorkspaceName(
-                for: alert.workspaceID,
-                in: model.workspaces
-            )
-            if legacyAlertWorkspace != nil || model.mode == .hidden {
+            if model.mode == .hidden {
                 Divider()
-                Text("Context").font(.headline)
-                if let legacyAlertWorkspace {
-                    HStack(spacing: 8) {
-                        Text("Only in \(legacyAlertWorkspace)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Clear") {
-                            model.edit { try $0.setAlertWorkspace(alert.id, to: nil) }
-                        }
-                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                        .help("Show this alert across all of the contact's workspaces.")
+                Text("Hidden by").font(.headline)
+                if alert.individuallyHidden {
+                    Button("Undo individual hide") { model.restore(.alert(alert.id)) }
+                }
+                if alert.titleFiltered {
+                    Button("Remove matching title rule") {
+                        model.restore(.rule(InboxRuleMatch(app: alert.app, field: .title, text: alert.title)))
                     }
                 }
-                if model.mode == .hidden {
-                    if alert.individuallyHidden {
-                        Button("Undo individual hide") { model.restore(.alert(alert.id)) }
+                if alert.bodyFiltered {
+                    Button("Remove matching body rule") {
+                        model.restore(.rule(InboxRuleMatch(app: alert.app, field: .body, text: alert.body)))
                     }
-                    if alert.titleFiltered {
-                        Button("Remove matching title rule") {
-                            model.restore(.rule(InboxRuleMatch(app: alert.app, field: .title, text: alert.title)))
-                        }
-                    }
-                    if alert.bodyFiltered {
-                        Button("Remove matching body rule") {
-                            model.restore(.rule(InboxRuleMatch(app: alert.app, field: .body, text: alert.body)))
-                        }
-                    }
-                    if alert.appFiltered {
-                        Button("Remove \(alert.app) app hide rule") {
-                            model.restore(.rule(InboxRuleMatch(app: alert.app, field: .app, text: alert.app)))
-                        }
+                }
+                if alert.appFiltered {
+                    Button("Remove \(alert.app) app hide rule") {
+                        model.restore(.rule(InboxRuleMatch(app: alert.app, field: .app, text: alert.app)))
                     }
                 }
             }
@@ -2955,8 +2961,14 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         } else if let personID = alert.personID {
             let trimmedTitle = alert.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let identities = model.cardID == personID ? model.identities : (model.allIdentities[personID] ?? [])
-            if ContactSuggestions.looksLikeIdentifier(trimmedTitle),
-               !ContactSuggestions.hasMatchingHandle(trimmedTitle, app: alert.app, in: identities),
+            let canOfferHandleSave = ContactSuggestions.looksLikeIdentifier(trimmedTitle)
+                && !ContactSuggestions.hasMatchingHandle(trimmedTitle, app: alert.app, in: identities)
+            let showingInlineRuleBanner = alert.personRuleID == nil
+                && model.inlineMatchPreview?.observationID == alert.id
+                && !model.dismissedRuleBannerAlertIDs.contains(alert.id)
+
+            if canOfferHandleSave,
+               !showingInlineRuleBanner,
                !model.dismissedHandleBannerAlertIDs.contains(alert.id) {
                 let platform = ContactSuggestions.defaultPlatform(for: alert.app)
                 VStack(alignment: .leading, spacing: 7) {
@@ -2982,9 +2994,8 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                 Label("Linked by a matching rule", systemImage: "link")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if let preview = model.inlineMatchPreview,
-                      preview.observationID == alert.id,
-                      !model.dismissedRuleBannerAlertIDs.contains(alert.id) {
+            } else if showingInlineRuleBanner, let preview = model.inlineMatchPreview {
+                let saveHandleNow = canOfferHandleSave && model.inlineMatchAlsoSaveHandle
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Always link \(preview.app) alerts from “\(preview.title)” to \(preview.personName)?")
                         .font(.caption.weight(.medium))
@@ -2993,19 +3004,28 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                          : "Applies to future alerts with this exact app and title.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if canOfferHandleSave {
+                        let platform = ContactSuggestions.defaultPlatform(for: preview.app)
+                        Toggle(isOn: $model.inlineMatchAlsoSaveHandle) {
+                            Text("Also save “\(trimmedTitle)” as a \(platform) handle")
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .toggleStyle(.checkbox)
+                    }
                     HStack(spacing: 8) {
                         if preview.existingCount > 0 {
                             Button("Existing & future") {
-                                model.confirmMatch(preview, includeExisting: true)
+                                model.confirmMatch(preview, includeExisting: true, alsoSaveHandle: saveHandleNow)
                             }
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                             Button("Future only") {
-                                model.confirmMatch(preview, includeExisting: false)
+                                model.confirmMatch(preview, includeExisting: false, alsoSaveHandle: saveHandleNow)
                             }
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                         } else {
                             Button("Always link") {
-                                model.confirmMatch(preview, includeExisting: false)
+                                model.confirmMatch(preview, includeExisting: false, alsoSaveHandle: saveHandleNow)
                             }
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                         }
@@ -3427,88 +3447,21 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                     relationshipActivitySection(for: node, tokens: tokens)
                 }
             }
-            if !showRecentActivity || !cardIdentities.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Handles").font(.headline)
-                        Spacer()
-                        if !showRecentActivity {
-                            Button {
-                                let next = !model.showingAddHandleInline
-                                model.showingAddHandleInline = next
-                                if next {
-                                    model.identityApp = ContactSuggestions.defaultPlatform(for: model.alert?.app ?? "Messages")
-                                    model.identifier = ""
-                                }
-                            } label: {
-                                Text(model.showingAddHandleInline ? "Cancel" : "+ Add handle")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(tokens.accent)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    if cardIdentities.isEmpty && !model.showingAddHandleInline {
-                        Text("No handles saved yet.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(cardIdentities) { identity in
-                        HStack(spacing: 8) {
-                            Text("\(identity.platform) · \(identity.identifier)")
-                                .font(.callout)
-                                .textSelection(.enabled)
-                            Spacer()
-                            Button {
-                                model.edit { try $0.removeIdentity(identity.id, person: id) }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Remove handle")
-                            .accessibilityLabel("Remove \(identity.platform) handle")
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .notifdexSurface(.pill)
-                    }
-                    if !showRecentActivity && model.showingAddHandleInline {
-                        HStack(spacing: 6) {
-                            Picker("App", selection: $model.identityApp) {
-                                ForEach(handlePlatforms(including: model.identityApp), id: \.self) { Text($0).tag($0) }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                            TextField("Handle or address", text: $model.identifier)
-                                .textFieldStyle(.roundedBorder)
-                                .onSubmit {
-                                    if !model.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                        model.addIdentity(to: id, collapseAfter: true)
-                                    }
-                                }
-                            Button("Add") { model.addIdentity(to: id, collapseAfter: true) }
-                                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                                .disabled(model.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                }
-            }
-            if model.cardID == id && !model.matchRules.isEmpty {
-                Text("Matching rules").font(.headline)
-                ForEach(model.matchRules) { rule in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text("\(rule.app) · \(rule.title)")
-                            if rule.hasConflict {
-                                Text("Paused: this title was linked to another person.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Button("Remove rule") { model.edit { try $0.removePersonMatchRule(rule.id) } }
-                            .help("Remove links made by this rule. Manual links stay.")
-                    }
-                }
+            let cardRules = model.cardID == id ? model.matchRules : []
+            if !showRecentActivity || !cardIdentities.isEmpty || !cardRules.isEmpty {
+                PersonChannelsSection(
+                    model: model,
+                    personID: id,
+                    identities: cardIdentities,
+                    matchRules: cardRules,
+                    platforms: handlePlatforms(including: model.identityApp),
+                    defaultAddPlatform: ContactSuggestions.defaultPlatform(for: model.alert?.app ?? "Messages"),
+                    addButtonTitle: "+ Add handle",
+                    tokens: tokens,
+                    ready: ready,
+                    compact: false,
+                    allowsEditing: !showRecentActivity
+                )
             }
             if model.mode == .people, model.workspaceID != nil {
                 Text("Notes and template progress are shared across this person's workspaces.")

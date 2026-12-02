@@ -25,18 +25,12 @@ final class PeopleWorkspaceTests: XCTestCase {
         let entries = try store.inbox(query)
         XCTAssertEqual(entries.map(\.id), [future, first])
         XCTAssertNotNil(entries.first?.personRuleID)
-        XCTAssertTrue(entries.allSatisfy { $0.workspaceID == nil })
         XCTAssertEqual(try store.selectedInboxEntry(first, in: query)?.id, first)
-
-        try store.setAlertWorkspace(future, to: other)
-        XCTAssertEqual(try store.inbox(query).map(\.id), [first])
-        XCTAssertNil(try store.selectedInboxEntry(future, in: query))
-        XCTAssertTrue(try store.inbox(InboxQuery(workspaceID: workspace)).isEmpty)
-        try store.setAlertWorkspace(future, to: nil)
-        XCTAssertEqual(try store.inbox(query).map(\.id), [future, first])
+        XCTAssertEqual(try store.inbox(InboxQuery(workspaceID: workspace)).map(\.id), [future, first])
+        XCTAssertTrue(try store.inbox(InboxQuery(workspaceID: other)).isEmpty)
     }
 
-    func testUpgradeReopenAndIndependentMembershipAndRouting() throws {
+    func testUpgradeReopenAndIndependentMembership() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -84,14 +78,9 @@ final class PeopleWorkspaceTests: XCTestCase {
             }
             try store.setWorkspaceMembership(person: "alex", workspace: startup, isMember: true)
             XCTAssertEqual(try alerts(store, personal), [3, 2, 1])
-            try store.setAlertWorkspace(1, to: personal)
-            try store.setAlertWorkspace(2, to: startup)
-            XCTAssertEqual(try alerts(store, personal), [3, 1])
-            XCTAssertEqual(try alerts(store, startup), [3, 2])
-            let routeSearch = InboxQuery(scope: .person("alex"), search: "Startup alert", workspaceID: personal)
-            XCTAssertTrue(try store.inbox(routeSearch).isEmpty)
-            let unassignedSearch = InboxQuery(scope: .person("alex"), search: "Unassigned alert", workspaceID: personal)
-            XCTAssertEqual(try store.inbox(unassignedSearch).map(\.id), [3])
+            XCTAssertEqual(try alerts(store, startup), [3, 2, 1])
+            let searchInPersonal = InboxQuery(scope: .person("alex"), search: "Startup alert", workspaceID: personal)
+            XCTAssertEqual(try store.inbox(searchInPersonal).map(\.id), [2])
         }
 
         let reopened = try CaptureStore(path: path)
@@ -104,8 +93,8 @@ final class PeopleWorkspaceTests: XCTestCase {
         }
         XCTAssertEqual(try reopened.people(in: personal).map(\.id), [])
         XCTAssertEqual(try alerts(reopened, personal), [])
-        XCTAssertEqual(try alerts(reopened, startup), [3, 2])
-        XCTAssertEqual(try reopened.inbox(InboxQuery(workspaceID: personal)).map(\.id), [1])
+        XCTAssertEqual(try alerts(reopened, startup), [3, 2, 1])
+        XCTAssertTrue(try reopened.inbox(InboxQuery(workspaceID: personal)).isEmpty)
         XCTAssertEqual(try reopened.people().map(\.id), ["alex", "sam"])
         XCTAssertEqual(try reopened.identities(for: "alex").map(\.identifier), ["alex"])
         XCTAssertEqual(try reopened.personNotes(for: "alex").map(\.body), ["Shared context"])
@@ -115,12 +104,6 @@ final class PeopleWorkspaceTests: XCTestCase {
         XCTAssertEqual(try reopened.people().map(\.id), ["alex", "sam"])
         let newPerson = try reopened.createPerson(name: "Taylor", workspace: personal)
         XCTAssertEqual(try reopened.people(in: personal).map(\.id), [newPerson])
-        XCTAssertThrowsError(try reopened.setAlertWorkspace(1, to: "unknown"))
-        XCTAssertEqual(try reopened.inbox(InboxQuery(workspaceID: personal)).map(\.id), [1])
-        try reopened.setAlertWorkspace(1, to: startup)
-        XCTAssertEqual(try alerts(reopened, startup), [3, 2, 1])
-        try reopened.setAlertWorkspace(1, to: nil)
-        XCTAssertEqual(try alerts(reopened, startup), [3, 2, 1])
         XCTAssertEqual(try alerts(reopened), [3, 2, 1])
     }
 
@@ -164,7 +147,6 @@ final class PeopleWorkspaceTests: XCTestCase {
                 identity: (platform: "Messages", identifier: "+15550199"),
                 rememberMatch: false
             )
-            try store.setAlertWorkspace(alertID, to: advisory)
             _ = try store.addPersonNote(person: personID, title: "Intro", body: "Met at demo day", at: 12)
         }
 
@@ -176,7 +158,7 @@ final class PeopleWorkspaceTests: XCTestCase {
         XCTAssertEqual(try reopened.people(in: startup).map(\.id), [personID])
         XCTAssertEqual(try reopened.people(in: advisory).map(\.id), [])
 
-        // Removing one membership keeps other memberships, contact details, history, and alert routing.
+        // Removing one membership keeps other memberships, contact details, and history.
         try reopened.setWorkspaceMembership(person: personID, workspace: personal, isMember: false)
         XCTAssertEqual(try reopened.workspaceIDs(for: personID), [startup])
         XCTAssertEqual(try reopened.people(in: personal).map(\.id), [])
@@ -185,7 +167,6 @@ final class PeopleWorkspaceTests: XCTestCase {
         XCTAssertEqual(try reopened.personNotes(for: personID).map(\.body), ["Met at demo day"])
         let linkedAlert = try XCTUnwrap(reopened.inbox(InboxQuery(scope: .person(personID))).first)
         XCTAssertEqual(linkedAlert.id, alertID)
-        XCTAssertEqual(linkedAlert.workspaceID, advisory)
     }
 
     func testContactWorkspaceSelectionPresentationAndDraftHelpers() {
@@ -232,15 +213,6 @@ final class PeopleWorkspaceTests: XCTestCase {
         // Draft initialization and multi-select toggling
         XCTAssertEqual(
             ContactWorkspaceSelection.initialDraftSelection(
-                alertWorkspaceID: "w-st1",
-                activePeopleWorkspaceID: "w-per",
-                isPeopleMode: false
-            ),
-            ["w-st1"]
-        )
-        XCTAssertEqual(
-            ContactWorkspaceSelection.initialDraftSelection(
-                alertWorkspaceID: nil,
                 activePeopleWorkspaceID: "w-per",
                 isPeopleMode: true
             ),
@@ -248,7 +220,6 @@ final class PeopleWorkspaceTests: XCTestCase {
         )
         XCTAssertEqual(
             ContactWorkspaceSelection.initialDraftSelection(
-                alertWorkspaceID: nil,
                 activePeopleWorkspaceID: "w-per",
                 isPeopleMode: false
             ),
@@ -263,33 +234,40 @@ final class PeopleWorkspaceTests: XCTestCase {
         XCTAssertEqual(draft, ["w-st1"])
     }
 
-    func testLegacyAlertWorkspaceNameAndClearRestoresAllContactWorkspaces() throws {
-        let workspaces = [
-            WorkspaceRecord(id: "w-adv", name: "Boardy"),
-            WorkspaceRecord(id: "w-per", name: "Personal")
-        ]
-        XCTAssertNil(ContactWorkspaceSelection.legacyAlertWorkspaceName(for: nil, in: workspaces))
-        XCTAssertNil(ContactWorkspaceSelection.legacyAlertWorkspaceName(for: "missing", in: workspaces))
-        XCTAssertEqual(ContactWorkspaceSelection.legacyAlertWorkspaceName(for: "w-adv", in: workspaces), "Boardy")
+    func testLegacyObservationWorkspaceRowsDoNotPinAlertsToSingleWorkspace() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("capture.db").path
 
-        // Clearing a legacy alert workspace override restores the alert to all of the contact's workspaces.
-        let store = try CaptureStore(path: ":memory:")
-        let run = try store.startRun(at: 1)
-        try store.record(Observation(sourceID: "phone", sourceEventID: "legacy-1", capturedAt: 2,
-                                     description: "Messages, Alex, Legacy routed alert, from iPhone",
-                                     title: "Alex", body: "Legacy routed alert"), runID: run)
-        let alertID = try XCTUnwrap(store.inbox(InboxQuery(search: "Legacy routed alert")).first?.id)
-        let personal = try store.createWorkspace(name: "Personal")
-        let boardy = try store.createWorkspace(name: "Boardy")
-        let person = try store.createPerson(name: "Alex", linking: alertID, workspaces: [personal, boardy])
-        try store.setAlertWorkspace(alertID, to: boardy)
+        let personal: String
+        let boardy: String
+        let person: String
+        let alertID: Int64
+        do {
+            let store = try CaptureStore(path: path)
+            let run = try store.startRun(at: 1)
+            try store.record(Observation(sourceID: "phone", sourceEventID: "legacy-1", capturedAt: 2,
+                                         description: "Messages, Alex, Legacy routed alert, from iPhone",
+                                         title: "Alex", body: "Legacy routed alert"), runID: run)
+            alertID = try XCTUnwrap(store.inbox(InboxQuery(search: "Legacy routed alert")).first?.id)
+            personal = try store.createWorkspace(name: "Personal")
+            boardy = try store.createWorkspace(name: "Boardy")
+            person = try store.createPerson(name: "Alex", linking: alertID, workspaces: [personal, boardy])
+        }
 
-        XCTAssertEqual(try store.inbox(InboxQuery(scope: .person(person), workspaceID: boardy)).map(\.id), [alertID])
-        XCTAssertTrue(try store.inbox(InboxQuery(scope: .person(person), workspaceID: personal)).isEmpty)
+        // Simulate a legacy database that still has a row in observation_workspaces.
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &rawDB), SQLITE_OK)
+        defer { sqlite3_close(rawDB) }
+        XCTAssertEqual(
+            sqlite3_exec(rawDB, "INSERT INTO observation_workspaces VALUES (\(alertID), '\(boardy)');", nil, nil, nil),
+            SQLITE_OK
+        )
 
-        try store.setAlertWorkspace(alertID, to: nil)
-        XCTAssertEqual(try store.inbox(InboxQuery(scope: .person(person), workspaceID: boardy)).map(\.id), [alertID])
-        XCTAssertEqual(try store.inbox(InboxQuery(scope: .person(person), workspaceID: personal)).map(\.id), [alertID])
-        XCTAssertEqual(try store.workspaceIDs(for: person), [personal, boardy])
+        let reopened = try CaptureStore(path: path)
+        XCTAssertEqual(try reopened.inbox(InboxQuery(scope: .person(person), workspaceID: boardy)).map(\.id), [alertID])
+        XCTAssertEqual(try reopened.inbox(InboxQuery(scope: .person(person), workspaceID: personal)).map(\.id), [alertID])
+        XCTAssertEqual(try reopened.workspaceIDs(for: person), [personal, boardy])
     }
 }

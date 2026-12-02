@@ -715,18 +715,11 @@ public extension CaptureStore {
             filters.append("w.due_at IS NOT NULL AND w.done = 0")
         }
         if let workspace = query.workspaceID {
-            if case .person = query.scope {
-                // Unassigned alerts follow the linked person's membership in this view.
-                filters.append("""
-                    (route.workspace_id IS NULL OR route.workspace_id = ?)
-                    AND EXISTS (SELECT 1 FROM person_workspaces pw
-                                WHERE pw.person_id = p.id AND pw.workspace_id = ?)
-                    """)
-                arguments.append(contentsOf: [workspace, workspace])
-            } else {
-                filters.append("route.workspace_id = ?")
-                arguments.append(workspace)
-            }
+            filters.append("""
+                EXISTS (SELECT 1 FROM person_workspaces pw
+                        WHERE pw.person_id = p.id AND pw.workspace_id = ?)
+                """)
+            arguments.append(workspace)
         }
         switch query.readFilter {
         case .all: break
@@ -758,9 +751,8 @@ public extension CaptureStore {
             SELECT o.id, \(app), o.title, o.subtitle, o.body, o.captured_at,
                    w.saved, w.due_at, w.done, p.id, p.display_name,
                    \(subject), \(individuallyHidden), \(titleHidden), \(bodyHidden),
-                   \(read), m.id, \(flagged), route.workspace_id, \(appHidden)
+                   \(read), m.id, \(flagged), \(appHidden)
             FROM observations o
-            LEFT JOIN observation_workspaces route ON route.observation_id = o.id
             LEFT JOIN observation_work w ON w.observation_id = o.id
             LEFT JOIN person_observations l ON l.observation_id = o.id
             LEFT JOIN person_match_rules m
@@ -781,11 +773,10 @@ public extension CaptureStore {
                            individuallyHidden: sqlite3_column_int(row, 12) != 0,
                            titleFiltered: sqlite3_column_int(row, 13) != 0,
                            bodyFiltered: sqlite3_column_int(row, 14) != 0,
-                           appFiltered: sqlite3_column_int(row, 19) != 0,
+                           appFiltered: sqlite3_column_int(row, 18) != 0,
                            isRead: sqlite3_column_int(row, 15) != 0,
                            isFlagged: sqlite3_column_int(row, 17) != 0,
-                           personRuleID: sqlite3_column_type(row, 16) == SQLITE_NULL ? nil : columnString(row, 16),
-                           workspaceID: sqlite3_column_type(row, 18) == SQLITE_NULL ? nil : columnString(row, 18))
+                           personRuleID: sqlite3_column_type(row, 16) == SQLITE_NULL ? nil : columnString(row, 16))
             }
     }
 
@@ -1075,29 +1066,6 @@ public extension CaptureStore {
         }
     }
 
-    func setAlertWorkspace(_ observation: Int64, to workspace: String?) throws {
-        if let workspace {
-            try execute("""
-                INSERT INTO observation_workspaces (observation_id, workspace_id) VALUES (?, ?)
-                ON CONFLICT(observation_id) DO UPDATE SET workspace_id = excluded.workspace_id
-                """, strings: [String(observation), workspace])
-        } else {
-            try execute("DELETE FROM observation_workspaces WHERE observation_id = ?", strings: [String(observation)])
-        }
-        try? bumpExistingSyncWorkflowVersion(for: observation)
-        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-            if let workspace {
-                try? execute("""
-                    INSERT INTO observation_workspaces (observation_id, workspace_id) VALUES (?, ?)
-                    ON CONFLICT(observation_id) DO UPDATE SET workspace_id = excluded.workspace_id
-                    """, strings: [String(twinID), workspace])
-            } else {
-                try? execute("DELETE FROM observation_workspaces WHERE observation_id = ?", strings: [String(twinID)])
-            }
-            try? bumpExistingSyncWorkflowVersion(for: twinID)
-        }
-    }
-
     func identities(for person: String) throws -> [PersonIdentity] {
         try readRows("SELECT id, platform, identifier FROM identities WHERE person_id = ? ORDER BY platform, identifier",
                      strings: [person]) { row in
@@ -1280,9 +1248,86 @@ public extension CaptureStore {
                  numbers: [now])
     }
 
-    func confirmPersonMatch(_ preview: PersonMatchPreview, includeExisting: Bool) throws {
+    func confirmPersonMatch(
+        _ preview: PersonMatchPreview,
+        includeExisting: Bool,
+        alsoSaveHandle: Bool = false
+    ) throws {
         try transaction {
             try confirmPersonMatchInTransaction(preview, includeExisting: includeExisting)
+            if alsoSaveHandle {
+                let platform = ContactSuggestions.defaultPlatform(for: preview.app)
+                try addIdentityInTransaction(
+                    person: preview.personID,
+                    platform: platform,
+                    identifier: preview.title
+                )
+            }
+        }
+    }
+
+    private static func normalizedRuleApp(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "Twitter" { return "X" }
+        return trimmed
+    }
+
+    private func addPersonMatchRuleInTransaction(
+        person: String,
+        app: String,
+        title: String,
+        includeExisting: Bool
+    ) throws {
+        let normalizedApp = Self.normalizedRuleApp(app)
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedApp.isEmpty, normalizedApp != "Unknown app",
+              !normalizedApp.utf8.contains(0),
+              !trimmedTitle.isEmpty, !trimmedTitle.utf8.contains(0) else {
+            throw StoreError(description: "A matching rule needs an app and a title.")
+        }
+        guard try scalar("SELECT count(*) FROM people WHERE id = ?", strings: [person]) == 1 else {
+            throw StoreError(description: "That person no longer exists.")
+        }
+        let existingOwners = try readRows(
+            "SELECT person_id FROM person_match_rules WHERE app = ? AND title = ?",
+            strings: [normalizedApp, trimmedTitle]
+        ) { columnString($0, 0) }
+        if let owner = existingOwners.first {
+            if owner == person {
+                throw StoreError(description: "A matching rule for this app and title already exists.")
+            }
+            throw StoreError(description: "A rule already uses this app and title. Remove the existing rule before creating another.")
+        }
+        let conflicts = try scalar("""
+            SELECT count(*) FROM observations o
+            JOIN person_observations l ON l.observation_id = o.id
+            WHERE \(Self.appCategory) = ? AND o.title = ? AND l.person_id <> ?
+            """, strings: [normalizedApp, trimmedTitle, person])
+        guard conflicts == 0 else {
+            throw StoreError(description: "This app and title are linked to more than one person. Keep linking these alerts individually.")
+        }
+        let cutoff = includeExisting ? 0 : try scalar("SELECT coalesce(max(id), 0) FROM observations")
+        let now = Date().timeIntervalSince1970
+        try execute("""
+            INSERT INTO person_match_rules (id, app, title, person_id, after_observation_id, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """, strings: [UUID().uuidString, normalizedApp, trimmedTitle, person, String(cutoff)],
+                 numbers: [now])
+    }
+
+    func addPersonMatchRule(
+        person: String,
+        app: String,
+        title: String,
+        includeExisting: Bool = false
+    ) throws {
+        try transaction {
+            try addPersonMatchRuleInTransaction(
+                person: person,
+                app: app,
+                title: title,
+                includeExisting: includeExisting
+            )
         }
     }
 
@@ -1336,9 +1381,22 @@ public extension CaptureStore {
                     strings: [UUID().uuidString, person, platform, identifier], numbers: [now])
     }
 
-    func addIdentity(person: String, platform: String, identifier: String) throws {
+    func addIdentity(
+        person: String,
+        platform: String,
+        identifier: String,
+        createMatchRule: Bool = false
+    ) throws {
         try transaction {
             try addIdentityInTransaction(person: person, platform: platform, identifier: identifier)
+            if createMatchRule {
+                try addPersonMatchRuleInTransaction(
+                    person: person,
+                    app: platform,
+                    title: identifier,
+                    includeExisting: false
+                )
+            }
         }
     }
 

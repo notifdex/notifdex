@@ -19,11 +19,10 @@ class PeopleWorkspaceContractTests(unittest.TestCase):
         alerts = ("first", "second")
         empty = "empty"
 
-        # State: (available, members, routes, links, draft, draft_open)
+        # State: (available, members, links, draft, draft_open)
         init = (
             frozenset(),
             frozenset(),
-            tuple(empty for _ in alerts),
             tuple(empty for _ in alerts),
             frozenset(),
             False,
@@ -34,23 +33,21 @@ class PeopleWorkspaceContractTests(unittest.TestCase):
                 return set(people)
             return {p for p in people if (p, w) in members}
 
-        def timeline(members, routes, links, p, w):
+        def timeline(members, links, p, w):
             if p not in people_in(members, w):
                 return set()
             return {
                 a for idx, a in enumerate(alerts)
-                if links[idx] == p and (w == empty or routes[idx] in (w, empty))
+                if links[idx] == p
             }
 
         def check_invariants(state):
-            available, members, routes, links, draft, draft_open = state
+            available, members, links, draft, draft_open = state
             # ValidReferences
             self.assertTrue(available.issubset(workspaces))
             for p, w in members:
                 self.assertIn(p, people)
                 self.assertIn(w, available)
-            for r in routes:
-                self.assertIn(r, available | {empty})
             for l in links:
                 self.assertIn(l, set(people) | {empty})
             self.assertTrue(draft.issubset(available))
@@ -60,38 +57,35 @@ class PeopleWorkspaceContractTests(unittest.TestCase):
             # ScopedTimeline & TimelineComplete
             for w in workspaces:
                 for p in people:
-                    tl_w = timeline(members, routes, links, p, w)
-                    tl_all = timeline(members, routes, links, p, empty)
+                    tl_w = timeline(members, links, p, w)
+                    tl_all = timeline(members, links, p, empty)
                     for a in tl_w:
                         idx = alerts.index(a)
                         self.assertIn((p, w), members)
                         self.assertEqual(links[idx], p)
-                        self.assertIn(routes[idx], (w, empty))
                         self.assertIn(a, tl_all)
                     for idx, a in enumerate(alerts):
-                        if (p, w) in members and links[idx] == p and routes[idx] in (w, empty):
+                        if (p, w) in members and links[idx] == p:
                             self.assertIn(a, tl_w)
 
             # CrossPersonWorkspaceIsolation
             for w in workspaces + (empty,):
-                tl_alex = timeline(members, routes, links, "alex", w)
-                tl_sam = timeline(members, routes, links, "sam", w)
+                tl_alex = timeline(members, links, "alex", w)
+                tl_sam = timeline(members, links, "sam", w)
                 self.assertEqual(tl_alex & tl_sam, set())
 
         def check_transition(prev, nxt, op):
-            p_avail, p_mem, p_routes, p_links, _, _ = prev
-            n_avail, n_mem, n_routes, n_links, _, _ = nxt
+            p_avail, p_mem, p_links, _, _ = prev
+            n_avail, n_mem, n_links, _, _ = nxt
             self.assertTrue(p_avail.issubset(n_avail))
             if op == "member":
-                self.assertEqual((p_routes, p_links), (n_routes, n_links))
-            elif op == "route":
-                self.assertEqual((p_mem, p_links), (n_mem, n_links))
+                self.assertEqual(p_links, n_links)
             elif op == "link":
-                self.assertEqual((p_avail, p_mem, p_routes), (n_avail, n_mem, n_routes))
+                self.assertEqual((p_avail, p_mem), (n_avail, n_mem))
             elif op in ("draft", "failure"):
-                self.assertEqual((p_avail, p_mem, p_routes, p_links), (n_avail, n_mem, n_routes, n_links))
+                self.assertEqual((p_avail, p_mem, p_links), (n_avail, n_mem, n_links))
             elif op == "save_draft":
-                self.assertEqual((p_avail, p_routes), (n_avail, n_routes))
+                self.assertEqual(p_avail, n_avail)
 
         seen = {init}
         queue = deque([init])
@@ -100,48 +94,41 @@ class PeopleWorkspaceContractTests(unittest.TestCase):
         while queue:
             state = queue.popleft()
             check_invariants(state)
-            available, members, routes, links, draft, draft_open = state
+            available, members, links, draft, draft_open = state
             next_states = []
 
             # Create(w)
             for w in workspaces:
-                next_states.append(("create", (available | {w}, members, routes, links, draft, draft_open)))
+                next_states.append(("create", (available | {w}, members, links, draft, draft_open)))
 
             # SetMember(p, w, b)
             for p in people:
                 for w in available:
-                    next_states.append(("member", (available, members | {(p, w)}, routes, links, draft, draft_open)))
-                    next_states.append(("member", (available, members - {(p, w)}, routes, links, draft, draft_open)))
-
-            # Route(a, w)
-            for idx in range(len(alerts)):
-                for w in available | {empty}:
-                    nr = list(routes)
-                    nr[idx] = w
-                    next_states.append(("route", (available, members, tuple(nr), links, draft, draft_open)))
+                    next_states.append(("member", (available, members | {(p, w)}, links, draft, draft_open)))
+                    next_states.append(("member", (available, members - {(p, w)}, links, draft, draft_open)))
 
             # Link(a, p)
             for idx in range(len(alerts)):
                 for p in people + (empty,):
                     nl = list(links)
                     nl[idx] = p
-                    next_states.append(("link", (available, members, routes, tuple(nl), draft, draft_open)))
+                    next_states.append(("link", (available, members, tuple(nl), draft, draft_open)))
 
             # OpenDraft / ToggleDraft / CancelDraft / SaveDraft
             if not draft_open:
-                next_states.append(("draft", (available, members, routes, links, frozenset(), True)))
+                next_states.append(("draft", (available, members, links, frozenset(), True)))
             else:
                 for w in available:
                     nd = (draft - {w}) if w in draft else (draft | {w})
-                    next_states.append(("draft", (available, members, routes, links, nd, True)))
-                next_states.append(("draft", (available, members, routes, links, frozenset(), False)))
+                    next_states.append(("draft", (available, members, links, nd, True)))
+                next_states.append(("draft", (available, members, links, frozenset(), False)))
                 for p in people:
                     added = frozenset((p, w) for w in draft)
-                    next_states.append(("save_draft", (available, members | added, routes, links, frozenset(), False)))
+                    next_states.append(("save_draft", (available, members | added, links, frozenset(), False)))
                     for idx in range(len(alerts)):
                         nl = list(links)
                         nl[idx] = p
-                        next_states.append(("save_draft", (available, members | added, routes, tuple(nl), frozenset(), False)))
+                        next_states.append(("save_draft", (available, members | added, tuple(nl), frozenset(), False)))
 
             # FailedWrite
             next_states.append(("failure", state))
@@ -153,8 +140,8 @@ class PeopleWorkspaceContractTests(unittest.TestCase):
                     seen.add(nxt)
                     queue.append(nxt)
 
-        self.assertGreater(len(seen), 1000)
-        self.assertGreater(transitions, 10000)
+        self.assertGreater(len(seen), 500)
+        self.assertGreater(transitions, 5000)
 
     def test_many_to_many_memberships_and_separate_routing(self):
         with sqlite3.connect(":memory:") as db:

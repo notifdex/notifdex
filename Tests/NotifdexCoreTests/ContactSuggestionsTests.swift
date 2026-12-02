@@ -28,8 +28,7 @@ final class ContactSuggestionsTests: XCTestCase {
             bodyFiltered: false,
             isRead: false,
             isFlagged: false,
-            personRuleID: nil,
-            workspaceID: nil
+            personRuleID: nil
         )
     }
 

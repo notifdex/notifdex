@@ -264,7 +264,6 @@ final class FilterAndPreferenceSyncTests: XCTestCase {
             identity: (platform: "X", identifier: "@mayalin"),
             rememberMatch: true
         )
-        try macStore.setAlertWorkspace(entry.id, to: wsID)
         let template = try macStore.installTemplate(RelationshipTemplate.bundledFounderOutreach())
         _ = try macStore.applyTemplate(template, to: personID)
         try macStore.setTemplateStage("evaluating", for: personID)
@@ -284,7 +283,6 @@ final class FilterAndPreferenceSyncTests: XCTestCase {
         // Verify everything arrived cleanly on iOS.
         XCTAssertEqual(try iosStore.workspaces().map(\.name), ["Founders"])
         XCTAssertEqual(try iosStore.workspaceIDs(for: personID), [wsID])
-        XCTAssertEqual(try iosStore.inbox(InboxQuery()).first?.workspaceID, wsID)
         XCTAssertEqual(try iosStore.identities(for: personID).map(\.identifier), ["@mayalin"])
         XCTAssertEqual(try iosStore.personMatchRules(for: personID).count, 1)
         let iosTemplate = try XCTUnwrap(try iosStore.templateAssignment(for: personID))

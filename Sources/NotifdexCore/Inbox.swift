@@ -57,7 +57,6 @@ public struct InboxEntry: Identifiable, Equatable {
     public let isRead: Bool
     public let isFlagged: Bool
     public let personRuleID: String?
-    public let workspaceID: String?
 
     public init(
         id: Int64,
@@ -78,8 +77,7 @@ public struct InboxEntry: Identifiable, Equatable {
         appFiltered: Bool = false,
         isRead: Bool,
         isFlagged: Bool,
-        personRuleID: String?,
-        workspaceID: String?
+        personRuleID: String?
     ) {
         self.id = id
         self.app = app
@@ -100,7 +98,6 @@ public struct InboxEntry: Identifiable, Equatable {
         self.isRead = isRead
         self.isFlagged = isFlagged
         self.personRuleID = personRuleID
-        self.workspaceID = workspaceID
     }
 }
 
@@ -141,10 +138,16 @@ public struct PersonRecord: Identifiable, Equatable {
     }
 }
 
-public struct PersonIdentity: Identifiable, Equatable {
+public struct PersonIdentity: Identifiable, Equatable, Sendable {
     public let id: String
     public let platform: String
     public let identifier: String
+
+    public init(id: String, platform: String, identifier: String) {
+        self.id = id
+        self.platform = platform
+        self.identifier = identifier
+    }
 }
 
 
@@ -243,9 +246,16 @@ public struct PersonMatchPreview: Identifiable {
     public let existingCount: Int
 }
 
-public struct PersonMatchRule: Identifiable {
+public struct PersonMatchRule: Identifiable, Equatable, Sendable {
     public let id: String
     public let app: String
     public let title: String
     public let hasConflict: Bool
+
+    public init(id: String, app: String, title: String, hasConflict: Bool) {
+        self.id = id
+        self.app = app
+        self.title = title
+        self.hasConflict = hasConflict
+    }
 }

@@ -676,81 +676,20 @@ struct ContactCardPopoverView: View {
 
             Divider()
 
-            // Handles section with progressive disclosure
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text("Handles")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button {
-                        let next = !model.showingAddHandleInline
-                        model.showingAddHandleInline = next
-                        if next {
-                            model.identityApp = ContactSuggestions.defaultPlatform(for: alert.app)
-                            model.identifier = ""
-                        }
-                    } label: {
-                        Text(model.showingAddHandleInline ? "Cancel" : "+ Add \(ContactSuggestions.defaultPlatform(for: alert.app)) handle")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(tokens.accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if identities.isEmpty && !model.showingAddHandleInline {
-                    Text("No handles saved yet.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if !identities.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(identities) { identity in
-                            HStack(spacing: 6) {
-                                Text("\(identity.platform) · \(identity.identifier)")
-                                    .font(.caption)
-                                    .textSelection(.enabled)
-                                    .lineLimit(1)
-                                Spacer()
-                                Button {
-                                    model.edit { try $0.removeIdentity(identity.id, person: personID) }
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Remove handle")
-                                .accessibilityLabel("Remove \(identity.platform) handle \(identity.identifier)")
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .notifdexSurface(.pill)
-                        }
-                    }
-                }
-
-                if model.showingAddHandleInline {
-                    HStack(spacing: 6) {
-                        Picker("App", selection: $model.identityApp) {
-                            ForEach(platforms, id: \.self) { Text($0).tag($0) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                        TextField("Handle or address", text: $model.identifier)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit {
-                                if !model.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    model.addIdentity(to: personID, collapseAfter: true)
-                                }
-                            }
-                        Button("Add") {
-                            model.addIdentity(to: personID, collapseAfter: true)
-                        }
-                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                        .disabled(!ready || model.busy || model.identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
+            // Unified per-app channels (handles + matching rules)
+            PersonChannelsSection(
+                model: model,
+                personID: personID,
+                identities: identities,
+                matchRules: model.cardID == personID ? model.matchRules : [],
+                platforms: platforms,
+                defaultAddPlatform: ContactSuggestions.defaultPlatform(for: alert.app),
+                addButtonTitle: "+ Add \(ContactSuggestions.defaultPlatform(for: alert.app)) handle",
+                tokens: tokens,
+                ready: ready,
+                compact: true,
+                allowsEditing: true
+            )
 
             // Contact workspaces section
             ContactWorkspacesControl(

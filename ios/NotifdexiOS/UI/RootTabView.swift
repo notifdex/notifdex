@@ -12,11 +12,28 @@ struct TabSelectionCoordinator: Equatable {
     }
 }
 
+enum SetupHubSection: String, CaseIterable, Identifiable {
+    case capture = "Capture"
+    case sync = "Sync & Status"
+    var id: String { rawValue }
+}
+
 struct RootTabView: View {
     @ObservedObject var viewModel: AppViewModel
     @AppStorage("notifdex.ios.hasSeenWelcome") private var hasSeenWelcome = false
-    @State private var tabCoordinator = TabSelectionCoordinator()
+    @State private var tabCoordinator: TabSelectionCoordinator
     @State private var showingWelcome = false
+    private let initialSetupSection: SetupHubSection
+
+    init(
+        viewModel: AppViewModel,
+        initialTab: Tab = .inbox,
+        initialSetupSection: SetupHubSection = .capture
+    ) {
+        self.viewModel = viewModel
+        _tabCoordinator = State(initialValue: TabSelectionCoordinator(selectedTab: initialTab))
+        self.initialSetupSection = initialSetupSection
+    }
 
     enum Tab: Hashable {
         case inbox
@@ -64,7 +81,11 @@ struct RootTabView: View {
                 }
                 .tag(Tab.notes)
 
-            SetupHubView(viewModel: viewModel, onShowWelcome: { showingWelcome = true })
+            SetupHubView(
+                viewModel: viewModel,
+                initialSection: initialSetupSection,
+                onShowWelcome: { showingWelcome = true }
+            )
                 .tabItem {
                     Label("Setup", systemImage: "bolt.badge.automatic.fill")
                 }
@@ -72,7 +93,7 @@ struct RootTabView: View {
         }
         .tint(NotifdexTheme.prussian)
         .onAppear {
-            if !hasSeenWelcome && viewModel.stats.totalCount == 0 {
+            if !viewModel.isScreenshotDemo && !hasSeenWelcome && viewModel.stats.totalCount == 0 {
                 showingWelcome = true
             }
         }
@@ -101,19 +122,23 @@ struct RootTabView: View {
 private struct SetupHubView: View {
     @ObservedObject var viewModel: AppViewModel
     let onShowWelcome: () -> Void
-    @State private var section: SectionKind = .capture
+    @State private var section: SetupHubSection
 
-    enum SectionKind: String, CaseIterable, Identifiable {
-        case capture = "Capture"
-        case sync = "Sync & Status"
-        var id: String { rawValue }
+    init(
+        viewModel: AppViewModel,
+        initialSection: SetupHubSection = .capture,
+        onShowWelcome: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        self.onShowWelcome = onShowWelcome
+        _section = State(initialValue: initialSection)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Setup Section", selection: $section) {
-                    ForEach(SectionKind.allCases) { item in
+                    ForEach(SetupHubSection.allCases) { item in
                         Text(item.rawValue).tag(item)
                     }
                 }

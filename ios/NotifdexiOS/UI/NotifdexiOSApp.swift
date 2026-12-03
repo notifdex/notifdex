@@ -50,15 +50,66 @@ final class NotifdexiOSAppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct NotifdexiOSApp: App {
     @UIApplicationDelegateAdaptor(NotifdexiOSAppDelegate.self) private var appDelegate
-    @StateObject private var viewModel = AppViewModel()
+    @StateObject private var viewModel: AppViewModel
     @Environment(\.scenePhase) private var scenePhase
+    private let initialTab: RootTabView.Tab
+    private let initialSetupSection: SetupHubSection
+    private let forceLightMode: Bool
+
+    init() {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--screenshot-demo"),
+           let demoService = try? CaptureService.makeScreenshotDemoService() {
+            _viewModel = StateObject(wrappedValue: AppViewModel(service: demoService, isScreenshotDemo: true))
+            let tabValue: String? = {
+                guard let idx = args.firstIndex(of: "--screenshot-tab"), idx + 1 < args.count else {
+                    return nil
+                }
+                return args[idx + 1].lowercased()
+            }()
+            switch tabValue {
+            case "today":
+                initialTab = .today
+                initialSetupSection = .capture
+            case "people":
+                initialTab = .people
+                initialSetupSection = .capture
+            case "notes":
+                initialTab = .notes
+                initialSetupSection = .capture
+            case "sync":
+                initialTab = .setup
+                initialSetupSection = .sync
+            case "capture":
+                initialTab = .setup
+                initialSetupSection = .capture
+            default:
+                initialTab = .inbox
+                initialSetupSection = .capture
+            }
+            forceLightMode = !args.contains("--screenshot-dark")
+            return
+        }
+        #endif
+
+        _viewModel = StateObject(wrappedValue: AppViewModel())
+        initialTab = .inbox
+        initialSetupSection = .capture
+        forceLightMode = false
+    }
 
     var body: some Scene {
         WindowGroup {
-            RootTabView(viewModel: viewModel)
-                .onChange(of: scenePhase) { _, newPhase in
-                    viewModel.handleScenePhase(newPhase)
-                }
+            RootTabView(
+                viewModel: viewModel,
+                initialTab: initialTab,
+                initialSetupSection: initialSetupSection
+            )
+            .preferredColorScheme(forceLightMode ? .light : nil)
+            .onChange(of: scenePhase) { _, newPhase in
+                viewModel.handleScenePhase(newPhase)
+            }
         }
     }
 }

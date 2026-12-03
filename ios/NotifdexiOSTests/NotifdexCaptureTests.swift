@@ -763,4 +763,45 @@ final class NotifdexCaptureTests: XCTestCase {
         coordinator.select(.inbox)
         XCTAssertEqual(coordinator.inboxScrollToTopToken, 2)
     }
+
+    func testScreenshotDemoSeedIsDeterministicAndBrandClean() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notifdex-demo-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let service = try CaptureService.makeScreenshotDemoService(
+            at: Date(timeIntervalSince1970: 1_765_000_000),
+            directory: tempDir
+        )
+
+        let inbox = try service.hybridInbox()
+        let followUps = try service.followUps()
+        let people = try service.people()
+        let notes = try service.personalNotes()
+        let rules = try service.inboxFilters()
+        let devices = try service.syncDevices()
+
+        XCTAssertGreaterThanOrEqual(inbox.count, 5)
+        XCTAssertGreaterThanOrEqual(followUps.count, 3)
+        XCTAssertGreaterThanOrEqual(people.count, 5)
+        XCTAssertGreaterThanOrEqual(notes.count, 3)
+        XCTAssertGreaterThanOrEqual(rules.count, 2)
+        XCTAssertEqual(devices.count, 2)
+        XCTAssertTrue(try service.isSyncPaired())
+
+        let prohibited = ["whatsapp", "slack", "gmail", "wechat", "discord", "linkedin", "twitter", "lorem"]
+        let allStrings: [String] =
+            inbox.flatMap { [$0.primary.app, $0.primary.title, $0.primary.subtitle, $0.primary.body] } +
+            people.map(\.name) +
+            notes.flatMap { [$0.title, $0.body] } +
+            rules.flatMap { [$0.match.app, $0.match.text] }
+
+        for text in allStrings {
+            let lowered = text.lowercased()
+            for brand in prohibited {
+                XCTAssertFalse(lowered.contains(brand), "Demo data must not contain '\(brand)': \(text)")
+            }
+            XCTAssertNotEqual(lowered, "x", "Demo app label must not be third-party brand 'X'")
+        }
+    }
 }

@@ -68,18 +68,27 @@ final class AppViewModel: ObservableObject {
     @Published var storageResultMessage: String? = nil
 
     let service: CaptureService
+    let isScreenshotDemo: Bool
     private var observer: NSObjectProtocol?
     private var reloadTask: Task<Void, Never>?
     private var autoSyncEngine: AutoSyncEngine?
     private var isSceneActive: Bool = false
 
-    init(service: CaptureService = .shared) {
+    init(service: CaptureService = .shared, isScreenshotDemo: Bool = false) {
         self.service = service
-        setupAutoSyncEngine()
-        if UIApplication.shared.applicationState == .active {
+        self.isScreenshotDemo = isScreenshotDemo
+        if !isScreenshotDemo {
+            setupAutoSyncEngine()
+        }
+        if isScreenshotDemo || UIApplication.shared.applicationState == .active {
             isSceneActive = true
             reload()
-            reconfigureAutoSync()
+            if isScreenshotDemo {
+                lastSyncSummary = "Up to date with iCloud"
+                lastSyncedAt = Date().addingTimeInterval(-120)
+            } else {
+                reconfigureAutoSync()
+            }
         }
         observer = NotificationCenter.default.addObserver(
             forName: .notifdexCaptureStoreDidChange,

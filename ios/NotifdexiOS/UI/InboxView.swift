@@ -1,5 +1,6 @@
 import NotifdexCore
 import SwiftUI
+import UIKit
 
 struct InboxView: View {
     @ObservedObject var viewModel: AppViewModel
@@ -39,6 +40,7 @@ struct InboxView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .background(Color(.secondarySystemBackground))
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 if viewModel.inboxFilter == .hidden && !viewModel.hideRules.isEmpty {
@@ -76,12 +78,16 @@ struct InboxView: View {
                                     inspectedItem = item
                                 } label: {
                                     HybridInboxRowView(item: item)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .id(item.id)
                                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                     Button {
-                                        viewModel.toggleRead(item.primary)
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(.snappy(duration: 0.25)) {
+                                            viewModel.toggleRead(item.primary)
+                                        }
                                     } label: {
                                         Label(item.primary.isRead ? "Unread" : "Read",
                                               systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
@@ -89,7 +95,10 @@ struct InboxView: View {
                                     .tint(NotifdexTheme.prussian)
 
                                     Button {
-                                        viewModel.toggleFlag(item.primary)
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(.snappy(duration: 0.25)) {
+                                            viewModel.toggleFlag(item.primary)
+                                        }
                                     } label: {
                                         Label(item.primary.isFlagged ? "Unflag" : "Flag",
                                               systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
@@ -99,20 +108,29 @@ struct InboxView: View {
                                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                     if viewModel.inboxFilter == .hidden {
                                         Button {
-                                            viewModel.restoreAlert(item.primary)
+                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            withAnimation(.snappy(duration: 0.25)) {
+                                                viewModel.restoreAlert(item.primary)
+                                            }
                                         } label: {
                                             Label("Restore", systemImage: "arrow.uturn.backward")
                                         }
                                         .tint(NotifdexTheme.celadon)
                                     } else {
                                         Button(role: .destructive) {
-                                            viewModel.hideAlert(item.primary)
+                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                            withAnimation(.snappy(duration: 0.25)) {
+                                                viewModel.hideAlert(item.primary)
+                                            }
                                         } label: {
                                             Label("Hide", systemImage: "eye.slash")
                                         }
                                     }
                                     Button {
-                                        viewModel.toggleSaved(item.primary)
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(.snappy(duration: 0.25)) {
+                                            viewModel.toggleSaved(item.primary)
+                                        }
                                     } label: {
                                         Label(item.primary.saved ? "Unsave" : "Save",
                                               systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
@@ -387,16 +405,34 @@ private struct HybridInboxRowView: View {
     }
 }
 
-private struct HybridNotificationDetailSheet: View {
+struct HybridNotificationDetailSheet: View {
     let item: HybridInboxItem
     @ObservedObject var viewModel: AppViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var showingNewPerson = false
     @State private var newPersonName = ""
-    @State private var followUpDate = Calendar.current.date(byAdding: .hour, value: 4, to: Date()) ?? Date()
+    @State private var followUpDate: Date
+    @State private var followUpJustScheduled = false
+    @State private var followUpFeedbackTask: Task<Void, Never>?
+
+    init(item: HybridInboxItem, viewModel: AppViewModel) {
+        self.item = item
+        self.viewModel = viewModel
+        let initialDate: Date
+        if let dueAt = item.primary.dueAt, !item.primary.done {
+            initialDate = Date(timeIntervalSince1970: dueAt)
+        } else {
+            initialDate = Calendar.current.date(byAdding: .hour, value: 4, to: Date()) ?? Date()
+        }
+        _followUpDate = State(initialValue: initialDate)
+    }
 
     private var entry: InboxEntry {
-        viewModel.hybridItems.first(where: { $0.id == item.id })?.primary ?? item.primary
+        viewModel.latestEntry(for: item)
+    }
+
+    private var hasActiveFollowUp: Bool {
+        entry.dueAt != nil && !entry.done
     }
 
     var body: some View {
@@ -419,33 +455,100 @@ private struct HybridNotificationDetailSheet: View {
                     .padding(.vertical, 4)
                 }
 
+                Section("Follow-up") {
+                    if let dueAt = entry.dueAt, !entry.done {
+                        HStack(spacing: 8) {
+                            Image(systemName: "calendar.badge.clock")
+                                .foregroundStyle(NotifdexTheme.celadon)
+                            Text("Scheduled for \(Date(timeIntervalSince1970: dueAt).formatted(date: .abbreviated, time: .shortened))")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    DatePicker("Remind at", selection: $followUpDate, displayedComponents: [.date, .hourAndMinute])
+
+                    Button {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        viewModel.scheduleFollowUp(entry, dueDate: followUpDate)
+                        followUpFeedbackTask?.cancel()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.7)) {
+                            followUpJustScheduled = true
+                        }
+                        followUpFeedbackTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_800_000_000)
+                            guard !Task.isCancelled else { return }
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                followUpJustScheduled = false
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: followUpJustScheduled ? "checkmark.circle.fill" : (hasActiveFollowUp ? "calendar.badge.clock" : "calendar.badge.plus"))
+                                .contentTransition(.symbolEffect(.replace))
+                                .foregroundStyle(followUpJustScheduled ? NotifdexTheme.celadon : NotifdexTheme.prussian)
+                            Text(followUpJustScheduled ? "Follow-up Scheduled" : (hasActiveFollowUp ? "Update Follow-up" : "Schedule Follow-up"))
+                                .fontWeight(followUpJustScheduled ? .semibold : .regular)
+                                .foregroundStyle(followUpJustScheduled ? NotifdexTheme.celadon : NotifdexTheme.prussian)
+                            Spacer()
+                            if followUpJustScheduled {
+                                Text("Saved to Today")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(NotifdexTheme.celadon)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                            }
+                        }
+                    }
+
+                    if hasActiveFollowUp {
+                        Button {
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            withAnimation(.snappy(duration: 0.25)) {
+                                followUpJustScheduled = false
+                                viewModel.completeFollowUp(entry)
+                            }
+                        } label: {
+                            Label("Complete Follow-up", systemImage: "checkmark.circle")
+                                .foregroundStyle(NotifdexTheme.celadon)
+                        }
+                    }
+                }
+                .animation(.snappy(duration: 0.25), value: hasActiveFollowUp)
+                .animation(.spring(response: 0.32, dampingFraction: 0.72), value: followUpJustScheduled)
+
                 Section("Workflow Actions") {
                     Button {
-                        viewModel.toggleRead(entry)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            viewModel.toggleRead(entry)
+                        }
                     } label: {
                         Label(entry.isRead ? "Mark Unread" : "Mark Read",
                               systemImage: entry.isRead ? "envelope.badge" : "envelope.open")
+                            .contentTransition(.symbolEffect(.replace))
                     }
 
                     Button {
-                        viewModel.toggleFlag(entry)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            viewModel.toggleFlag(entry)
+                        }
                     } label: {
                         Label(entry.isFlagged ? "Remove Flag" : "Flag Alert",
                               systemImage: entry.isFlagged ? "flag.slash" : "flag.fill")
+                            .contentTransition(.symbolEffect(.replace))
                     }
 
                     Button {
-                        viewModel.toggleSaved(entry)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            viewModel.toggleSaved(entry)
+                        }
                     } label: {
                         Label(entry.saved ? "Remove from Saved" : "Save Alert",
                               systemImage: entry.saved ? "bookmark.slash" : "bookmark.fill")
-                    }
-
-                    DatePicker("Follow-up", selection: $followUpDate, displayedComponents: [.date, .hourAndMinute])
-                    Button {
-                        viewModel.scheduleFollowUp(entry, dueDate: followUpDate)
-                    } label: {
-                        Label("Schedule Follow-up", systemImage: "calendar.badge.plus")
+                            .contentTransition(.symbolEffect(.replace))
                     }
 
                     if viewModel.inboxFilter == .hidden {
@@ -564,6 +667,9 @@ private struct HybridNotificationDetailSheet: View {
                     viewModel.createPerson(name: newPersonName, linking: entry.id)
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            .onDisappear {
+                followUpFeedbackTask?.cancel()
             }
         }
     }

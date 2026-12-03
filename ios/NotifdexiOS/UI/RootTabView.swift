@@ -92,6 +92,35 @@ struct RootTabView: View {
                 .tag(Tab.setup)
         }
         .tint(NotifdexTheme.prussian)
+        .overlay(alignment: .bottom) {
+            if let toast = viewModel.toastMessage {
+                Button {
+                    viewModel.dismissToast()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(NotifdexTheme.celadon)
+                        Text(toast)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 64)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.28), value: viewModel.toastMessage)
         .onAppear {
             if !viewModel.isScreenshotDemo && !hasSeenWelcome && viewModel.stats.totalCount == 0 {
                 showingWelcome = true

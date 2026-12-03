@@ -804,4 +804,159 @@ final class NotifdexCaptureTests: XCTestCase {
             XCTAssertNotEqual(lowered, "x", "Demo app label must not be third-party brand 'X'")
         }
     }
+
+    // MARK: - Issue #170: Cross-Device Follow-Up, Person Timeline & App Count Collapse
+
+    func testCrossDeviceFollowUpCollapsesWithoutDuplicationAndCompletesBothTwins() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_765_200_000
+
+        // Same WeChat alert captured on both iPhone (Shortcuts) and Mac (Accessibility).
+        let (iosID, _, iosInserted) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1",
+            originDeviceID: "iphone-1",
+            appLabel: "WeChat",
+            title: "Lin Wei",
+            subtitle: "",
+            body: "Dinner at 7 still good?",
+            capturedAt: baseTime,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+        let (macID, _, macInserted) = try service.coreStore.recordDirectObservation(
+            sourceID: "mac-source-1",
+            originDeviceID: "mac-1",
+            appLabel: "WeChat",
+            title: "Lin Wei",
+            subtitle: "",
+            body: "Dinner at 7 still good?",
+            capturedAt: baseTime + 2,
+            origin: .iphone,
+            channel: .macosAX
+        )
+        XCTAssertTrue(iosInserted)
+        XCTAssertTrue(macInserted)
+        XCTAssertNotEqual(iosID, macID)
+
+        // Inbox collapses the cross-device twins into one logical alert.
+        let inbox = try service.hybridInbox()
+        XCTAssertEqual(inbox.count, 1)
+        XCTAssertEqual(inbox[0].observationIDs.count, 2)
+
+        // App filter counts must reflect collapsed logical alerts, not raw twin rows.
+        let appCounts = try service.coreAppCounts()
+        XCTAssertEqual(appCounts["WeChat"], 1)
+
+        // Scheduling a follow-up propagates to both twins for sync, and Today must collapse them to 1 row.
+        try service.scheduleFollowUp(inbox[0].primary.id, dueAt: baseTime + 3600)
+        let followUps = try service.followUps()
+        XCTAssertEqual(followUps.count, 1, "Cross-device twins must collapse to 1 Today follow-up")
+
+        // Completing the follow-up clears both twins so Today becomes empty.
+        try service.completeFollowUp(inbox[0].primary.id)
+        XCTAssertTrue(try service.followUps().isEmpty)
+
+        // Same-device distinct messages with identical text (outside 60s dedup) must NEVER collapse.
+        let (same1, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1",
+            originDeviceID: "iphone-1",
+            appLabel: "WeChat",
+            title: "Lin Wei",
+            subtitle: "",
+            body: "On my way!",
+            capturedAt: baseTime + 500,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+        let (same2, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1",
+            originDeviceID: "iphone-1",
+            appLabel: "WeChat",
+            title: "Lin Wei",
+            subtitle: "",
+            body: "On my way!",
+            capturedAt: baseTime + 620,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+        try service.scheduleFollowUp(same1, dueAt: baseTime + 7200)
+        try service.scheduleFollowUp(same2, dueAt: baseTime + 7300)
+        XCTAssertEqual(try service.followUps().count, 2, "Same-device messages must remain distinct follow-ups")
+    }
+
+    func testCrossDevicePersonTimelineCollapsesWithoutDuplication() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_765_210_000
+
+        let (iosID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1",
+            originDeviceID: "iphone-1",
+            appLabel: "WeChat",
+            title: "Lin Wei",
+            subtitle: "",
+            body: "Sent the photos.",
+            capturedAt: baseTime,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+        _ = try service.coreStore.recordDirectObservation(
+            sourceID: "mac-source-1",
+            originDeviceID: "mac-1",
+            appLabel: "WeChat",
+            title: "Lin Wei",
+            subtitle: "",
+            body: "Sent the photos.",
+            capturedAt: baseTime + 3,
+            origin: .iphone,
+            channel: .macosAX
+        )
+
+        let personID = try service.createPerson(name: "Lin Wei", linking: iosID)
+        let linked = try service.alerts(for: personID)
+        XCTAssertEqual(linked.count, 1, "Cross-device twins linked to a person must collapse to 1 timeline alert")
+    }
+
+    func testEntryLookupReflectsLiveWorkflowStateEvenWhenHiddenOrRead() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        let (obsID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1",
+            originDeviceID: "iphone-1",
+            appLabel: "WeChat",
+            title: "Lin Wei",
+            subtitle: "",
+            body: "Ping me when you land",
+            capturedAt: 1_765_220_000,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+
+        try service.setRead(obsID, read: true)
+        try service.scheduleFollowUp(obsID, dueAt: 1_765_223_600)
+        let liveRead = try XCTUnwrap(try service.entry(id: obsID))
+        XCTAssertTrue(liveRead.isRead)
+        XCTAssertEqual(liveRead.dueAt, 1_765_223_600)
+        XCTAssertFalse(liveRead.done)
+
+        try service.hideAlert(obsID)
+        let liveHidden = try XCTUnwrap(try service.entry(id: obsID))
+        XCTAssertTrue(liveHidden.individuallyHidden)
+    }
+
+    @MainActor
+    func testFilterNotesMatchesTitleAndBodyCaseInsensitively() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        try service.savePersonalNote(folderID: nil, title: "Launch Checklist", body: "Verify iCloud sync")
+        try service.savePersonalNote(folderID: nil, title: "Coffee Notes", body: "Discuss typography with Maya")
+        let notes = try service.personalNotes()
+
+        XCTAssertEqual(AppViewModel.filterNotes(notes, query: "").count, 2)
+        XCTAssertEqual(AppViewModel.filterNotes(notes, query: "  launch ").map(\.title), ["Launch Checklist"])
+        XCTAssertEqual(AppViewModel.filterNotes(notes, query: "maya").map(\.title), ["Coffee Notes"])
+        XCTAssertTrue(AppViewModel.filterNotes(notes, query: "absent").isEmpty)
+    }
 }

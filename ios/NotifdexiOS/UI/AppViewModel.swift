@@ -28,8 +28,9 @@ enum IOSHideAction: Equatable {
 @MainActor
 final class AppViewModel: ObservableObject {
     @Published var hybridItems: [HybridInboxItem] = []
-    @Published var followUps: [InboxEntry] = []
+    @Published var followUps: [HybridInboxItem] = []
     @Published var people: [PersonRecord] = []
+    @Published var workspaces: [WorkspaceRecord] = []
     @Published var personalNotes: [PersonalNote] = []
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
@@ -50,6 +51,7 @@ final class AppViewModel: ObservableObject {
         didSet { reloadInboxOnly() }
     }
     @Published var peopleSearchText: String = ""
+    @Published var notesSearchText: String = ""
 
     @Published var isSyncPaired: Bool = false
     @Published var autoSyncEnabled: Bool = true
@@ -71,6 +73,7 @@ final class AppViewModel: ObservableObject {
     let isScreenshotDemo: Bool
     private var observer: NSObjectProtocol?
     private var reloadTask: Task<Void, Never>?
+    private var toastDismissTask: Task<Void, Never>?
     private var autoSyncEngine: AutoSyncEngine?
     private var isSceneActive: Bool = false
 
@@ -104,6 +107,7 @@ final class AppViewModel: ObservableObject {
 
     deinit {
         reloadTask?.cancel()
+        toastDismissTask?.cancel()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
         }
@@ -254,6 +258,47 @@ final class AppViewModel: ObservableObject {
         Self.filterPeople(people, query: peopleSearchText)
     }
 
+    static func filterNotes(_ notes: [PersonalNote], query: String) -> [PersonalNote] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return notes }
+        return notes.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed)
+                || $0.body.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    var filteredNotes: [PersonalNote] {
+        Self.filterNotes(personalNotes, query: notesSearchText)
+    }
+
+    func folderName(for folderID: String?) -> String? {
+        guard let folderID else { return nil }
+        return noteFolders.first(where: { $0.id == folderID })?.name
+    }
+
+    func showToast(_ message: String) {
+        toastDismissTask?.cancel()
+        withAnimation(.snappy(duration: 0.28)) {
+            toastMessage = message
+        }
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                if self?.toastMessage == message {
+                    self?.toastMessage = nil
+                }
+            }
+        }
+    }
+
+    func dismissToast() {
+        toastDismissTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) {
+            toastMessage = nil
+        }
+    }
+
     var databaseFileSizeDescription: String {
         if let report = storageReport {
             return report.formattedTotalSize
@@ -347,7 +392,7 @@ final class AppViewModel: ObservableObject {
                     let integrityNote = outcome.integrityOK ? "Integrity verified." : "Integrity warning."
                     let msg = "Removed \(outcome.removedObservations) alert(s), reclaimed \(outcome.formattedReclaimedBytes). \(integrityNote)"
                     self.storageResultMessage = msg
-                    self.toastMessage = msg
+                    self.showToast(msg)
                     if period.isClearAll {
                         self.selectedAppFilter = nil
                     }
@@ -381,7 +426,7 @@ final class AppViewModel: ObservableObject {
                         ? "Compacted database and reclaimed \(outcome.formattedReclaimedBytes)."
                         : "Database was busy during compaction; no data was lost."
                     self.storageResultMessage = msg
-                    self.toastMessage = msg
+                    self.showToast(msg)
                 }
             } catch {
                 await MainActor.run { [weak self] in
@@ -397,8 +442,9 @@ final class AppViewModel: ObservableObject {
             settings = try service.settings()
             stats = try service.stats()
             coreAppCounts = try service.coreAppCounts()
-            followUps = try service.followUps()
+            followUps = try service.hybridFollowUps()
             people = try service.people()
+            workspaces = try service.workspaces()
             personalNotes = try service.personalNotes()
             noteFolders = try service.noteFolders()
             hideRules = try service.inboxFilters()
@@ -533,8 +579,34 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func latestEntry(for item: HybridInboxItem) -> InboxEntry {
+        if let live = hybridItems.first(where: { $0.id == item.id })?.primary {
+            return live
+        }
+        if let live = followUps.first(where: { $0.id == item.id })?.primary {
+            return live
+        }
+        if let fetched = try? service.entry(id: item.id) {
+            return fetched
+        }
+        return item.primary
+    }
+
     func alerts(for personID: String) -> [InboxEntry] {
         (try? service.alerts(for: personID)) ?? []
+    }
+
+    func hybridAlerts(for personID: String) -> [HybridInboxItem] {
+        (try? service.hybridAlerts(for: personID)) ?? []
+    }
+
+    func workspaces(for personID: String) -> [WorkspaceRecord] {
+        guard let ids = try? service.workspaceIDs(for: personID), !ids.isEmpty else { return [] }
+        return workspaces.filter { ids.contains($0.id) }
+    }
+
+    func identities(for personID: String) -> [PersonIdentity] {
+        (try? service.identities(for: personID)) ?? []
     }
 
     func personNotes(for personID: String) -> [PersonNote] {
@@ -626,8 +698,9 @@ final class AppViewModel: ObservableObject {
                 let transport = CloudKitSyncTransport()
                 let result = try await service.runSync(using: transport)
                 lastSyncedAt = Date(timeIntervalSince1970: result.syncedAt)
-                lastSyncSummary = "Pushed \(result.pushedObservations) alerts · Pulled \(result.applied.insertedObservations) new"
-                toastMessage = lastSyncSummary
+                let summary = "Pushed \(result.pushedObservations) alerts · Pulled \(result.applied.insertedObservations) new"
+                lastSyncSummary = summary
+                showToast(summary)
                 reload()
             } catch {
                 errorMessage = "CloudKit sync: \(error.localizedDescription)"
@@ -669,7 +742,7 @@ final class AppViewModel: ObservableObject {
                 sourceMetadata: ["origin_ui": "settings_simulator"]
             )
             let outcome = try service.ingest(payload)
-            toastMessage = outcome.summaryMessage
+            showToast(outcome.summaryMessage)
         }
     }
 
@@ -677,15 +750,15 @@ final class AppViewModel: ObservableObject {
         performAction(triggersSync: false) {
             let added = try service.seedSampleAlerts()
             if added > 0 {
-                toastMessage = "Loaded \(added) sample alerts. Swipe any row to flag, save, or hide."
+                showToast("Loaded \(added) sample alerts. Swipe any row to flag, save, or hide.")
             } else {
-                toastMessage = "Sample alerts are already in your Inbox."
+                showToast("Sample alerts are already in your Inbox.")
             }
         }
     }
 
     func clearAllNotifications() {
-        performAction(toast: "Cleared Phase 1 telemetry store.") {
+        performAction(toast: "Cleared Shortcuts telemetry log.") {
             try service.clearAllNotifications()
             selectedAppFilter = nil
         }
@@ -709,7 +782,7 @@ final class AppViewModel: ObservableObject {
     private func performAction(toast: String? = nil, triggersSync: Bool = true, _ work: () throws -> Void) {
         do {
             try work()
-            if let toast { toastMessage = toast }
+            if let toast { showToast(toast) }
             reload()
             if triggersSync {
                 triggerAutoSync(.localEdit)

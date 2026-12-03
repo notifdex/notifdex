@@ -182,11 +182,12 @@ func drawCenteredText(
     return textH
 }
 
-var cursorY: CGFloat = 112
+let isIPad = W >= 1800
+var cursorY: CGFloat = isIPad ? 96 : 112
 
 // Eyebrow pill
 if !cfg.eyebrow.isEmpty {
-    let eyebrowFont = NSFont.systemFont(ofSize: 30, weight: .bold)
+    let eyebrowFont = NSFont.systemFont(ofSize: isIPad ? 34 : 30, weight: .bold)
     let eyebrowText = cfg.eyebrow.uppercased()
     let attrs: [NSAttributedString.Key: Any] = [
         .font: eyebrowFont,
@@ -194,8 +195,8 @@ if !cfg.eyebrow.isEmpty {
         .kern: 2.2
     ]
     let size = (eyebrowText as NSString).size(withAttributes: attrs)
-    let pillW = ceil(size.width) + 52
-    let pillH: CGFloat = 58
+    let pillW = ceil(size.width) + (isIPad ? 60 : 52)
+    let pillH: CGFloat = isIPad ? 64 : 58
     let pillX = (CGFloat(W) - pillW) / 2.0
     let pillCGY = CGFloat(H) - cursorY - pillH
     let pillPath = CGPath(
@@ -219,53 +220,53 @@ if !cfg.eyebrow.isEmpty {
         at: NSPoint(x: pillX + (pillW - size.width) / 2.0, y: textY),
         withAttributes: attrs
     )
-    cursorY += pillH + 34
+    cursorY += pillH + (isIPad ? 28 : 34)
 }
 
 // Headline
-let headlineFont = NSFont.systemFont(ofSize: 82, weight: .bold)
+let headlineFont = NSFont.systemFont(ofSize: isIPad ? 94 : 82, weight: .bold)
 let headlineColor = NSColor(srgbRed: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)
 let headlineH = drawCenteredText(
     cfg.headline,
     font: headlineFont,
     color: headlineColor,
     topY: cursorY,
-    maxWidth: CGFloat(W) - 120,
+    maxWidth: CGFloat(W) - (isIPad ? 180 : 120),
     lineSpacing: 6,
     kern: -1.2
 )
-cursorY += headlineH + 22
+cursorY += headlineH + (isIPad ? 18 : 22)
 
 // Subtitle
 if !cfg.subtitle.isEmpty {
-    let subFont = NSFont.systemFont(ofSize: 38, weight: .medium)
+    let subFont = NSFont.systemFont(ofSize: isIPad ? 42 : 38, weight: .medium)
     let subColor = NSColor(srgbRed: 0.30, green: 0.34, blue: 0.41, alpha: 1.0)
     let subH = drawCenteredText(
         cfg.subtitle,
         font: subFont,
         color: subColor,
         topY: cursorY,
-        maxWidth: CGFloat(W) - 140,
+        maxWidth: CGFloat(W) - (isIPad ? 220 : 140),
         lineSpacing: 5
     )
-    cursorY += subH + 46
+    cursorY += subH + (isIPad ? 44 : 46)
 }
 
 NSGraphicsContext.restoreGraphicsState()
 
 // 3. Device frame + screenshot
 let screenAspect = CGFloat(rawCG.width) / CGFloat(rawCG.height)
-let availableHeight = CGFloat(H) - cursorY - 64
-let maxScreenW = CGFloat(W) * (cfg.backdropPath.isEmpty ? 0.80 : 0.77)
+let availableHeight = CGFloat(H) - cursorY - (isIPad ? 84 : 64)
+let maxScreenW = CGFloat(W) * (isIPad ? 0.78 : (cfg.backdropPath.isEmpty ? 0.80 : 0.77))
 let screenH = min(availableHeight - 36, maxScreenW / screenAspect)
 let screenW = screenH * screenAspect
 let screenX = (CGFloat(W) - screenW) / 2.0
-let screenCGY = 92.0 // slight bottom margin so the whole phone frame and lower backdrop rim sit cleanly inside the card
+let screenCGY: CGFloat = isIPad ? 104.0 : 92.0 // slight bottom margin so the whole frame and lower backdrop rim sit cleanly inside the card
 let screenRect = CGRect(x: screenX, y: screenCGY, width: screenW, height: screenH)
 
-let bezelInset: CGFloat = 20
+let bezelInset: CGFloat = isIPad ? 28 : 20
 let frameRect = screenRect.insetBy(dx: -bezelInset, dy: -bezelInset)
-let screenCorner: CGFloat = screenW * 0.132
+let screenCorner: CGFloat = screenW * (isIPad ? 0.036 : 0.132)
 let frameCorner: CGFloat = screenCorner + bezelInset * 0.85
 
 // Drop shadow behind device bezel

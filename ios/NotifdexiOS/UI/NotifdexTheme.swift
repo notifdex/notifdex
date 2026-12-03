@@ -11,7 +11,7 @@ enum NotifdexTheme {
         switch CaptureNormalizer.normalizeAppLabel(appLabel).lowercased() {
         case "x", "twitter":
             return Color.primary
-        case "gmail":
+        case "gmail", "mail":
             return vermilion
         case "wechat", "微信":
             return Color(red: 0.12, green: 0.68, blue: 0.32)
@@ -23,8 +23,12 @@ enum NotifdexTheme {
             return Color(red: 0.46, green: 0.24, blue: 0.56)
         case "discord":
             return Color(red: 0.35, green: 0.40, blue: 0.95)
-        case "linkedin":
+        case "linkedin", "team chat":
             return prussian
+        case "forum":
+            return celadon
+        case "calendar":
+            return sienna
         default:
             return sienna
         }
@@ -34,7 +38,7 @@ enum NotifdexTheme {
         switch CaptureNormalizer.normalizeAppLabel(appLabel).lowercased() {
         case "x", "twitter":
             return "at"
-        case "gmail":
+        case "gmail", "mail":
             return "envelope.fill"
         case "wechat", "微信":
             return "message.fill"
@@ -48,6 +52,12 @@ enum NotifdexTheme {
             return "headphones"
         case "linkedin":
             return "briefcase.fill"
+        case "team chat":
+            return "bubble.left.and.bubble.right.fill"
+        case "forum":
+            return "text.bubble.fill"
+        case "calendar":
+            return "calendar"
         default:
             return "bell.badge.fill"
         }

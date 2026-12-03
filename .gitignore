@@ -9,6 +9,7 @@ __pycache__/
 *.jsonl
 spec/states/
 spec/*_TTrace_*
+dist/
 website/dist/
 infra/**/.terraform/
 infra/**/*.tfstate

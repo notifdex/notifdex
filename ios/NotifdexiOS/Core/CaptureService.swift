@@ -635,3 +635,254 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 }
+
+#if DEBUG
+public extension CaptureService {
+    /// Creates an isolated, deterministic demo `CaptureService` in a temporary directory
+    /// for App Store screenshot generation (`--screenshot-demo`). Never touches user data
+    /// or CloudKit, and uses only generic app labels with zero third-party trademarks.
+    static func makeScreenshotDemoService(
+        at referenceDate: Date = Date(),
+        directory: URL? = nil
+    ) throws -> CaptureService {
+        let baseDir = directory ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("notifdex-screenshot-demo", isDirectory: true)
+        try? FileManager.default.removeItem(at: baseDir)
+        try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+
+        let legacyURL = baseDir.appendingPathComponent("ios-capture.db")
+        let coreURL = baseDir.appendingPathComponent("notifdex-core.db")
+        let legacyStore = try NotificationStore(databaseURL: legacyURL)
+        let coreStore = try CaptureStore(path: coreURL.path)
+        let service = CaptureService(store: legacyStore, coreStore: coreStore, coreDatabaseURL: coreURL)
+
+        let demoDeviceID = "demo-iphone-17"
+        let demoApps: [CaptureAppConfig] = [
+            CaptureAppConfig(id: "messages", name: "Messages", labels: ["Messages"], enabled: true, isBuiltIn: true),
+            CaptureAppConfig(id: "mail", name: "Mail", labels: ["Mail"], enabled: true, isBuiltIn: true),
+            CaptureAppConfig(id: "team-chat", name: "Team Chat", labels: ["Team Chat"], enabled: true, isBuiltIn: false),
+            CaptureAppConfig(id: "calendar", name: "Calendar", labels: ["Calendar"], enabled: true, isBuiltIn: false),
+            CaptureAppConfig(id: "forum", name: "Forum", labels: ["Forum"], enabled: true, isBuiltIn: false)
+        ]
+        let demoSettings = CaptureSettingsState(
+            deviceID: demoDeviceID,
+            sourceID: "ios-demo-iphone",
+            paused: false,
+            apps: demoApps,
+            verifiedAppLabels: ["Messages", "Mail", "Team Chat", "Calendar", "Forum"]
+        )
+        try legacyStore.saveSettings(demoSettings)
+
+        // Pair synthetic local devices so Sync & Status shows active local-first + private iCloud sync state.
+        try coreStore.pairDevice(deviceID: demoDeviceID, displayName: "My iPhone", platform: .iphone)
+        try coreStore.pairDevice(deviceID: "demo-macbook-pro", displayName: "My MacBook Pro", platform: .mac)
+        try coreStore.setAutoSyncEnabled(true)
+
+        let now = referenceDate.timeIntervalSince1970
+
+        struct DemoAlert {
+            let app: String
+            let title: String
+            let subtitle: String?
+            let body: String
+            let minutesAgo: Double
+            let read: Bool
+            let flagged: Bool
+            let saved: Bool
+            let followUpHoursFromNow: Double?
+            let personName: String?
+        }
+
+        let alerts: [DemoAlert] = [
+            DemoAlert(
+                app: "Messages",
+                title: "Maya Lin",
+                subtitle: nil,
+                body: "Are we still on for coffee at 10:30 near the Ferry Building? I brought the studio sketches.",
+                minutesAgo: 4,
+                read: false,
+                flagged: true,
+                saved: false,
+                followUpHoursFromNow: 1.5,
+                personName: "Maya Lin"
+            ),
+            DemoAlert(
+                app: "Mail",
+                title: "David Chen",
+                subtitle: "Q2 Design Review Agenda",
+                body: "Shared the updated deck and timeline ahead of Thursday's walkthrough. Let me know if anything looks off.",
+                minutesAgo: 18,
+                read: false,
+                flagged: true,
+                saved: true,
+                followUpHoursFromNow: 3.0,
+                personName: "David Chen"
+            ),
+            DemoAlert(
+                app: "Team Chat",
+                title: "Priya Nair",
+                subtitle: "#release-readiness",
+                body: "Build 42 passed all regression checks. Ready to tag once we confirm the release notes.",
+                minutesAgo: 35,
+                read: false,
+                flagged: false,
+                saved: false,
+                followUpHoursFromNow: 5.0,
+                personName: "Priya Nair"
+            ),
+            DemoAlert(
+                app: "Calendar",
+                title: "Product Sync with Elena",
+                subtitle: "Starts in 30 minutes · Studio B",
+                body: "Review onboarding checklist, typography contrast, and weekend beta feedback.",
+                minutesAgo: 52,
+                read: true,
+                flagged: false,
+                saved: false,
+                followUpHoursFromNow: nil,
+                personName: "Elena Morales"
+            ),
+            DemoAlert(
+                app: "Messages",
+                title: "Marco Rossi",
+                subtitle: nil,
+                body: "Ceramic tile samples arrived early—happy to drop them by around 4 PM today.",
+                minutesAgo: 88,
+                read: true,
+                flagged: false,
+                saved: true,
+                followUpHoursFromNow: 6.5,
+                personName: "Marco Rossi"
+            ),
+            DemoAlert(
+                app: "Forum",
+                title: "Hannah Park",
+                subtitle: "Neighborhood Run Club",
+                body: "Saturday 8 AM coastal trail route is posted. Bringing extra water bottles to the trailhead.",
+                minutesAgo: 140,
+                read: true,
+                flagged: false,
+                saved: false,
+                followUpHoursFromNow: nil,
+                personName: "Hannah Park"
+            ),
+            DemoAlert(
+                app: "Mail",
+                title: "Claire Bennett",
+                subtitle: "Invoice #2048 — Print Proofs",
+                body: "Updated color proofs are ready for pickup. Reply anytime if you want a second set.",
+                minutesAgo: 215,
+                read: true,
+                flagged: false,
+                saved: true,
+                followUpHoursFromNow: 24.0,
+                personName: "Claire Bennett"
+            )
+        ]
+
+        var personIDByName: [String: String] = [:]
+        for item in alerts {
+            let capturedAt = referenceDate.addingTimeInterval(-item.minutesAgo * 60)
+            let payload = IncomingNotificationPayload(
+                app: item.app,
+                title: item.title,
+                subtitle: item.subtitle,
+                body: item.body,
+                receivedAt: capturedAt,
+                channel: .iosShortcuts,
+                sourceMetadata: ["origin_ui": "screenshot_demo"]
+            )
+            let outcome = try service.ingest(payload)
+            let recordID: Int64
+            switch outcome {
+            case .captured(let record), .duplicate(let record):
+                recordID = record.id
+            case .skipped:
+                continue
+            }
+
+            if item.read {
+                try service.setRead(recordID, read: true)
+            }
+            if item.flagged {
+                try service.setFlag(recordID, flagged: true)
+            }
+            if item.saved {
+                try service.setSaved(recordID, saved: true)
+            }
+            if let hours = item.followUpHoursFromNow {
+                try service.scheduleFollowUp(recordID, dueAt: now + hours * 3600)
+            }
+            if let name = item.personName {
+                if let existingID = personIDByName[name] {
+                    try service.link(recordID, to: existingID)
+                } else {
+                    let personID = try service.createPerson(name: name, linking: recordID)
+                    personIDByName[name] = personID
+                }
+            }
+        }
+
+        // Seed helpful person notes
+        if let mayaID = personIDByName["Maya Lin"] {
+            try service.addPersonNote(
+                personID: mayaID,
+                title: "Studio Collaboration",
+                body: "Prefers morning coffee catch-ups near Embarcadero. Reviewing packaging typography next week."
+            )
+        }
+        if let davidID = personIDByName["David Chen"] {
+            try service.addPersonNote(
+                personID: davidID,
+                title: "Q2 Roadmap Context",
+                body: "Leading design review on Thursday; send final copy updates by Wednesday evening."
+            )
+        }
+
+        // Seed private personal notes
+        let notes: [(title: String, body: String, hoursAgo: Double)] = [
+            (
+                "Q2 Launch Checklist",
+                "Confirm release notes, verify offline capture behavior, and share beta invites with early testers.",
+                1.2
+            ),
+            (
+                "Coffee & Catch-up Notes",
+                "Ask Maya about paper stock options for the print run and follow up with Marco on the tile delivery window.",
+                4.5
+            ),
+            (
+                "Weekend Trail Packing",
+                "Light windbreaker, trail shoes, insulated bottle, and spare portable battery for Saturday morning.",
+                14.0
+            ),
+            (
+                "Reading & Reference List",
+                "Local-first software architecture notes, calm notification design principles, and typography pairing ideas.",
+                28.0
+            ),
+            (
+                "Home Studio Lighting",
+                "Warm 3000K desk lamp bulb replacement and cable tray mounts for the standing desk.",
+                52.0
+            )
+        ]
+        for note in notes {
+            _ = try coreStore.savePersonalNote(
+                nil,
+                folderID: nil,
+                title: note.title,
+                body: note.body,
+                at: now - note.hoursAgo * 3600
+            )
+        }
+
+        // Seed hide rules to show noise-filtering capability
+        try service.addHideRule(InboxRuleMatch(app: "Mail", field: .title, text: "Weekly Digest"))
+        try service.addHideRule(InboxRuleMatch(app: "Forum", field: .body, text: "Promotional Offer"))
+        try service.addHideRule(InboxRuleMatch(app: "Team Chat", field: .body, text: "Automated build passed"))
+
+        return service
+    }
+}
+#endif

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct Config {
     var inputPath = ""
+    var backdropPath = ""
     var outputPNG = ""
     var outputJPG = ""
     var eyebrow = ""
@@ -26,6 +27,7 @@ func parseArgs() -> Config {
         let next = (i + 1 < args.count) ? args[i + 1] : ""
         switch key {
         case "--input": cfg.inputPath = next; i += 2
+        case "--backdrop": cfg.backdropPath = next; i += 2
         case "--output-png": cfg.outputPNG = next; i += 2
         case "--output-jpg": cfg.outputJPG = next; i += 2
         case "--eyebrow": cfg.eyebrow = next; i += 2
@@ -85,34 +87,64 @@ ctx.setAllowsAntialiasing(true)
 ctx.setShouldAntialias(true)
 
 let accent = colorFromHex(cfg.accentHex)
-let topBg = NSColor(srgbRed: 0.975, green: 0.980, blue: 0.990, alpha: 1.0)
-let bottomBg = accent.blended(withFraction: 0.88, of: .white) ?? NSColor(srgbRed: 0.92, green: 0.95, blue: 0.98, alpha: 1.0)
 
-// 1. Background gradient (CGContext origin is bottom-left)
-if let gradient = CGGradient(
-    colorsSpace: colorSpace,
-    colors: [bottomBg.cgColor, topBg.cgColor] as CFArray,
-    locations: [0.0, 1.0]
-) {
-    ctx.drawLinearGradient(
-        gradient,
-        start: CGPoint(x: CGFloat(W) * 0.5, y: 0),
-        end: CGPoint(x: CGFloat(W) * 0.5, y: CGFloat(H)),
-        options: []
-    )
-}
+// 1. Background: use custom backdrop image if provided, otherwise fall back to studio gradient
+if !cfg.backdropPath.isEmpty {
+    guard let backdropImage = NSImage(contentsOfFile: cfg.backdropPath),
+          let backdropCG = backdropImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        fputs("Failed to load backdrop image: \(cfg.backdropPath)\n", stderr)
+        exit(1)
+    }
+    ctx.draw(backdropCG, in: CGRect(x: 0, y: 0, width: W, height: H))
 
-// Subtle ambient radial glow behind the device
-ctx.saveGState()
-if let glow = CGGradient(
-    colorsSpace: colorSpace,
-    colors: [accent.withAlphaComponent(0.14).cgColor, accent.withAlphaComponent(0.0).cgColor] as CFArray,
-    locations: [0.0, 1.0]
-) {
-    let center = CGPoint(x: CGFloat(W) * 0.5, y: CGFloat(H) * 0.42)
-    ctx.drawRadialGradient(glow, startCenter: center, startRadius: 40, endCenter: center, endRadius: CGFloat(W) * 0.72, options: [])
+    // Very light top readability wash so headline typography remains crisp on any backdrop
+    ctx.saveGState()
+    if let scrim = CGGradient(
+        colorsSpace: colorSpace,
+        colors: [
+            NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.0).cgColor,
+            NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.25).cgColor
+        ] as CFArray,
+        locations: [0.0, 1.0]
+    ) {
+        ctx.drawLinearGradient(
+            scrim,
+            start: CGPoint(x: CGFloat(W) * 0.5, y: CGFloat(H) * 0.72),
+            end: CGPoint(x: CGFloat(W) * 0.5, y: CGFloat(H)),
+            options: []
+        )
+    }
+    ctx.restoreGState()
+} else {
+    let topBg = NSColor(srgbRed: 0.975, green: 0.980, blue: 0.990, alpha: 1.0)
+    let bottomBg = accent.blended(withFraction: 0.88, of: .white) ?? NSColor(srgbRed: 0.92, green: 0.95, blue: 0.98, alpha: 1.0)
+
+    // Background gradient (CGContext origin is bottom-left)
+    if let gradient = CGGradient(
+        colorsSpace: colorSpace,
+        colors: [bottomBg.cgColor, topBg.cgColor] as CFArray,
+        locations: [0.0, 1.0]
+    ) {
+        ctx.drawLinearGradient(
+            gradient,
+            start: CGPoint(x: CGFloat(W) * 0.5, y: 0),
+            end: CGPoint(x: CGFloat(W) * 0.5, y: CGFloat(H)),
+            options: []
+        )
+    }
+
+    // Subtle ambient radial glow behind the device
+    ctx.saveGState()
+    if let glow = CGGradient(
+        colorsSpace: colorSpace,
+        colors: [accent.withAlphaComponent(0.14).cgColor, accent.withAlphaComponent(0.0).cgColor] as CFArray,
+        locations: [0.0, 1.0]
+    ) {
+        let center = CGPoint(x: CGFloat(W) * 0.5, y: CGFloat(H) * 0.42)
+        ctx.drawRadialGradient(glow, startCenter: center, startRadius: 40, endCenter: center, endRadius: CGFloat(W) * 0.72, options: [])
+    }
+    ctx.restoreGState()
 }
-ctx.restoreGState()
 
 // 2. Draw text in flipped NSGraphicsContext (top-left origin)
 let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
@@ -224,11 +256,11 @@ NSGraphicsContext.restoreGraphicsState()
 // 3. Device frame + screenshot
 let screenAspect = CGFloat(rawCG.width) / CGFloat(rawCG.height)
 let availableHeight = CGFloat(H) - cursorY - 64
-let maxScreenW = CGFloat(W) * 0.80
+let maxScreenW = CGFloat(W) * (cfg.backdropPath.isEmpty ? 0.80 : 0.77)
 let screenH = min(availableHeight - 36, maxScreenW / screenAspect)
 let screenW = screenH * screenAspect
 let screenX = (CGFloat(W) - screenW) / 2.0
-let screenCGY = 78.0 // slight bottom margin so the whole phone frame sits cleanly inside the card
+let screenCGY = 92.0 // slight bottom margin so the whole phone frame and lower backdrop rim sit cleanly inside the card
 let screenRect = CGRect(x: screenX, y: screenCGY, width: screenW, height: screenH)
 
 let bezelInset: CGFloat = 20

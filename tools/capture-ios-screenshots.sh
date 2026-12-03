@@ -13,11 +13,30 @@ OUT_ROOT="$ROOT_DIR/dist/app-store-screenshots/iphone-17"
 RAW_DIR="$OUT_ROOT/raw"
 RAW_OPAQUE_DIR="$OUT_ROOT/raw-opaque"
 FRAMED_DIR="$OUT_ROOT/framed"
+BACKDROP_SOURCE="${NOTIFDEX_BACKDROP_SOURCE:-$ROOT_DIR/tools/screenshots/backdrop-light.jpg}"
+BACKDROP_PREPARED="$OUT_ROOT/backdrop-1206x2622.jpg"
 DERIVED_DATA="${NOTIFDEX_DERIVED_DATA:-/tmp/notifdex-ios-screenshots-derived}"
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
 mkdir -p "$RAW_DIR" "$RAW_OPAQUE_DIR" "$FRAMED_DIR"
+
+BACKDROP_ARGS=()
+if [[ "$APPEARANCE" == "light" && -f "$BACKDROP_SOURCE" ]]; then
+  echo "==> Preparing 1206x2622 opaque backdrop from $BACKDROP_SOURCE"
+  sips -z 2622 1206 -s format jpeg -s formatOptions 95 \
+    "$BACKDROP_SOURCE" \
+    --out "$BACKDROP_PREPARED" >/dev/null
+  bw="$(sips -g pixelWidth "$BACKDROP_PREPARED" | awk '/pixelWidth:/{print $2}')"
+  bh="$(sips -g pixelHeight "$BACKDROP_PREPARED" | awk '/pixelHeight:/{print $2}')"
+  balpha="$(sips -g hasAlpha "$BACKDROP_PREPARED" | awk '/hasAlpha:/{print $2}')"
+  if [[ "$bw" != "1206" || "$bh" != "2622" || "$balpha" != "no" ]]; then
+    echo "Error: Backdrop validation failed ($BACKDROP_PREPARED: ${bw}x${bh}, hasAlpha=${balpha})" >&2
+    exit 1
+  fi
+  BACKDROP_ARGS=(--backdrop "$BACKDROP_PREPARED")
+  echo "    Verified backdrop 1206x2622 opaque: $BACKDROP_PREPARED"
+fi
 
 echo "==> Resolving simulator: $SIM_NAME"
 SIM_UDID="$(xcrun simctl list devices available | awk -v name="$SIM_NAME" '
@@ -100,6 +119,7 @@ capture_screen() {
   # Render framed marketing card (exact 1206x2622 opaque PNG + JPEG)
   swift "$ROOT_DIR/tools/frame-ios-screenshots.swift" \
     --input "$raw_png" \
+    ${BACKDROP_ARGS[@]+"${BACKDROP_ARGS[@]}"} \
     --output-png "$framed_png" \
     --output-jpg "$framed_jpg" \
     --eyebrow "$eyebrow" \

@@ -83,12 +83,48 @@ private struct PersonProfileView: View {
     @State private var showingAddNote = false
     @State private var noteTitle = ""
     @State private var noteBody = ""
+    @State private var inspectedAlert: HybridInboxItem?
 
     var body: some View {
+        let workspaces = viewModel.workspaces(for: person.id)
+        let identities = viewModel.identities(for: person.id)
         let notes = viewModel.personNotes(for: person.id)
-        let alerts = viewModel.alerts(for: person.id)
+        let alerts = viewModel.hybridAlerts(for: person.id)
 
         List {
+            if !workspaces.isEmpty {
+                Section("Workspaces") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(workspaces) { workspace in
+                                Label(workspace.name, systemImage: "square.stack.fill")
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.14)))
+                                    .foregroundStyle(NotifdexTheme.prussian)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+
+            if !identities.isEmpty {
+                Section("Handles & Identities") {
+                    ForEach(identities) { identity in
+                        LabeledContent {
+                            Text(identity.identifier)
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                        } label: {
+                            Label(identity.platform, systemImage: NotifdexTheme.symbol(for: identity.platform))
+                                .foregroundStyle(NotifdexTheme.color(for: identity.platform))
+                        }
+                    }
+                }
+            }
+
             Section {
                 if notes.isEmpty {
                     Text("No notes yet.")
@@ -134,36 +170,64 @@ private struct PersonProfileView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(alerts) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(entry.app)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(NotifdexTheme.color(for: entry.app))
-                                Spacer()
-                                Text(Date(timeIntervalSince1970: entry.capturedAt), style: .relative)
-                                    .font(.caption2)
+                    ForEach(alerts) { item in
+                        let entry = item.primary
+                        Button {
+                            inspectedAlert = item
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(entry.app)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(NotifdexTheme.color(for: entry.app))
+                                    ForEach(item.provenanceBadges, id: \.self) { badge in
+                                        Text(badge)
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(Color(.secondarySystemFill)))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(Date(timeIntervalSince1970: entry.capturedAt), style: .relative)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(entry.title.isEmpty ? entry.app : entry.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Text(entry.body.isEmpty ? "No message body exposed" : entry.body)
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(3)
                             }
-                            Text(entry.title.isEmpty ? entry.app : entry.title)
-                                .font(.subheadline.weight(.medium))
-                            Text(entry.body)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(3)
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 2)
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
         .navigationTitle(person.name)
+        .sheet(item: $inspectedAlert) { item in
+            HybridNotificationDetailSheet(item: item, viewModel: viewModel)
+        }
         .sheet(isPresented: $showingAddNote) {
             NavigationStack {
                 Form {
                     TextField("Title (optional)", text: $noteTitle)
-                    TextEditor(text: $noteBody)
-                        .frame(minHeight: 140)
+                    ZStack(alignment: .topLeading) {
+                        if noteBody.isEmpty {
+                            Text("Write a note about \(person.name)…")
+                                .foregroundStyle(.tertiary)
+                                .padding(.top, 8)
+                                .padding(.leading, 4)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $noteBody)
+                            .frame(minHeight: 140)
+                    }
                 }
                 .navigationTitle("Note for \(person.name)")
                 .navigationBarTitleDisplayMode(.inline)

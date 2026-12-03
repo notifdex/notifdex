@@ -87,14 +87,6 @@ struct CaptureSetupView: View {
                     Text("A toggle only controls whether Notifdex stores alerts it receives. \"Selected · Awaiting Shortcut\" means the app is enabled here, but no Shortcuts automation has delivered a notification for it yet.")
                 }
 
-                if let toast = viewModel.toastMessage {
-                    Section {
-                        Text(toast)
-                            .font(.footnote)
-                            .foregroundStyle(NotifdexTheme.celadon)
-                    }
-                }
-
                 if let error = viewModel.errorMessage {
                     Section {
                         Text(error)

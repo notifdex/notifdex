@@ -177,7 +177,7 @@ struct SettingsView: View {
                 Button(role: .destructive) {
                     confirmClear = true
                 } label: {
-                    Label("Clear Phase 1 Telemetry Log", systemImage: "trash")
+                    Label("Clear Shortcuts Telemetry Log", systemImage: "trash")
                 }
                 .disabled(viewModel.stats.totalCount == 0)
             } header: {
@@ -218,7 +218,7 @@ struct SettingsView: View {
             }
         }
         .confirmationDialog(
-            "Clear Phase 1 telemetry store?",
+            "Clear Shortcuts telemetry log?",
             isPresented: $confirmClear,
             titleVisibility: .visible
         ) {

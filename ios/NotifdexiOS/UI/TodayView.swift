@@ -1,8 +1,11 @@
 import NotifdexCore
 import SwiftUI
+import UIKit
 
 struct TodayView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var inspectedItem: HybridInboxItem?
+    @State private var completingIDs: Set<Int64> = []
 
     var body: some View {
         NavigationStack {
@@ -15,47 +18,60 @@ struct TodayView: View {
                     )
                 } else {
                     List {
-                        ForEach(viewModel.followUps) { entry in
+                        ForEach(viewModel.followUps) { item in
+                            let entry = item.primary
+                            let isCompleting = completingIDs.contains(item.id)
                             HStack(alignment: .top, spacing: 12) {
                                 Button {
-                                    viewModel.completeFollowUp(entry)
+                                    completeWithAnimation(entry)
                                 } label: {
-                                    Image(systemName: "circle")
+                                    Image(systemName: isCompleting ? "checkmark.circle.fill" : "circle")
                                         .font(.title3)
-                                        .foregroundStyle(NotifdexTheme.prussian)
+                                        .contentTransition(.symbolEffect(.replace))
+                                        .foregroundStyle(isCompleting ? NotifdexTheme.celadon : NotifdexTheme.prussian)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Complete follow-up")
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(entry.app)
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(NotifdexTheme.color(for: entry.app))
-                                        if !entry.personName.isEmpty {
-                                            Text("· \(entry.personName)")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                Button {
+                                    inspectedItem = item
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
+                                            Text(entry.app)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(NotifdexTheme.color(for: entry.app))
+                                            if !entry.personName.isEmpty {
+                                                Text("· \(entry.personName)")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            if let dueAt = entry.dueAt {
+                                                Text(Date(timeIntervalSince1970: dueAt).formatted(date: .abbreviated, time: .shortened))
+                                                    .font(.caption2.weight(.medium))
+                                                    .foregroundStyle(dueAt < Date().timeIntervalSince1970 ? NotifdexTheme.vermilion : NotifdexTheme.sienna)
+                                            }
                                         }
-                                        Spacer()
-                                        if let dueAt = entry.dueAt {
-                                            Text(Date(timeIntervalSince1970: dueAt).formatted(date: .abbreviated, time: .shortened))
-                                                .font(.caption2.weight(.medium))
-                                                .foregroundStyle(dueAt < Date().timeIntervalSince1970 ? NotifdexTheme.vermilion : NotifdexTheme.sienna)
-                                        }
+
+                                        Text(entry.title.isEmpty ? entry.app : entry.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(isCompleting ? .secondary : .primary)
+                                            .strikethrough(isCompleting)
+                                        Text(entry.body.isEmpty ? "No message body exposed" : entry.body)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
                                     }
-
-                                    Text(entry.title.isEmpty ? entry.app : entry.title)
-                                        .font(.subheadline.weight(.semibold))
-                                    Text(entry.body)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                             }
                             .padding(.vertical, 4)
+                            .opacity(isCompleting ? 0.55 : 1.0)
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button {
-                                    viewModel.completeFollowUp(entry)
+                                    completeWithAnimation(entry)
                                 } label: {
                                     Label("Done", systemImage: "checkmark")
                                 }
@@ -68,6 +84,24 @@ struct TodayView: View {
                 }
             }
             .navigationTitle("Today")
+            .sheet(item: $inspectedItem) { item in
+                HybridNotificationDetailSheet(item: item, viewModel: viewModel)
+            }
+        }
+    }
+
+    private func completeWithAnimation(_ entry: InboxEntry) {
+        guard !completingIDs.contains(entry.id) else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+            completingIDs.insert(entry.id)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            withAnimation(.snappy(duration: 0.25)) {
+                viewModel.completeFollowUp(entry)
+                completingIDs.remove(entry.id)
+            }
         }
     }
 }

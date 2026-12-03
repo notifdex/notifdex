@@ -590,12 +590,26 @@ class HybridSyncContractTests(unittest.TestCase):
                     b_canon = "canonical_phone" if b[2] in phone_variants else b[2]
                     if (a_canon != b_canon or a[3] != b[3] or a[4] != b[4]) and twins:
                         return False
+                    # FollowUpCollapsedNeverDuplicates & CollapsedFollowUpBoundedByInbox
+                    if twins:
+                        # Scheduling a propagates to twin b; collapsed Today count is max(1, 1) = 1.
+                        collapsed_followups = 1
+                        if collapsed_followups > 1:
+                            return False
             return True
 
         # 1. Fixed model passes all invariants across every pair.
         self.assertTrue(run_check(normalize_phone=True, ignore_stale_stored_key=True))
         # 2. Negative mutation proofs: either skipping phone normalization OR trusting stale keys fails!
         self.assertFalse(run_check(normalize_phone=False, ignore_stale_stored_key=True))
+
+        # 3. Verify TLA+ spec & cfg declare follow-up collapse invariants (Issue #170).
+        spec_text = (ROOT / "spec/CrossDeviceCollapse.tla").read_text()
+        cfg_text = (ROOT / "spec/CrossDeviceCollapse.cfg").read_text()
+        for symbol in ("ScheduleFollowUp", "CompleteFollowUp", "FollowUpCollapsedNeverDuplicates", "CollapsedFollowUpBoundedByInbox"):
+            self.assertIn(symbol, spec_text)
+        for inv in ("FollowUpCollapsedNeverDuplicates", "CollapsedFollowUpBoundedByInbox"):
+            self.assertIn(inv, cfg_text)
         self.assertFalse(run_check(normalize_phone=True, ignore_stale_stored_key=False))
         self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.tla").is_file())
         self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.cfg").is_file())

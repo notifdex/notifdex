@@ -199,17 +199,32 @@ public final class CaptureService: @unchecked Sendable {
         return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
     }
 
+    public func hybridFollowUps() throws -> [HybridInboxItem] {
+        let entries = try coreStore.inbox(InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst))
+        let provenance = try coreStore.provenanceByObservationID()
+        return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+    }
+
     public func followUps() throws -> [InboxEntry] {
-        try coreStore.inbox(InboxQuery(scope: .followUps, limit: 200, order: .oldestFirst))
+        try hybridFollowUps().map(\.primary)
     }
 
     public func coreAppCounts() throws -> [String: Int] {
-        let entries = try coreStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 500))
+        let entries = try coreStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
+        let provenance = try coreStore.provenanceByObservationID()
+        let collapsed = HybridInboxProjection.collapse(entries, provenanceByID: provenance)
         var counts: [String: Int] = [:]
-        for entry in entries {
-            counts[entry.app, default: 0] += 1
+        for item in collapsed {
+            counts[item.primary.app, default: 0] += 1
         }
         return counts
+    }
+
+    public func entry(id: Int64) throws -> InboxEntry? {
+        if let visible = try coreStore.selectedInboxEntry(id, in: InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1)) {
+            return visible
+        }
+        return try coreStore.selectedInboxEntry(id, in: InboxQuery(scope: .hidden(app: nil), limit: 1))
     }
 
     public func setRead(_ id: Int64, read: Bool) throws {
@@ -324,8 +339,26 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func hybridAlerts(for personID: String) throws -> [HybridInboxItem] {
+        let entries = try coreStore.inbox(InboxQuery(scope: .person(personID), limit: 400))
+        let provenance = try coreStore.provenanceByObservationID()
+        return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+    }
+
     public func alerts(for personID: String) throws -> [InboxEntry] {
-        try coreStore.inbox(InboxQuery(scope: .person(personID), limit: 200))
+        try hybridAlerts(for: personID).map(\.primary)
+    }
+
+    public func workspaces() throws -> [WorkspaceRecord] {
+        try coreStore.workspaces()
+    }
+
+    public func workspaceIDs(for personID: String) throws -> Set<String> {
+        try coreStore.workspaceIDs(for: personID)
+    }
+
+    public func identities(for personID: String) throws -> [PersonIdentity] {
+        try coreStore.identities(for: personID)
     }
 
     public func personNotes(for personID: String) throws -> [PersonNote] {

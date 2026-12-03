@@ -24,13 +24,14 @@ CanonicalTitle(t) ==
 \* trusting a potentially stale pre-upgrade stored logical_key.
 EffectiveKey(o) == <<CanonicalTitle(o.rawTitle), o.body, o.timeBucket>>
 
-VARIABLES obs, nextId
+VARIABLES obs, nextId, followUp
 
-vars == <<obs, nextId>>
+vars == <<obs, nextId, followUp>>
 
 Init ==
     /\ obs = {}
     /\ nextId = 1
+    /\ followUp = {}
 
 Capture(d, rawTitle, body, bucket, keyMode) ==
     /\ nextId <= MaxObs
@@ -47,16 +48,7 @@ Capture(d, rawTitle, body, bucket, keyMode) ==
                       storedKeyMode |-> keyMode]
        IN /\ obs' = obs \cup {newObs}
           /\ nextId' = nextId + 1
-
-Idle ==
-    UNCHANGED vars
-
-Next ==
-    \/ (\E d \in Devices, t \in RawTitles, b \in Bodies, w \in TimeBuckets, k \in KeyModes :
-            Capture(d, t, b, w, k))
-    \/ Idle
-
-Spec == Init /\ [][Next]_vars
+          /\ UNCHANGED followUp
 
 \* Cross-device twin relation: two observations collapse if and only if they have
 \* the same canonical key (canonical title + body + time window) AND come from
@@ -67,9 +59,41 @@ AreCrossDeviceTwins(a, b) ==
     /\ a.device # b.device
     /\ EffectiveKey(a) = EffectiveKey(b)
 
+TwinIDs(o) ==
+    {o.id} \cup {x.id : x \in {y \in obs : AreCrossDeviceTwins(o, y)}}
+
+\* Mirrors CaptureStore.schedule(_:dueAt:) propagating follow-up state to cross-device twins.
+ScheduleFollowUp(o) ==
+    /\ o \in obs
+    /\ o.id \notin followUp
+    /\ followUp' = followUp \cup TwinIDs(o)
+    /\ UNCHANGED <<obs, nextId>>
+
+\* Mirrors CaptureStore.complete(_:) completing follow-up state across cross-device twins.
+CompleteFollowUp(o) ==
+    /\ o \in obs
+    /\ o.id \in followUp
+    /\ followUp' = followUp \ TwinIDs(o)
+    /\ UNCHANGED <<obs, nextId>>
+
+Idle ==
+    UNCHANGED vars
+
+Next ==
+    \/ (\E d \in Devices, t \in RawTitles, b \in Bodies, w \in TimeBuckets, k \in KeyModes :
+            Capture(d, t, b, w, k))
+    \/ (\E o \in obs : ScheduleFollowUp(o))
+    \/ (\E o \in obs : CompleteFollowUp(o))
+    \/ Idle
+
+Spec == Init /\ [][Next]_vars
+
 \* Same-device observations with identical key are NEVER collapsed together.
 SameDeviceObsForKey(d, k) ==
     {o \in obs : o.device = d /\ EffectiveKey(o) = k}
+
+SameDeviceFollowUpsForKey(d, k) ==
+    {o \in obs : o.id \in followUp /\ o.device = d /\ EffectiveKey(o) = k}
 
 \* Number of collapsed inbox items for a given canonical key k:
 \* mac and iphone pair off 1-to-1 across devices, leaving max(|mac|, |iphone|) items.
@@ -78,10 +102,17 @@ CollapsedCountForKey(k) ==
         iosCount == Cardinality(SameDeviceObsForKey("iphone", k))
     IN IF macCount >= iosCount THEN macCount ELSE iosCount
 
+\* Number of collapsed Today follow-up items for a given canonical key k.
+CollapsedFollowUpCountForKey(k) ==
+    LET macCount == Cardinality(SameDeviceFollowUpsForKey("mac", k))
+        iosCount == Cardinality(SameDeviceFollowUpsForKey("iphone", k))
+    IN IF macCount >= iosCount THEN macCount ELSE iosCount
+
 AllKeys == {EffectiveKey(o) : o \in obs}
 
 TypeOK ==
     /\ nextId \in 1..(MaxObs + 1)
+    /\ followUp \subseteq {o.id : o \in obs}
     /\ \A o \in obs :
         /\ o.id \in 1..MaxObs
         /\ o.device \in Devices
@@ -124,6 +155,21 @@ DualDeviceSingleAlertCollapsesToOne ==
         (Cardinality(SameDeviceObsForKey("mac", k)) = 1
          /\ Cardinality(SameDeviceObsForKey("iphone", k)) = 1)
             => CollapsedCountForKey(k) = 1
+
+\* Invariant 5: Scheduling a follow-up on a dual-device alert propagates to both
+\* raw rows for sync convergence, and the collapsed Today projection ALWAYS shows
+\* at most 1 follow-up for that logical alert (never 2).
+FollowUpCollapsedNeverDuplicates ==
+    \A k \in AllKeys :
+        (Cardinality(SameDeviceObsForKey("mac", k)) = 1
+         /\ Cardinality(SameDeviceObsForKey("iphone", k)) = 1)
+            => CollapsedFollowUpCountForKey(k) <= 1
+
+\* Invariant 6: Collapsed follow-ups for any canonical key never exceed the
+\* collapsed inbox count for that key.
+CollapsedFollowUpBoundedByInbox ==
+    \A k \in AllKeys :
+        CollapsedFollowUpCountForKey(k) <= CollapsedCountForKey(k)
 
 \* Temporal property: Raw observations are never deleted by collapsing.
 RawEvidencePreserved == [][obs \subseteq obs']_vars

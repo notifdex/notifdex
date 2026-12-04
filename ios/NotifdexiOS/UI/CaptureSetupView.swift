@@ -38,7 +38,7 @@ struct CaptureSetupView: View {
                             .labelsHidden()
                         }
 
-                        Text("Create one combined Notification automation in Apple Shortcuts covering all apps you want (X, Gmail, WeChat, Messages, etc.). Once connected to Notifdex's Capture Notification action, toggling apps below controls capture dynamically without re-editing Shortcuts.")
+                        Text("Requires iOS 27 / iPadOS 27 or later (Apple's Shortcuts Notification trigger requires OS 27+). Create one combined Notification automation in Apple Shortcuts covering all apps you want (X, Gmail, WeChat, Messages, etc.). Once connected to Notifdex's Capture Notification action, toggling apps below controls capture dynamically without re-editing Shortcuts.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
 
@@ -105,7 +105,7 @@ struct CaptureSetupView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Match the App label exposed by your iOS 27 Shortcuts Notification automation.")
+                Text("Match the App label exposed by your iOS 27 / iPadOS 27 Shortcuts Notification automation.")
             }
     }
 }
@@ -194,6 +194,7 @@ private struct ShortcutsGuideSheet: View {
                 }
 
                 Section("Known iOS Limitations") {
+                    Text("• Requires iOS 27 / iPadOS 27 or later for Apple's Shortcuts Notification automation trigger.")
                     Text("• Notifdex cannot silently create or toggle Apple Shortcuts automations on your behalf.")
                     Text("• Capture is forward-only: it records alerts as they arrive, not older Notification Center history.")
                     Text("• If iOS Show Previews is set to Never or When Unlocked, lock-screen triggers may omit the message body.")

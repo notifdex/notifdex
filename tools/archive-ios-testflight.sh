@@ -179,6 +179,9 @@ info = plistlib.loads((app / "Info.plist").read_bytes())
 assert info.get("CFBundleIdentifier") == "com.notifdex.ios", f"Unexpected bundle ID: {info.get('CFBundleIdentifier')}"
 assert info.get("CFBundleShortVersionString") == expected_version, f"Version mismatch: {info.get('CFBundleShortVersionString')} != {expected_version}"
 assert info.get("CFBundleVersion") == expected_build, f"Build mismatch: {info.get('CFBundleVersion')} != {expected_build}"
+min_os = str(info.get("MinimumOSVersion") or "")
+min_os_tuple = tuple(int(p) for p in min_os.split(".") if p.isdigit())
+assert min_os_tuple >= (27, 0), f"MinimumOSVersion must be >= 27.0 (got {min_os!r})"
 assert info.get("ITSAppUsesNonExemptEncryption") is False, "ITSAppUsesNonExemptEncryption must be false"
 assert "remote-notification" in (info.get("UIBackgroundModes") or []), "Missing remote-notification background mode"
 assert len(info.get("UISupportedInterfaceOrientations~ipad") or []) == 4, "Expected all 4 iPad orientations"

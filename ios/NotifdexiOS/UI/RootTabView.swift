@@ -202,7 +202,7 @@ private struct WelcomeOnboardingSheet: View {
                             .foregroundStyle(NotifdexTheme.prussian)
                         Text("Welcome to Notifdex")
                             .font(.largeTitle.bold())
-                        Text("A local-first notification inbox, follow-up list, and relationship notebook for your iPhone and Mac.")
+                        Text("A local-first notification inbox, follow-up list, and relationship notebook for your iPhone, iPad, and Mac.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -218,7 +218,7 @@ private struct WelcomeOnboardingSheet: View {
                             icon: "bolt.badge.automatic.fill",
                             tint: NotifdexTheme.celadon,
                             title: "Capture via Apple Shortcuts",
-                            detail: "On iOS 27+, create one Shortcuts Notification automation pointing to Notifdex → Capture Notification to record alerts even while your Mac sleeps."
+                            detail: "Requires iOS 27 / iPadOS 27 or later. Create one Apple Shortcuts Notification automation pointing to Notifdex → Capture Notification to record alerts even while your Mac sleeps."
                         )
                         OnboardingFeatureRow(
                             icon: "icloud.fill",

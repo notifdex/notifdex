@@ -1,5 +1,7 @@
 # Notifdex iOS Companion — Phase 1 & Phase 2 Hybrid Sync
 
+**Minimum requirement:** **iOS 27.0 / iPadOS 27.0 or later** (Apple introduced the Shortcuts **Notification** automation trigger in OS 27.0; it is not available on iOS 26 / iPadOS 26).
+
 This directory holds an isolated native SwiftUI iOS application (`NotifdexiOS`) that links the shared local Swift package `NotifdexCore` (`..`) while remaining excluded from macOS Command Line Tools builds (`"ios"` in `Package.swift` `exclude:`):
 
 ```text
@@ -70,9 +72,9 @@ bash tools/archive-ios-testflight.sh --archive-only
 bash tools/archive-ios-testflight.sh --upload
 ```
 
-## Configure iOS 27 Shortcuts Automation (Single Multi-App Flow)
+## Configure iOS 27 / iPadOS 27 Shortcuts Automation (Single Multi-App Flow)
 
-Apple does not provide a public API to silently create or enable Personal Automations, but **iOS 27 allows selecting multiple apps inside one Notification automation**:
+Apple does not provide a public API to silently create or enable Personal Automations, but **iOS 27 / iPadOS 27 allows selecting multiple apps inside one Notification automation**:
 
 1. Open **Shortcuts** → **Automation** → **`+`**.
 2. Choose **Notification**.

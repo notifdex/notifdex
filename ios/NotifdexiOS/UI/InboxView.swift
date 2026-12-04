@@ -244,7 +244,7 @@ struct InboxView: View {
             )
         } description: {
             if viewModel.searchText.isEmpty && viewModel.selectedAppFilter == nil && viewModel.inboxFilter == .all {
-                Text("Connect an iOS 27 Shortcuts Notification automation or pair iCloud Sync with your Mac to view alerts here.")
+                Text("Connect an iOS 27 / iPadOS 27 Shortcuts Notification automation or pair iCloud Sync with your Mac to view alerts here.")
             } else if viewModel.inboxFilter == .hidden && viewModel.searchText.isEmpty && viewModel.selectedAppFilter == nil {
                 Text("No hidden alerts stored on this iPhone yet. Alerts already hidden on your Mac stay local by design; synced hide rules still apply to iPhone alerts.")
             } else {

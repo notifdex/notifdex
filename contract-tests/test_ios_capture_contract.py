@@ -175,6 +175,12 @@ class IOSCaptureContractTests(unittest.TestCase):
 
         pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
         self.assertIn("PrivacyInfo.xcprivacy in Resources", pbxproj)
+        self.assertNotIn("IPHONEOS_DEPLOYMENT_TARGET = 26.0;", pbxproj)
+        self.assertEqual(
+            pbxproj.count("IPHONEOS_DEPLOYMENT_TARGET = 27.0;"),
+            6,
+            "Expected IPHONEOS_DEPLOYMENT_TARGET = 27.0 across project, NotifdexiOS, and NotifdexiOSTests (Debug & Release)",
+        )
 
         # Info.plist must declare remote-notification background mode, export compliance exemption,
         # dynamic Xcode version variables, and full iPad orientation support (preventing ITMS-90474).

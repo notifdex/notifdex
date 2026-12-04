@@ -195,13 +195,13 @@ public final class CaptureService: @unchecked Sendable {
     ) throws -> [HybridInboxItem] {
         let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: .newestFirst)
         let entries = try coreStore.inbox(query)
-        let provenance = try coreStore.provenanceByObservationID()
+        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
         return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
     }
 
     public func hybridFollowUps() throws -> [HybridInboxItem] {
         let entries = try coreStore.inbox(InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst))
-        let provenance = try coreStore.provenanceByObservationID()
+        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
         return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
     }
 
@@ -211,7 +211,7 @@ public final class CaptureService: @unchecked Sendable {
 
     public func coreAppCounts() throws -> [String: Int] {
         let entries = try coreStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
-        let provenance = try coreStore.provenanceByObservationID()
+        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
         let collapsed = HybridInboxProjection.collapse(entries, provenanceByID: provenance)
         var counts: [String: Int] = [:]
         for item in collapsed {
@@ -341,7 +341,7 @@ public final class CaptureService: @unchecked Sendable {
 
     public func hybridAlerts(for personID: String) throws -> [HybridInboxItem] {
         let entries = try coreStore.inbox(InboxQuery(scope: .person(personID), limit: 400))
-        let provenance = try coreStore.provenanceByObservationID()
+        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
         return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
     }
 

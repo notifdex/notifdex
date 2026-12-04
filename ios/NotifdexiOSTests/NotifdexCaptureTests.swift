@@ -959,4 +959,47 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(AppViewModel.filterNotes(notes, query: "maya").map(\.title), ["Coffee Notes"])
         XCTAssertTrue(AppViewModel.filterNotes(notes, query: "absent").isEmpty)
     }
+
+    // MARK: - Issue #173: Scoped Provenance Lookup & Person Profile Data
+
+    func testScopedProvenanceLookupReturnsOnlyRequestedObservations() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_765_300_000
+
+        let (firstID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1",
+            originDeviceID: "iphone-1",
+            appLabel: "WeChat",
+            title: "Nicole Yu",
+            subtitle: "",
+            body: "First message",
+            capturedAt: baseTime,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+        let (secondID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "mac-source-1",
+            originDeviceID: "mac-1",
+            appLabel: "Gmail",
+            title: "Other Sender",
+            subtitle: "",
+            body: "Second message",
+            capturedAt: baseTime + 10,
+            origin: .mac,
+            channel: .macosAX
+        )
+
+        XCTAssertTrue(try service.coreStore.provenanceByObservationID(for: []).isEmpty)
+
+        let scoped = try service.coreStore.provenanceByObservationID(for: [firstID])
+        XCTAssertEqual(Set(scoped.keys), [firstID])
+        XCTAssertNil(scoped[secondID])
+        XCTAssertEqual(scoped[firstID]?.channel, .iosShortcuts)
+        XCTAssertEqual(scoped[firstID]?.sourceID, "ios-source-1")
+
+        let both = try service.coreStore.provenanceByObservationID(for: [firstID, secondID, firstID])
+        XCTAssertEqual(Set(both.keys), [firstID, secondID])
+        XCTAssertEqual(both[secondID]?.channel, .macosAX)
+    }
 }

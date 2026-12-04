@@ -471,6 +471,33 @@ public extension CaptureStore {
     // MARK: - Provenance & Tombstones
 
     func provenanceByObservationID() throws -> [Int64: ObservationProvenance] {
+        try readProvenanceRows(whereClause: "", strings: [])
+    }
+
+    func provenanceByObservationID(for observationIDs: [Int64]) throws -> [Int64: ObservationProvenance] {
+        let uniqueIDs = Array(Set(observationIDs))
+        guard !uniqueIDs.isEmpty else { return [:] }
+        var result: [Int64: ObservationProvenance] = [:]
+        result.reserveCapacity(uniqueIDs.count)
+        let batchSize = 500
+        var start = 0
+        while start < uniqueIDs.count {
+            let end = min(start + batchSize, uniqueIDs.count)
+            let batch = uniqueIDs[start..<end]
+            let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ", ")
+            let partial = try readProvenanceRows(
+                whereClause: "WHERE o.id IN (\(placeholders))",
+                strings: batch.map(String.init)
+            )
+            for (k, v) in partial {
+                result[k] = v
+            }
+            start = end
+        }
+        return result
+    }
+
+    private func readProvenanceRows(whereClause: String, strings: [String?]) throws -> [Int64: ObservationProvenance] {
         let rows = try readRows("""
             SELECT o.id, coalesce(l.sync_uuid, ''), o.source_id, o.origin,
                    coalesce(l.capture_channel, 'macos_ax'),
@@ -481,7 +508,8 @@ public extension CaptureStore {
                    coalesce(o.app_label, ''), o.title, o.subtitle, o.body
             FROM observations o
             LEFT JOIN sync_observation_links l ON l.observation_id = o.id
-            """) { row -> ObservationProvenance in
+            \(whereClause)
+            """, strings: strings) { row -> ObservationProvenance in
             let id = sqlite3_column_int64(row, 0)
             let existingKey = columnString(row, 6)
             let logicalKey = existingKey.isEmpty ? SyncLogicalKey.make(

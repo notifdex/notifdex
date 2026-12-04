@@ -8,7 +8,24 @@ struct PeopleView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            List(viewModel.filteredPeople) { person in
+                NavigationLink(value: person.id) {
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(NotifdexTheme.prussian.opacity(0.16))
+                            .frame(width: 34, height: 34)
+                            .overlay(
+                                Text(String(person.name.prefix(1)).uppercased())
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NotifdexTheme.prussian)
+                            )
+                        Text(person.name)
+                            .font(.body.weight(.medium))
+                    }
+                }
+            }
+            .refreshable { viewModel.reload() }
+            .overlay {
                 if viewModel.people.isEmpty {
                     ContentUnavailableView {
                         Label("No People Yet", systemImage: "person.2")
@@ -32,30 +49,17 @@ struct PeopleView: View {
                         }
                         .buttonStyle(.bordered)
                     }
-                } else {
-                    List(viewModel.filteredPeople) { person in
-                        NavigationLink {
-                            PersonProfileView(person: person, viewModel: viewModel)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Circle()
-                                    .fill(NotifdexTheme.prussian.opacity(0.16))
-                                    .frame(width: 34, height: 34)
-                                    .overlay(
-                                        Text(String(person.name.prefix(1)).uppercased())
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(NotifdexTheme.prussian)
-                                    )
-                                Text(person.name)
-                                    .font(.body.weight(.medium))
-                            }
-                        }
-                    }
-                    .refreshable { viewModel.reload() }
                 }
             }
             .navigationTitle("People")
             .searchable(text: $viewModel.peopleSearchText, prompt: "Search people")
+            .navigationDestination(for: String.self) { personID in
+                if let person = viewModel.people.first(where: { $0.id == personID }) {
+                    PersonProfileView(person: person, viewModel: viewModel)
+                } else {
+                    ContentUnavailableView("Person Not Found", systemImage: "person.slash")
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -84,28 +88,19 @@ private struct PersonProfileView: View {
     @State private var noteTitle = ""
     @State private var noteBody = ""
     @State private var inspectedAlert: HybridInboxItem?
+    @State private var workspaces: [WorkspaceRecord] = []
+    @State private var identities: [PersonIdentity] = []
+    @State private var notes: [PersonNote] = []
+    @State private var alerts: [HybridInboxItem] = []
 
     var body: some View {
-        let workspaces = viewModel.workspaces(for: person.id)
-        let identities = viewModel.identities(for: person.id)
-        let notes = viewModel.personNotes(for: person.id)
-        let alerts = viewModel.hybridAlerts(for: person.id)
-
         List {
             if !workspaces.isEmpty {
                 Section("Workspaces") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(workspaces) { workspace in
-                                Label(workspace.name, systemImage: "square.stack.fill")
-                                    .font(.caption.weight(.medium))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.14)))
-                                    .foregroundStyle(NotifdexTheme.prussian)
-                            }
-                        }
-                        .padding(.vertical, 2)
+                    ForEach(workspaces) { workspace in
+                        Label(workspace.name, systemImage: "square.stack.fill")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(NotifdexTheme.prussian)
                     }
                 }
             }
@@ -210,6 +205,10 @@ private struct PersonProfileView: View {
             }
         }
         .navigationTitle(person.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(person.id):\(viewModel.dataRevision)") {
+            await loadProfile()
+        }
         .sheet(item: $inspectedAlert) { item in
             HybridNotificationDetailSheet(item: item, viewModel: viewModel)
         }
@@ -245,5 +244,24 @@ private struct PersonProfileView: View {
                 }
             }
         }
+    }
+
+    private func loadProfile() async {
+        let service = viewModel.service
+        let personID = person.id
+        let allWorkspaces = viewModel.workspaces
+        let loaded = await Task.detached(priority: .userInitiated) {
+            let wsIDs = (try? service.workspaceIDs(for: personID)) ?? []
+            let ws = allWorkspaces.filter { wsIDs.contains($0.id) }
+            let ids = (try? service.identities(for: personID)) ?? []
+            let personNotes = (try? service.personNotes(for: personID)) ?? []
+            let linkedAlerts = (try? service.hybridAlerts(for: personID)) ?? []
+            return (ws, ids, personNotes, linkedAlerts)
+        }.value
+        guard !Task.isCancelled else { return }
+        workspaces = loaded.0
+        identities = loaded.1
+        notes = loaded.2
+        alerts = loaded.3
     }
 }

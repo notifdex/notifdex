@@ -62,6 +62,7 @@ final class AppViewModel: ObservableObject {
 
     @Published var errorMessage: String? = nil
     @Published var toastMessage: String? = nil
+    @Published var dataRevision: Int = 0
 
     @Published var storageReport: StorageUsageReport? = nil
     @Published var storagePreview: StorageCleanupPreview? = nil
@@ -453,6 +454,7 @@ final class AppViewModel: ObservableObject {
             autoSyncEnabled = try service.isAutoSyncEnabled()
             syncDevices = try service.syncDevices()
             reloadInboxOnly()
+            dataRevision &+= 1
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

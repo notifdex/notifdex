@@ -258,12 +258,20 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn(".onChange(of: scrollToTopToken)", inbox_view)
 
         setup_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "CaptureSetupView.swift").read_text(encoding="utf-8")
-        open_shortcuts_idx = setup_view.index('Label("Open Shortcuts"')
-        # Ensure "Open Shortcuts" and "Setup Guide" are stacked in a VStack rather than squeezed in an HStack.
-        snippet = setup_view[max(0, open_shortcuts_idx - 220):open_shortcuts_idx + 500]
+        add_shortcut_idx = setup_view.index('Label("Add Notifdex Shortcut"')
+        # Ensure "Add Notifdex Shortcut", "Open Shortcuts", and "Setup Guide" are stacked in a VStack rather than squeezed in an HStack.
+        snippet = setup_view[max(0, add_shortcut_idx - 220):add_shortcut_idx + 1000]
         self.assertIn("VStack(spacing:", snippet)
         self.assertNotIn("HStack(spacing:", snippet)
+        self.assertIn('Label("Open Shortcuts"', snippet)
         self.assertIn('Label("Setup Guide"', snippet)
+        self.assertIn('DisclosureGroup("Manual Setup (Fallback)"', setup_view)
         self.assertIn("viewModel.skippedAppSuggestions", setup_view)
         self.assertIn("viewModel.enableSkippedApp(", setup_view)
         self.assertIn("viewModel.dismissSkippedApp(", setup_view)
+
+        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
+        self.assertIn("https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666", app_view_model)
+        self.assertIn(".universalLinksOnly: true", app_view_model)
+        self.assertIn("SFSafariViewController", root_tab_view)
+        self.assertIn('Label("Add Notifdex Shortcut"', root_tab_view)

@@ -1,3 +1,4 @@
+import SafariServices
 import SwiftUI
 
 struct TabSelectionCoordinator: Equatable {
@@ -128,6 +129,12 @@ struct RootTabView: View {
         }
         .sheet(isPresented: $showingWelcome, onDismiss: { hasSeenWelcome = true }) {
             WelcomeOnboardingSheet(
+                onInstallShortcut: {
+                    hasSeenWelcome = true
+                    showingWelcome = false
+                    tabCoordinator.select(.setup)
+                    viewModel.openShortcutInstallLink(afterSheetDismissal: true)
+                },
                 onSetupCapture: {
                     hasSeenWelcome = true
                     showingWelcome = false
@@ -144,6 +151,10 @@ struct RootTabView: View {
                     showingWelcome = false
                 }
             )
+        }
+        .sheet(item: $viewModel.shortcutSafariItem) { item in
+            ShortcutSafariSheet(url: item.url)
+                .ignoresSafeArea()
         }
     }
 }
@@ -188,6 +199,7 @@ private struct SetupHubView: View {
 }
 
 private struct WelcomeOnboardingSheet: View {
+    let onInstallShortcut: () -> Void
     let onSetupCapture: () -> Void
     let onTrySamples: () -> Void
     let onDismiss: () -> Void
@@ -217,8 +229,8 @@ private struct WelcomeOnboardingSheet: View {
                         OnboardingFeatureRow(
                             icon: "bolt.badge.automatic.fill",
                             tint: NotifdexTheme.celadon,
-                            title: "Capture via Apple Shortcuts",
-                            detail: "Requires iOS 27 / iPadOS 27 or later. Create one Apple Shortcuts Notification automation pointing to Notifdex → Capture Notification to record alerts even while your Mac sleeps."
+                            title: "1-Tap Capture via Apple Shortcuts",
+                            detail: "Requires iOS 27 / iPadOS 27 or later. Add Notifdex's pre-wired Notification shortcut, toggle it on, pick your apps, and enable Allow Running When Locked."
                         )
                         OnboardingFeatureRow(
                             icon: "icloud.fill",
@@ -229,11 +241,19 @@ private struct WelcomeOnboardingSheet: View {
                     }
 
                     VStack(spacing: 10) {
+                        Button(action: onInstallShortcut) {
+                            Label("Add Notifdex Shortcut", systemImage: "plus.app.fill")
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+
                         Button(action: onSetupCapture) {
                             Label("Set Up Shortcuts & iCloud Sync", systemImage: "bolt.badge.automatic.fill")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                         .controlSize(.large)
 
                         Button(action: onTrySamples) {
@@ -259,6 +279,18 @@ private struct WelcomeOnboardingSheet: View {
             }
         }
     }
+}
+
+private struct ShortcutSafariSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let controller = SFSafariViewController(url: url)
+        controller.dismissButtonStyle = .done
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
 
 private struct OnboardingFeatureRow: View {

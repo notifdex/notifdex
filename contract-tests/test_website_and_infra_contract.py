@@ -48,6 +48,10 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn("/app-icon.png", index_html)
         self.assertIn("https://github.com/notifdex/notifdex#run-the-menu-bar-app", index_html)
         self.assertIn("https://github.com/notifdex/notifdex/issues", index_html)
+        self.assertIn("https://apps.apple.com/us/app/notifdex/id6840114374", index_html)
+        self.assertIn("https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666", index_html)
+        self.assertIn("Requires iOS 27 / iPadOS 27 or later", index_html)
+        self.assertIn('id="ios-setup"', index_html)
         self.assertIn('href="/privacy.html"', index_html)
         self.assertIn('href="mailto:support@notifdex.com"', index_html)
 

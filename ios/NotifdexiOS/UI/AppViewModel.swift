@@ -25,8 +25,15 @@ enum IOSHideAction: Equatable {
     }
 }
 
+struct SafariSheetURL: Identifiable, Equatable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
 @MainActor
 final class AppViewModel: ObservableObject {
+    static let shortcutInstallURL = URL(string: "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666")!
+
     @Published var hybridItems: [HybridInboxItem] = []
     @Published var followUps: [HybridInboxItem] = []
     @Published var people: [PersonRecord] = []
@@ -62,6 +69,7 @@ final class AppViewModel: ObservableObject {
 
     @Published var errorMessage: String? = nil
     @Published var toastMessage: String? = nil
+    @Published var shortcutSafariItem: SafariSheetURL? = nil
     @Published var dataRevision: Int = 0
 
     @Published var storageReport: StorageUsageReport? = nil
@@ -783,6 +791,19 @@ final class AppViewModel: ObservableObject {
         performAction(toast: "Cleared Shortcuts telemetry log.") {
             try service.clearAllNotifications()
             selectedAppFilter = nil
+        }
+    }
+
+    func openShortcutInstallLink(afterSheetDismissal: Bool = false) {
+        let url = Self.shortcutInstallURL
+        UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in
+            guard !opened else { return }
+            Task { @MainActor in
+                if afterSheetDismissal {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                }
+                self?.shortcutSafariItem = SafariSheetURL(url: url)
+            }
         }
     }
 

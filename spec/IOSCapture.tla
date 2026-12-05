@@ -1,20 +1,20 @@
 ----------------------------- MODULE IOSCapture -----------------------------
 EXTENDS FiniteSets
 
-CONSTANTS Apps, Events, NoEvent, AppX, AppGmail, EvX, EvGmail
+CONSTANTS Apps, Events, NoEvent, EvEmpty, AppX, AppGmail, EvX, EvGmail
 
 AppOf(e) == IF e = EvX THEN AppX ELSE AppGmail
 
 Results == {"none", "captured", "duplicate", "skipped", "failed"}
 
 VARIABLES selectedApps, configuredAutomations, verifiedApps, paused,
-          inFlight, stored, acknowledged, lastResult
+          inFlight, stored, acknowledged, lastResult, lastThrewError
 
 vars == <<selectedApps, configuredAutomations, verifiedApps, paused,
-          inFlight, stored, acknowledged, lastResult>>
+          inFlight, stored, acknowledged, lastResult, lastThrewError>>
 
 Init ==
-    /\ selectedApps = {AppX, AppGmail}
+    /\ selectedApps = {AppX}
     /\ configuredAutomations = {}
     /\ verifiedApps = {}
     /\ paused = FALSE
@@ -22,6 +22,7 @@ Init ==
     /\ stored = {}
     /\ acknowledged = {}
     /\ lastResult = "none"
+    /\ lastThrewError = FALSE
 
 \* User toggles an app inside Notifdex iOS.
 \* Selecting an app never configures or verifies an Apple Shortcuts automation.
@@ -31,7 +32,7 @@ ToggleSelectedApp(a) ==
                        THEN selectedApps \ {a}
                        ELSE selectedApps \cup {a}
     /\ UNCHANGED <<configuredAutomations, verifiedApps, paused, inFlight,
-                   stored, acknowledged, lastResult>>
+                   stored, acknowledged, lastResult, lastThrewError>>
 
 \* User toggles global capture pause inside Notifdex iOS.
 SetPaused(b) ==
@@ -39,7 +40,7 @@ SetPaused(b) ==
     /\ b # paused
     /\ paused' = b
     /\ UNCHANGED <<selectedApps, configuredAutomations, verifiedApps,
-                   inFlight, stored, acknowledged, lastResult>>
+                   inFlight, stored, acknowledged, lastResult, lastThrewError>>
 
 \* External user action in Apple's Shortcuts app (unobservable by Notifdex).
 ConfigureAutomation(a) ==
@@ -47,13 +48,13 @@ ConfigureAutomation(a) ==
     /\ a \notin configuredAutomations
     /\ configuredAutomations' = configuredAutomations \cup {a}
     /\ UNCHANGED <<selectedApps, verifiedApps, paused, inFlight,
-                   stored, acknowledged, lastResult>>
+                   stored, acknowledged, lastResult, lastThrewError>>
 
 DisableAutomation(a) ==
     /\ a \in configuredAutomations
     /\ configuredAutomations' = configuredAutomations \ {a}
     /\ UNCHANGED <<selectedApps, verifiedApps, paused, inFlight,
-                   stored, acknowledged, lastResult>>
+                   stored, acknowledged, lastResult, lastThrewError>>
 
 \* Shortcuts invokes CaptureNotificationIntent for an app whose automation is enabled.
 ShortcutInvoke(e) ==
@@ -63,20 +64,31 @@ ShortcutInvoke(e) ==
     /\ inFlight' = e
     /\ verifiedApps' = verifiedApps \cup {AppOf(e)}
     /\ UNCHANGED <<selectedApps, configuredAutomations, paused,
-                   stored, acknowledged, lastResult>>
+                   stored, acknowledged, lastResult, lastThrewError>>
 
-\* App Intent checks in-app pause and per-app allowlist before writing to SQLite.
+\* Shortcuts invokes CaptureNotificationIntent with a missing or blank App field.
+\* Must never fail parameter binding or fabricate app verification.
+ShortcutInvokeEmpty ==
+    /\ inFlight = NoEvent
+    /\ inFlight' = EvEmpty
+    /\ UNCHANGED <<selectedApps, configuredAutomations, verifiedApps, paused,
+                   stored, acknowledged, lastResult, lastThrewError>>
+
+\* App Intent checks payload validity, in-app pause, and per-app allowlist before writing to SQLite.
+\* Disabled apps, unconfigured apps, paused capture, and empty payloads skip silently without throwing.
 IntentSkip ==
     /\ inFlight # NoEvent
-    /\ (paused \/ AppOf(inFlight) \notin selectedApps)
+    /\ (inFlight = EvEmpty \/ paused \/ AppOf(inFlight) \notin selectedApps)
     /\ inFlight' = NoEvent
     /\ lastResult' = "skipped"
+    /\ lastThrewError' = FALSE
     /\ UNCHANGED <<selectedApps, configuredAutomations, verifiedApps,
                    paused, stored, acknowledged>>
 
-\* App Intent commits a brand-new notification durably to SQLite.
+\* App Intent commits a brand-new notification durably to SQLite without throwing.
 IntentCommitNew ==
     /\ inFlight # NoEvent
+    /\ inFlight # EvEmpty
     /\ ~paused
     /\ AppOf(inFlight) \in selectedApps
     /\ inFlight \notin stored
@@ -84,28 +96,33 @@ IntentCommitNew ==
     /\ acknowledged' = acknowledged \cup {inFlight}
     /\ inFlight' = NoEvent
     /\ lastResult' = "captured"
+    /\ lastThrewError' = FALSE
     /\ UNCHANGED <<selectedApps, configuredAutomations, verifiedApps, paused>>
 
-\* Duplicate delivery / retry of an already stored notification is idempotent.
+\* Duplicate delivery / retry of an already stored notification is idempotent and non-throwing.
 IntentCommitDuplicate ==
     /\ inFlight # NoEvent
+    /\ inFlight # EvEmpty
     /\ ~paused
     /\ AppOf(inFlight) \in selectedApps
     /\ inFlight \in stored
     /\ acknowledged' = acknowledged \cup {inFlight}
     /\ inFlight' = NoEvent
     /\ lastResult' = "duplicate"
+    /\ lastThrewError' = FALSE
     /\ UNCHANGED <<selectedApps, configuredAutomations, verifiedApps, paused, stored>>
 
 \* Storage write failure (e.g., locked filesystem / SQLite error):
-\* nothing is stored and the event is never acknowledged as captured.
+\* nothing is stored, the event is never acknowledged as captured, and only this path throws.
 IntentCommitFail ==
     /\ inFlight # NoEvent
+    /\ inFlight # EvEmpty
     /\ ~paused
     /\ AppOf(inFlight) \in selectedApps
     /\ inFlight \notin stored
     /\ inFlight' = NoEvent
     /\ lastResult' = "failed"
+    /\ lastThrewError' = TRUE
     /\ UNCHANGED <<selectedApps, configuredAutomations, verifiedApps,
                    paused, stored, acknowledged>>
 
@@ -115,6 +132,7 @@ Next ==
     \/ \E a \in Apps : ConfigureAutomation(a)
     \/ \E a \in Apps : DisableAutomation(a)
     \/ \E e \in Events : ShortcutInvoke(e)
+    \/ ShortcutInvokeEmpty
     \/ IntentSkip
     \/ IntentCommitNew
     \/ IntentCommitDuplicate
@@ -127,27 +145,33 @@ TypeOK ==
     /\ configuredAutomations \subseteq Apps
     /\ verifiedApps \subseteq Apps
     /\ paused \in BOOLEAN
-    /\ inFlight \in Events \cup {NoEvent}
+    /\ inFlight \in Events \cup {NoEvent, EvEmpty}
     /\ stored \subseteq Events
     /\ acknowledged \subseteq Events
     /\ lastResult \in Results
+    /\ lastThrewError \in BOOLEAN
 
 \* Never claim a notification was captured unless it was durably committed.
 AcknowledgedIsDurable == acknowledged \subseteq stored
 
 \* Stored observations only ever belong to apps that actually delivered via Shortcuts.
 StoredImpliesVerifiedApp ==
-    \A e \in stored : AppOf(e) \in verifiedApps
+    \A e \in stored : e # EvEmpty /\ AppOf(e) \in verifiedApps
+
+\* Only genuine storage/I/O failures throw an error back to Apple Shortcuts.
+OnlyStorageFailureThrows ==
+    lastThrewError <=> (lastResult = "failed")
 
 \* Committed observations never vanish when apps are toggled, paused, or disabled.
 DurableNeverDisappears == [][stored \subseteq stored']_vars
 
-\* Skipped or failed intent executions never mutate committed storage.
+\* Skipped or failed intent executions never mutate committed storage,
+\* and skipped executions never throw an error to Apple Shortcuts.
 SkipAndFailNeverWrite == [][
     ((inFlight # NoEvent /\ inFlight' = NoEvent /\ lastResult' \in {"skipped", "failed"})
         => (stored' = stored /\ acknowledged' = acknowledged))
-    /\ ((inFlight # NoEvent /\ inFlight' = NoEvent /\ (paused \/ AppOf(inFlight) \notin selectedApps))
-        => (stored' = stored /\ lastResult' = "skipped"))
+    /\ ((inFlight # NoEvent /\ inFlight' = NoEvent /\ (inFlight = EvEmpty \/ paused \/ AppOf(inFlight) \notin selectedApps))
+        => (stored' = stored /\ lastResult' = "skipped" /\ ~lastThrewError'))
     ]_vars
 
 \* Toggling app selections in Notifdex never fabricates Shortcuts verification.

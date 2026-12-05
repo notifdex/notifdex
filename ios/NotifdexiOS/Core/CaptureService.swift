@@ -88,12 +88,14 @@ public final class CaptureService: @unchecked Sendable {
         try ingestQueue.sync {
             let now = payload.receivedAt.timeIntervalSince1970
             guard let normalized = CaptureNormalizer.normalize(payload) else {
+                let cleanedApp = CaptureNormalizer.normalizeAppLabel(payload.app)
                 try? store.recordExecutionLog(
-                    appLabel: payload.app.isEmpty ? "(empty)" : payload.app,
+                    appLabel: cleanedApp.isEmpty ? "(empty)" : cleanedApp,
                     outcome: "skipped",
                     detail: CaptureSkipReason.emptyPayload.message,
                     at: now
                 )
+                notifyChanged()
                 return .skipped(.emptyPayload)
             }
 
@@ -114,8 +116,20 @@ public final class CaptureService: @unchecked Sendable {
                 return .skipped(.capturePaused)
             }
 
-            if !settings.isAppEnabled(normalized.appLabel) {
-                let reason = CaptureSkipReason.appDisabled(normalized.appLabel)
+            if let matchedApp = settings.appConfig(for: normalized.appLabel) {
+                if !matchedApp.enabled {
+                    let reason = CaptureSkipReason.appDisabled(normalized.appLabel)
+                    try? store.recordExecutionLog(
+                        appLabel: normalized.appLabel,
+                        outcome: "skipped",
+                        detail: reason.message,
+                        at: normalized.capturedAt
+                    )
+                    notifyChanged()
+                    return .skipped(reason)
+                }
+            } else {
+                let reason = CaptureSkipReason.appNotConfigured(normalized.appLabel)
                 try? store.recordExecutionLog(
                     appLabel: normalized.appLabel,
                     outcome: "skipped",

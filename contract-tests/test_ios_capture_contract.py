@@ -13,11 +13,12 @@ class IOSCaptureContractTests(unittest.TestCase):
         events = ("evX", "evGmail")
         app_of = {"evX": "x", "evGmail": "gmail"}
         no_event = None
+        ev_empty = "evEmpty"
 
         # State tuple:
-        # (selected, configured, verified, paused, in_flight, stored, acknowledged, last_result)
+        # (selected, configured, verified, paused, in_flight, stored, acknowledged, last_result, last_threw_error)
         init = (
-            frozenset(apps),
+            frozenset(("x",)),
             frozenset(),
             frozenset(),
             False,
@@ -25,6 +26,7 @@ class IOSCaptureContractTests(unittest.TestCase):
             frozenset(),
             frozenset(),
             "none",
+            False,
         )
 
         visited = {init}
@@ -32,87 +34,95 @@ class IOSCaptureContractTests(unittest.TestCase):
         transitions_checked = 0
 
         def next_states(state):
-            selected, configured, verified, paused, in_flight, stored, ack, last_result = state
+            selected, configured, verified, paused, in_flight, stored, ack, last_result, last_threw = state
             out = []
 
             # ToggleSelectedApp(a)
             for a in apps:
                 new_sel = selected - {a} if a in selected else selected | {a}
-                out.append((new_sel, configured, verified, paused, in_flight, stored, ack, last_result))
+                out.append((new_sel, configured, verified, paused, in_flight, stored, ack, last_result, last_threw))
 
             # SetPaused(b)
-            out.append((selected, configured, verified, not paused, in_flight, stored, ack, last_result))
+            out.append((selected, configured, verified, not paused, in_flight, stored, ack, last_result, last_threw))
 
             # ConfigureAutomation(a)
             for a in apps:
                 if a not in configured:
-                    out.append((selected, configured | {a}, verified, paused, in_flight, stored, ack, last_result))
+                    out.append((selected, configured | {a}, verified, paused, in_flight, stored, ack, last_result, last_threw))
 
             # DisableAutomation(a)
             for a in apps:
                 if a in configured:
-                    out.append((selected, configured - {a}, verified, paused, in_flight, stored, ack, last_result))
+                    out.append((selected, configured - {a}, verified, paused, in_flight, stored, ack, last_result, last_threw))
 
             # ShortcutInvoke(e)
             if in_flight is no_event:
                 for e in events:
                     if app_of[e] in configured:
                         out.append((
-                            selected, configured, verified | {app_of[e]}, paused, e, stored, ack, last_result
+                            selected, configured, verified | {app_of[e]}, paused, e, stored, ack, last_result, last_threw
                         ))
+                # ShortcutInvokeEmpty
+                out.append((selected, configured, verified, paused, ev_empty, stored, ack, last_result, last_threw))
 
             # IntentSkip
-            if in_flight is not no_event and (paused or app_of[in_flight] not in selected):
-                out.append((selected, configured, verified, paused, no_event, stored, ack, "skipped"))
+            if in_flight is not no_event and (in_flight == ev_empty or paused or app_of[in_flight] not in selected):
+                out.append((selected, configured, verified, paused, no_event, stored, ack, "skipped", False))
 
             # IntentCommitNew
             if (
                 in_flight is not no_event
+                and in_flight != ev_empty
                 and not paused
                 and app_of[in_flight] in selected
                 and in_flight not in stored
             ):
                 out.append((
                     selected, configured, verified, paused, no_event,
-                    stored | {in_flight}, ack | {in_flight}, "captured"
+                    stored | {in_flight}, ack | {in_flight}, "captured", False
                 ))
 
             # IntentCommitDuplicate
             if (
                 in_flight is not no_event
+                and in_flight != ev_empty
                 and not paused
                 and app_of[in_flight] in selected
                 and in_flight in stored
             ):
                 out.append((
                     selected, configured, verified, paused, no_event,
-                    stored, ack | {in_flight}, "duplicate"
+                    stored, ack | {in_flight}, "duplicate", False
                 ))
 
             # IntentCommitFail
             if (
                 in_flight is not no_event
+                and in_flight != ev_empty
                 and not paused
                 and app_of[in_flight] in selected
                 and in_flight not in stored
             ):
-                out.append((selected, configured, verified, paused, no_event, stored, ack, "failed"))
+                out.append((selected, configured, verified, paused, no_event, stored, ack, "failed", True))
 
             return out
 
         while queue:
             s = queue.popleft()
-            selected, configured, verified, paused, in_flight, stored, ack, last_result = s
+            selected, configured, verified, paused, in_flight, stored, ack, last_result, last_threw = s
 
             # Invariant: AcknowledgedIsDurable
             self.assertTrue(ack.issubset(stored), f"AcknowledgedIsDurable violated: {s}")
             # Invariant: StoredImpliesVerifiedApp
             for e in stored:
+                self.assertNotEqual(e, ev_empty, f"StoredImpliesVerifiedApp violated (empty): {s}")
                 self.assertIn(app_of[e], verified, f"StoredImpliesVerifiedApp violated: {s}")
+            # Invariant: OnlyStorageFailureThrows
+            self.assertEqual(last_threw, last_result == "failed", f"OnlyStorageFailureThrows violated: {s}")
 
             for ns in next_states(s):
                 transitions_checked += 1
-                n_sel, _, n_ver, _, n_inf, n_sto, n_ack, n_res = ns
+                n_sel, _, n_ver, _, n_inf, n_sto, n_ack, n_res, n_threw = ns
 
                 # Action property: DurableNeverDisappears
                 self.assertTrue(stored.issubset(n_sto), f"DurableNeverDisappears violated: {s} -> {ns}")
@@ -121,9 +131,12 @@ class IOSCaptureContractTests(unittest.TestCase):
                 if in_flight is not no_event and n_inf is no_event and n_res in ("skipped", "failed"):
                     self.assertEqual(n_sto, stored)
                     self.assertEqual(n_ack, ack)
-                if in_flight is not no_event and n_inf is no_event and (paused or app_of[in_flight] not in selected):
+                if in_flight is not no_event and n_inf is no_event and (
+                    in_flight == ev_empty or paused or app_of[in_flight] not in selected
+                ):
                     self.assertEqual(n_sto, stored)
                     self.assertEqual(n_res, "skipped")
+                    self.assertFalse(n_threw)
 
                 # Action property: ToggleNeverFabricatesVerification
                 if n_sel != selected:
@@ -146,10 +159,15 @@ class IOSCaptureContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("CaptureNotificationIntent: AppIntent", intent_swift)
-        self.assertIn("var app: String", intent_swift)
+        self.assertIn("var app: String?", intent_swift)
         self.assertIn("var title: String?", intent_swift)
         self.assertIn("var subtitle: String?", intent_swift)
         self.assertIn("var body: String?", intent_swift)
+        self.assertEqual(
+            intent_swift.count("default: nil"),
+            4,
+            "All four CaptureNotificationIntent @Parameter properties must declare default: nil so Shortcuts never fails parameter binding on missing fields",
+        )
         self.assertIn("supportedModes: IntentModes = .background", intent_swift)
         self.assertIn("authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed", intent_swift)
 

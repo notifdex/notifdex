@@ -277,15 +277,14 @@ public struct CaptureSettingsState: Codable, Equatable, Sendable {
     }
 
     public static let defaultApps: [CaptureAppConfig] = [
-        CaptureAppConfig(id: "messages", name: "Messages", labels: ["Messages"], enabled: true, isBuiltIn: true),
         CaptureAppConfig(id: "mail", name: "Mail", labels: ["Mail"], enabled: true, isBuiltIn: true),
-        CaptureAppConfig(id: "gmail", name: "Gmail", labels: ["Gmail"], enabled: false, isBuiltIn: true),
-        CaptureAppConfig(id: "whatsapp", name: "WhatsApp", labels: ["WhatsApp"], enabled: false, isBuiltIn: true),
-        CaptureAppConfig(id: "slack", name: "Slack", labels: ["Slack"], enabled: false, isBuiltIn: true),
-        CaptureAppConfig(id: "x", name: "X", labels: ["X", "Twitter"], enabled: false, isBuiltIn: true),
-        CaptureAppConfig(id: "wechat", name: "WeChat", labels: ["WeChat", "微信"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "messages", name: "Messages", labels: ["Messages"], enabled: true, isBuiltIn: true),
         CaptureAppConfig(id: "discord", name: "Discord", labels: ["Discord"], enabled: false, isBuiltIn: true),
-        CaptureAppConfig(id: "linkedin", name: "LinkedIn", labels: ["LinkedIn"], enabled: false, isBuiltIn: true)
+        CaptureAppConfig(id: "gmail", name: "Gmail", labels: ["Gmail"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "linkedin", name: "LinkedIn", labels: ["LinkedIn"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "slack", name: "Slack", labels: ["Slack"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "whatsapp", name: "WhatsApp", labels: ["WhatsApp"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "x", name: "X", labels: ["X", "Twitter"], enabled: false, isBuiltIn: true)
     ]
 
     public func appConfig(for appLabel: String) -> CaptureAppConfig? {

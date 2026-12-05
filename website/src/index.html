@@ -58,20 +58,25 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="hero-kicker">For macOS &middot; Works with iPhone notifications</p>
+          <p class="hero-kicker">For macOS, iPhone &amp; iPad</p>
           <h1>Stop losing the messages that matter.</h1>
           <div class="hero-lead">
             <p>
               You glance at a text between meetings, swipe it away, and forget which app it came from
-              by dinner. Notifdex sits in your Mac’s menu bar, catches your iPhone and Mac notifications
-              as they arrive, and keeps them searchable on your own computer—organized around people,
-              with notes and follow-ups.
+              by dinner. Notifdex sits in your Mac’s menu bar and on your iPhone, catches your
+              notifications as they arrive, and keeps them searchable on your own devices—organized
+              around people, with notes and follow-ups.
             </p>
           </div>
           <div class="hero-actions">
             <a class="action-primary" href="#install">Install on macOS</a>
-            <a class="action-link" href="https://github.com/notifdex/notifdex#run-the-menu-bar-app" rel="noopener">Read the install guide</a>
+            <a class="action-secondary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>
+            <a class="action-link" href="#ios-setup">iPhone setup</a>
           </div>
+          <p class="hero-os-note">
+            <strong>iPhone &amp; iPad:</strong> Requires <strong>iOS 27 / iPadOS 27 or later</strong>
+            (Apple’s Shortcuts Notification automation trigger requires OS 27+).
+          </p>
           <p class="hero-colophon">Free &amp; open source &middot; Local-first &middot; Optional private iCloud sync</p>
         </div>
 
@@ -416,13 +421,126 @@
           </p>
         </div>
 
-        <div class="code-frame">
-          <div class="code-bar">
-            <span>Homebrew</span>
-            <button type="button" id="copy-install-btn" class="action-subtle">Copy</button>
-          </div>
-          <pre><code id="install-command">brew install --cask notifdex/tap/notifdex
+        <div class="install-stack">
+          <div class="code-frame">
+            <div class="code-bar">
+              <span>Homebrew (macOS)</span>
+              <button type="button" id="copy-install-btn" class="action-subtle">Copy</button>
+            </div>
+            <pre><code id="install-command">brew install --cask notifdex/tap/notifdex
 open /Applications/Notifdex.app</code></pre>
+          </div>
+
+          <div class="ios-cta-card">
+            <div class="ios-cta-header">
+              <span class="platform-pill platform-ios">iPhone &amp; iPad</span>
+              <span class="ios-cta-req">Requires iOS 27 / iPadOS 27 or later</span>
+            </div>
+            <p class="ios-cta-copy">
+              Capture notifications directly on iPhone or iPad with Apple Shortcuts and optionally
+              sync Inbox, Today, People, and Notes through your private Apple iCloud database.
+            </p>
+            <div class="ios-cta-actions">
+              <a class="action-primary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>
+              <a class="action-link" href="#ios-setup">Set up notification capture &darr;</a>
+            </div>
+            <p class="ios-cta-footnote">
+              Apple’s Shortcuts Notification automation trigger was introduced in OS 27.0 and is not available on iOS 26.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="ios-setup" class="editorial-section">
+      <div class="container">
+        <div class="section-intro">
+          <h2>Set up notification capture on iPhone &amp; iPad</h2>
+          <p>
+            Installing Notifdex alone does not activate notification capture. iOS does not let apps
+            read other apps’ notifications directly, so Notifdex uses a one-time
+            <strong>Apple Shortcuts Notification automation</strong> on
+            <strong>iOS 27 / iPadOS 27 or later</strong> to save alerts locally as they arrive.
+          </p>
+        </div>
+
+        <div class="ios-setup-grid">
+          <div class="ios-setup-instructions">
+            <div class="shortcut-cta-box">
+              <div class="shortcut-cta-meta">1-tap Shortcuts template &middot; Requires iOS 27 / iPadOS 27 or later</div>
+              <div class="shortcut-cta-actions">
+                <a class="action-primary" href="https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666" rel="noopener">Add Notifdex Shortcut</a>
+                <a class="action-link" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>
+              </div>
+              <p class="shortcut-cta-note">
+                Pre-wires the <strong>Notification</strong> trigger to
+                <strong>Notifdex &rarr; Capture Notification</strong> with <code>App</code>,
+                <code>Title</code>, <code>Subtitle</code>, and <code>Body</code> already mapped.
+              </p>
+            </div>
+
+            <ol class="install-steps ios-setup-steps">
+              <li>
+                <strong>Install Notifdex &amp; import the shortcut:</strong> Download Notifdex from
+                the <a href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">App Store</a>
+                (requires iOS 27 / iPadOS 27 or later), then tap <strong>Add Notifdex Shortcut</strong>
+                above on your iPhone or iPad.
+              </li>
+              <li>
+                <strong>Toggle the automation ON:</strong> Apple delivers shared automations
+                disabled by default. Open <strong>Shortcuts</strong> and switch the imported
+                Notifdex automation <strong>ON</strong>.
+              </li>
+              <li>
+                <strong>Pick your apps:</strong> Tap the <strong>Notification</strong> trigger and
+                select one or more source apps to capture. You can include multiple apps in one
+                automation and turn individual apps on or off anytime inside Notifdex’s
+                <strong>Capture</strong> tab.
+              </li>
+              <li>
+                <strong>Enable background capture &amp; previews:</strong> Confirm
+                <strong>Confirm Before Run</strong> is off and enable
+                <strong>Allow Running When Locked</strong> under <strong>&#9432; &rarr; Privacy</strong>
+                (tap <strong>Always Allow</strong> if prompted on first capture). In iOS
+                <strong>Settings &rarr; Notifications</strong>, make sure each source app has
+                <strong>Allow Notifications</strong> enabled and <strong>Show Previews</strong> is
+                not set to Never.
+              </li>
+              <li>
+                <strong>Verify capture:</strong> Send yourself a test notification from a selected
+                app. It will appear in Notifdex’s <strong>Inbox</strong>, and that app’s row under
+                <strong>Capture</strong> will switch to <strong>Active via Shortcuts</strong>.
+              </li>
+            </ol>
+
+            <details class="setup-fallback">
+              <summary>Prefer to build the shortcut manually?</summary>
+              <ol class="install-steps">
+                <li>Open <strong>Apple Shortcuts</strong> and go to the <strong>Automation</strong> tab.</li>
+                <li>Tap <strong>+</strong> and choose <strong>Notification</strong>.</li>
+                <li>Select the apps you want to capture, leave text filters blank, and select <strong>Run Immediately</strong>.</li>
+                <li>Tap <strong>Next &rarr; New Blank Automation</strong> and add <strong>Notifdex &rarr; Capture Notification</strong>.</li>
+                <li>Map the Notification variable fields: <code>App &rarr; App</code>, <code>Title &rarr; Title</code>, <code>Subtitle &rarr; Subtitle</code>, and <code>Body &rarr; Body</code>.</li>
+                <li>Enable <strong>Allow Running When Locked</strong> under <strong>&#9432; &rarr; Privacy</strong>, tap <strong>Done</strong>, and send a test alert.</li>
+              </ol>
+            </details>
+          </div>
+
+          <div id="ios-setup-video-slot" class="walkthrough-frame" aria-label="iOS 27 Shortcuts walkthrough video container">
+            <div class="code-bar">
+              <span>iPhone walkthrough &middot; iOS 27</span>
+              <span>Video</span>
+            </div>
+            <div class="walkthrough-placeholder">
+              <p class="walkthrough-placeholder-title">Real iPhone walkthrough recording coming next</p>
+              <p class="walkthrough-placeholder-body">
+                A short screen recording captured directly on iOS 27—showing the 1-tap shortcut
+                import, app selection, lock-screen privacy toggle, and a live test alert arriving
+                in Notifdex Inbox—will be embedded here right after the <code>0.3.2</code> build is
+                verified on device.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </section>

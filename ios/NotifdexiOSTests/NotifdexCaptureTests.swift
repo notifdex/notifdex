@@ -1178,12 +1178,19 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
         let settings = try service.settings()
 
-        let enabledIDs = Set(settings.apps.filter(\.enabled).map(\.id))
-        XCTAssertEqual(enabledIDs, ["messages", "mail"])
-        XCTAssertTrue(settings.isAppEnabled("Messages"))
-        XCTAssertTrue(settings.isAppEnabled("Mail"))
+        XCTAssertEqual(
+            settings.apps.map(\.id),
+            ["mail", "messages", "discord", "gmail", "linkedin", "slack", "whatsapp", "x"],
+            "Fresh-install defaults should pin Mail and Messages first, followed alphabetically by disabled apps without WeChat"
+        )
+        XCTAssertNil(settings.apps.first(where: { $0.id == "wechat" }), "WeChat must not be included in fresh-install defaults (#183)")
 
-        for expectedDisabled in ["gmail", "whatsapp", "slack", "x", "wechat", "discord", "linkedin"] {
+        let enabledIDs = settings.apps.filter(\.enabled).map(\.id)
+        XCTAssertEqual(enabledIDs, ["mail", "messages"])
+        XCTAssertTrue(settings.isAppEnabled("Mail"))
+        XCTAssertTrue(settings.isAppEnabled("Messages"))
+
+        for expectedDisabled in ["discord", "gmail", "linkedin", "slack", "whatsapp", "x"] {
             let app = try XCTUnwrap(settings.apps.first(where: { $0.id == expectedDisabled }), "Missing catalog app \(expectedDisabled)")
             XCTAssertFalse(app.enabled, "Catalog app \(expectedDisabled) should start disabled on fresh installs")
         }
@@ -1191,14 +1198,14 @@ final class NotifdexCaptureTests: XCTestCase {
 
     func testExistingSavedSettingsArePreservedAcrossUpgradeWithoutOverwritingDefaults() throws {
         // Seed a legacy capture_settings_v1 payload without dismissedSkippedAppLabels,
-        // where the user had X enabled and Messages disabled.
+        // where the user had X and WeChat enabled and Messages disabled.
         _ = try NotificationStore(databaseURL: dbURL)
         var rawDB: OpaquePointer?
         XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
         defer { sqlite3_close(rawDB) }
 
         let legacyJSON = """
-        {"apps":[{"enabled":true,"id":"x","isBuiltIn":true,"labels":["X","Twitter"],"name":"X"},{"enabled":false,"id":"messages","isBuiltIn":true,"labels":["Messages"],"name":"Messages"}],"deviceID":"legacy-iphone-42","paused":false,"sourceID":"legacy-iphone-42:ios_shortcuts","verifiedAppLabels":["X"]}
+        {"apps":[{"enabled":true,"id":"x","isBuiltIn":true,"labels":["X","Twitter"],"name":"X"},{"enabled":true,"id":"wechat","isBuiltIn":true,"labels":["WeChat","微信"],"name":"WeChat"},{"enabled":false,"id":"messages","isBuiltIn":true,"labels":["Messages"],"name":"Messages"}],"deviceID":"legacy-iphone-42","paused":false,"sourceID":"legacy-iphone-42:ios_shortcuts","verifiedAppLabels":["X","WeChat"]}
         """
         let sql = "INSERT INTO kv_settings(key, value) VALUES ('capture_settings_v1', '\(legacyJSON)') ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
         XCTAssertEqual(sqlite3_exec(rawDB, sql, nil, nil, nil), SQLITE_OK)
@@ -1207,6 +1214,7 @@ final class NotifdexCaptureTests: XCTestCase {
         let settings = try reopened.loadOrCreateSettings(defaultDeviceID: "should-not-overwrite")
         XCTAssertEqual(settings.deviceID, "legacy-iphone-42")
         XCTAssertTrue(settings.isAppEnabled("X"))
+        XCTAssertTrue(settings.isAppEnabled("WeChat"), "Existing saved WeChat configuration must be preserved on upgrade")
         XCTAssertFalse(settings.isAppEnabled("Messages"))
         XCTAssertTrue(settings.dismissedSkippedAppLabels.isEmpty)
     }
@@ -1288,5 +1296,13 @@ final class NotifdexCaptureTests: XCTestCase {
         let reopened = try NotificationStore(databaseURL: dbURL)
         let reopenedSettings = try reopened.loadOrCreateSettings()
         XCTAssertTrue(reopenedSettings.skippedAppSuggestions(from: try reopened.fetchExecutionLogs()).isEmpty)
+    }
+
+    @MainActor
+    func testVerifiedShortcutInstallURLPointsToICloudShortcut() {
+        XCTAssertEqual(
+            AppViewModel.shortcutInstallURL.absoluteString,
+            "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666"
+        )
     }
 }

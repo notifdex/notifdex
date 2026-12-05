@@ -38,19 +38,27 @@ struct CaptureSetupView: View {
                             .labelsHidden()
                         }
 
-                        Text("Requires iOS 27 / iPadOS 27 or later (Apple's Shortcuts Notification trigger requires OS 27+). Create one combined Notification automation in Apple Shortcuts covering all apps you want (X, Gmail, WeChat, Messages, etc.). Once connected to Notifdex's Capture Notification action, toggling apps below controls capture dynamically without re-editing Shortcuts.")
+                        Text("Requires iOS 27 / iPadOS 27 or later (Apple's Shortcuts Notification trigger requires OS 27+). Install Notifdex's pre-wired shortcut in one tap, then toggle apps below anytime without re-editing Shortcuts.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
 
                         VStack(spacing: 8) {
                             Button {
-                                viewModel.openShortcutsAutomations()
+                                viewModel.openShortcutInstallLink()
                             } label: {
-                                Label("Open Shortcuts", systemImage: "arrow.up.forward.app.fill")
+                                Label("Add Notifdex Shortcut", systemImage: "plus.app.fill")
                                     .foregroundStyle(.white)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
+
+                            Button {
+                                viewModel.openShortcutsAutomations()
+                            } label: {
+                                Label("Open Shortcuts", systemImage: "arrow.up.forward.app.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
 
                             Button {
                                 showingGuideSheet = true
@@ -61,6 +69,16 @@ struct CaptureSetupView: View {
                             .buttonStyle(.bordered)
                         }
                         .labelStyle(.titleAndIcon)
+                        .padding(.top, 4)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("After adding the shortcut:")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            postImportChecklistRow(1, "Toggle the imported automation ON in Shortcuts.")
+                            postImportChecklistRow(2, "Tap the Notification trigger and select apps to capture.")
+                            postImportChecklistRow(3, "Confirm Confirm Before Run is off and Allow Running When Locked is enabled under ⓘ → Privacy (tap Always Allow on first capture if prompted).")
+                        }
                         .padding(.top, 4)
                     }
                     .padding(.vertical, 6)
@@ -112,7 +130,10 @@ struct CaptureSetupView: View {
                 }
             }
             .sheet(isPresented: $showingGuideSheet) {
-                ShortcutsGuideSheet(onOpenShortcuts: { viewModel.openShortcutsAutomations() })
+                ShortcutsGuideSheet(
+                    onInstallShortcut: { viewModel.openShortcutInstallLink(afterSheetDismissal: true) },
+                    onOpenShortcuts: { viewModel.openShortcutsAutomations() }
+                )
             }
             .alert("Add Custom App", isPresented: $showingAddAppAlert) {
                 TextField("Exact App Name (e.g. Telegram)", text: $customAppName)
@@ -123,6 +144,18 @@ struct CaptureSetupView: View {
             } message: {
                 Text("Match the App label exposed by your iOS 27 / iPadOS 27 Shortcuts Notification automation.")
             }
+    }
+
+    private func postImportChecklistRow(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(number).")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NotifdexTheme.prussian)
+                .frame(width: 14, alignment: .leading)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -238,19 +271,40 @@ private struct CaptureAppRow: View {
 }
 
 private struct ShortcutsGuideSheet: View {
+    let onInstallShortcut: () -> Void
     let onOpenShortcuts: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var showManualSetup = false
 
     var body: some View {
         NavigationStack {
             List {
-                Section("One-Time Combined Setup (All Apps in One Automation)") {
-                    stepRow(1, "Open Apple Shortcuts and tap the Automation tab.")
-                    stepRow(2, "Tap + → choose Notification.")
-                    stepRow(3, "Select all apps you want to track (e.g. X, Gmail, WeChat, Messages), leave text filters empty, and choose Run Immediately.")
-                    stepRow(4, "Tap Next → New Blank Automation → search for Notifdex → Capture Notification.")
-                    stepRow(5, "Map the Notification variable into the 4 fields on that single action: App → App, Title → Title, Subtitle → Subtitle, Body → Body.")
-                    stepRow(6, "Tap Done. Send a test alert — the app row in Notifdex will switch to Active via Shortcuts.")
+                Section("1-Tap Shortcut Install (Recommended)") {
+                    Button {
+                        dismiss()
+                        onInstallShortcut()
+                    } label: {
+                        Label("Add Notifdex Shortcut", systemImage: "plus.app.fill")
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    stepRow(1, "Toggle the imported automation ON in Shortcuts (shared automations arrive disabled by default).")
+                    stepRow(2, "Tap the Notification trigger and select the apps you want to capture.")
+                    stepRow(3, "Confirm Confirm Before Run is off and Allow Running When Locked is enabled under ⓘ → Privacy (tap Always Allow on first capture if prompted).")
+                }
+
+                Section {
+                    DisclosureGroup("Manual Setup (Fallback)", isExpanded: $showManualSetup) {
+                        stepRow(1, "Open Apple Shortcuts and tap the Automation tab.")
+                        stepRow(2, "Tap + → choose Notification.")
+                        stepRow(3, "Select all apps you want to track (e.g. Mail, Messages, Gmail, Slack, X), leave text filters empty, and choose Run Immediately.")
+                        stepRow(4, "Tap Next → New Blank Automation → search for Notifdex → Capture Notification.")
+                        stepRow(5, "Map the Notification variable into the 4 fields on that single action: App → App, Title → Title, Subtitle → Subtitle, Body → Body.")
+                        stepRow(6, "Tap Done. Send a test alert — the app row in Notifdex will switch to Active via Shortcuts.")
+                    }
                 }
 
                 Section("Known iOS Limitations") {
@@ -269,10 +323,9 @@ private struct ShortcutsGuideSheet: View {
                     } label: {
                         Label("Open Apple Shortcuts", systemImage: "arrow.up.forward.app.fill")
                             .labelStyle(.titleAndIcon)
-                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                 }
             }
             .navigationTitle("Shortcuts Setup")

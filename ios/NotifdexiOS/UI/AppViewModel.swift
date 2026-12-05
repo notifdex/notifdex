@@ -641,11 +641,19 @@ final class AppViewModel: ObservableObject {
 
     // MARK: - Capture & Sync Actions
 
+    var skippedAppSuggestions: [SkippedAppSuggestion] {
+        settings.skippedAppSuggestions(from: executionLogs)
+    }
+
     func toggleApp(id: String) {
         performAction {
             settings = try service.updateSettings { state in
                 guard let idx = state.apps.firstIndex(where: { $0.id == id }) else { return }
                 state.apps[idx].enabled.toggle()
+                if state.apps[idx].enabled {
+                    let matched = state.apps[idx]
+                    state.dismissedSkippedAppLabels.removeAll { matched.matches(appLabel: $0) }
+                }
             }
         }
     }
@@ -659,6 +667,18 @@ final class AppViewModel: ObservableObject {
     func addCustomApp(name: String) {
         performAction(toast: "Added \(CaptureNormalizer.normalizeAppLabel(name)).") {
             settings = try service.addCustomApp(name: name)
+        }
+    }
+
+    func enableSkippedApp(_ suggestion: SkippedAppSuggestion) {
+        performAction(toast: "Enabled \(suggestion.appLabel) capture.") {
+            settings = try service.enableOrAddApp(named: suggestion.appLabel)
+        }
+    }
+
+    func dismissSkippedApp(_ suggestion: SkippedAppSuggestion) {
+        performAction(triggersSync: false) {
+            settings = try service.dismissSkippedAppSuggestion(appLabel: suggestion.appLabel)
         }
     }
 

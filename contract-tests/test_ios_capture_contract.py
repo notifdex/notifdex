@@ -264,3 +264,6 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("VStack(spacing:", snippet)
         self.assertNotIn("HStack(spacing:", snippet)
         self.assertIn('Label("Setup Guide"', snippet)
+        self.assertIn("viewModel.skippedAppSuggestions", setup_view)
+        self.assertIn("viewModel.enableSkippedApp(", setup_view)
+        self.assertIn("viewModel.dismissSkippedApp(", setup_view)

@@ -215,34 +215,75 @@ public enum AppAutomationStatus: Equatable, Sendable {
     case paused(count: Int)
 }
 
+public struct SkippedAppSuggestion: Identifiable, Equatable, Sendable {
+    public var id: String { existingAppID ?? CaptureNormalizer.normalizeAppLabel(appLabel).lowercased() }
+    public let appLabel: String
+    public let skippedCount: Int
+    public let lastSkippedAt: Double
+    public let existingAppID: String?
+
+    public init(appLabel: String, skippedCount: Int, lastSkippedAt: Double, existingAppID: String?) {
+        self.appLabel = appLabel
+        self.skippedCount = skippedCount
+        self.lastSkippedAt = lastSkippedAt
+        self.existingAppID = existingAppID
+    }
+
+    public var isConfiguredInCatalog: Bool { existingAppID != nil }
+}
+
 public struct CaptureSettingsState: Codable, Equatable, Sendable {
     public var deviceID: String
     public var sourceID: String
     public var paused: Bool
     public var apps: [CaptureAppConfig]
     public var verifiedAppLabels: [String]
+    public var dismissedSkippedAppLabels: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID
+        case sourceID
+        case paused
+        case apps
+        case verifiedAppLabels
+        case dismissedSkippedAppLabels
+    }
 
     public init(
         deviceID: String,
         sourceID: String? = nil,
         paused: Bool = false,
         apps: [CaptureAppConfig] = CaptureSettingsState.defaultApps,
-        verifiedAppLabels: [String] = []
+        verifiedAppLabels: [String] = [],
+        dismissedSkippedAppLabels: [String] = []
     ) {
         self.deviceID = deviceID
         self.sourceID = sourceID ?? "\(deviceID):ios_shortcuts"
         self.paused = paused
         self.apps = apps
         self.verifiedAppLabels = verifiedAppLabels
+        self.dismissedSkippedAppLabels = dismissedSkippedAppLabels
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let deviceID = try container.decode(String.self, forKey: .deviceID)
+        self.deviceID = deviceID
+        self.sourceID = try container.decodeIfPresent(String.self, forKey: .sourceID) ?? "\(deviceID):ios_shortcuts"
+        self.paused = try container.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+        self.apps = try container.decodeIfPresent([CaptureAppConfig].self, forKey: .apps) ?? CaptureSettingsState.defaultApps
+        self.verifiedAppLabels = try container.decodeIfPresent([String].self, forKey: .verifiedAppLabels) ?? []
+        self.dismissedSkippedAppLabels = try container.decodeIfPresent([String].self, forKey: .dismissedSkippedAppLabels) ?? []
     }
 
     public static let defaultApps: [CaptureAppConfig] = [
-        CaptureAppConfig(id: "x", name: "X", labels: ["X", "Twitter"], enabled: true, isBuiltIn: true),
-        CaptureAppConfig(id: "gmail", name: "Gmail", labels: ["Gmail"], enabled: true, isBuiltIn: true),
-        CaptureAppConfig(id: "wechat", name: "WeChat", labels: ["WeChat", "微信"], enabled: true, isBuiltIn: true),
-        CaptureAppConfig(id: "messages", name: "Messages", labels: ["Messages"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "messages", name: "Messages", labels: ["Messages"], enabled: true, isBuiltIn: true),
+        CaptureAppConfig(id: "mail", name: "Mail", labels: ["Mail"], enabled: true, isBuiltIn: true),
+        CaptureAppConfig(id: "gmail", name: "Gmail", labels: ["Gmail"], enabled: false, isBuiltIn: true),
         CaptureAppConfig(id: "whatsapp", name: "WhatsApp", labels: ["WhatsApp"], enabled: false, isBuiltIn: true),
         CaptureAppConfig(id: "slack", name: "Slack", labels: ["Slack"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "x", name: "X", labels: ["X", "Twitter"], enabled: false, isBuiltIn: true),
+        CaptureAppConfig(id: "wechat", name: "WeChat", labels: ["WeChat", "微信"], enabled: false, isBuiltIn: true),
         CaptureAppConfig(id: "discord", name: "Discord", labels: ["Discord"], enabled: false, isBuiltIn: true),
         CaptureAppConfig(id: "linkedin", name: "LinkedIn", labels: ["LinkedIn"], enabled: false, isBuiltIn: true)
     ]
@@ -257,6 +298,70 @@ public struct CaptureSettingsState: Codable, Equatable, Sendable {
 
     public func isVerified(app: CaptureAppConfig) -> Bool {
         verifiedAppLabels.contains { app.matches(appLabel: $0) }
+    }
+
+    public func isSkippedAppDismissed(_ appLabel: String) -> Bool {
+        let normalized = CaptureNormalizer.normalizeAppLabel(appLabel)
+        guard !normalized.isEmpty else { return false }
+        if let matched = appConfig(for: normalized) {
+            return dismissedSkippedAppLabels.contains { matched.matches(appLabel: $0) }
+        }
+        return dismissedSkippedAppLabels.contains {
+            CaptureNormalizer.normalizeAppLabel($0).caseInsensitiveCompare(normalized) == .orderedSame
+        }
+    }
+
+    public func skippedAppSuggestions(from logs: [IntentExecutionLogEntry]) -> [SkippedAppSuggestion] {
+        struct Accumulator {
+            var appLabel: String
+            var count: Int
+            var lastTimestamp: Double
+            var existingAppID: String?
+        }
+
+        var grouped: [String: Accumulator] = [:]
+        for entry in logs where entry.outcome == "skipped" {
+            if entry.detail == CaptureSkipReason.capturePaused.message
+                || entry.detail == CaptureSkipReason.emptyPayload.message {
+                continue
+            }
+            let normalized = CaptureNormalizer.normalizeAppLabel(entry.appLabel)
+            guard !normalized.isEmpty, normalized != "(empty)" else { continue }
+            guard !isAppEnabled(normalized), !isSkippedAppDismissed(normalized) else { continue }
+
+            let matched = appConfig(for: normalized)
+            let displayLabel = matched?.name ?? normalized
+            let key = matched?.id ?? normalized.lowercased()
+
+            if var existing = grouped[key] {
+                existing.count += 1
+                existing.lastTimestamp = max(existing.lastTimestamp, entry.timestamp)
+                grouped[key] = existing
+            } else {
+                grouped[key] = Accumulator(
+                    appLabel: displayLabel,
+                    count: 1,
+                    lastTimestamp: entry.timestamp,
+                    existingAppID: matched?.id
+                )
+            }
+        }
+
+        return grouped.values
+            .map {
+                SkippedAppSuggestion(
+                    appLabel: $0.appLabel,
+                    skippedCount: $0.count,
+                    lastSkippedAt: $0.lastTimestamp,
+                    existingAppID: $0.existingAppID
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.lastSkippedAt != rhs.lastSkippedAt {
+                    return lhs.lastSkippedAt > rhs.lastSkippedAt
+                }
+                return lhs.appLabel.localizedCaseInsensitiveCompare(rhs.appLabel) == .orderedAscending
+            }
     }
 }
 

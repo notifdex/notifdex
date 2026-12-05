@@ -153,6 +153,7 @@ public struct CapturedNotification: Identifiable, Equatable, Sendable {
 public enum CaptureSkipReason: Equatable, Sendable {
     case capturePaused
     case appDisabled(String)
+    case appNotConfigured(String)
     case emptyPayload
 
     public var message: String {
@@ -161,6 +162,8 @@ public enum CaptureSkipReason: Equatable, Sendable {
             "Capture is paused in Notifdex."
         case .appDisabled(let app):
             "\(app) capture is turned off in Notifdex."
+        case .appNotConfigured(let app):
+            "\(app) is not enabled in Notifdex. Add it in Capture to save its alerts."
         case .emptyPayload:
             "Notification had no app name or content to capture."
         }
@@ -244,12 +247,12 @@ public struct CaptureSettingsState: Codable, Equatable, Sendable {
         CaptureAppConfig(id: "linkedin", name: "LinkedIn", labels: ["LinkedIn"], enabled: false, isBuiltIn: true)
     ]
 
+    public func appConfig(for appLabel: String) -> CaptureAppConfig? {
+        apps.first(where: { $0.matches(appLabel: appLabel) })
+    }
+
     public func isAppEnabled(_ appLabel: String) -> Bool {
-        if let matched = apps.first(where: { $0.matches(appLabel: appLabel) }) {
-            return matched.enabled
-        }
-        // Unlisted apps are enabled if the user explicitly created a Shortcuts automation for them.
-        return true
+        appConfig(for: appLabel)?.enabled ?? false
     }
 
     public func isVerified(app: CaptureAppConfig) -> Bool {

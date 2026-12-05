@@ -42,16 +42,16 @@ public struct CaptureNotificationIntent: AppIntent {
     public static let supportedModes: IntentModes = .background
     public static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
-    @Parameter(title: "App", description: "The source app name from the Notification trigger.")
-    public var app: String
+    @Parameter(title: "App", description: "The source app name from the Notification trigger.", default: nil)
+    public var app: String?
 
-    @Parameter(title: "Title", description: "Optional notification title.")
+    @Parameter(title: "Title", description: "Optional notification title.", default: nil)
     public var title: String?
 
-    @Parameter(title: "Subtitle", description: "Optional notification subtitle.")
+    @Parameter(title: "Subtitle", description: "Optional notification subtitle.", default: nil)
     public var subtitle: String?
 
-    @Parameter(title: "Body", description: "Optional notification body text.")
+    @Parameter(title: "Body", description: "Optional notification body text.", default: nil)
     public var body: String?
 
     public static var parameterSummary: some ParameterSummary {
@@ -60,7 +60,7 @@ public struct CaptureNotificationIntent: AppIntent {
 
     public init() {}
 
-    public init(app: String, title: String? = nil, subtitle: String? = nil, body: String? = nil) {
+    public init(app: String?, title: String? = nil, subtitle: String? = nil, body: String? = nil) {
         self.app = app
         self.title = title
         self.subtitle = subtitle
@@ -85,7 +85,7 @@ public struct CaptureNotificationIntent: AppIntent {
     }
 
     public static func execute(
-        app: String,
+        app: String?,
         title: String?,
         subtitle: String?,
         body: String?,
@@ -93,7 +93,7 @@ public struct CaptureNotificationIntent: AppIntent {
         service: CaptureService
     ) throws -> String {
         let payload = IncomingNotificationPayload(
-            app: app,
+            app: app ?? "",
             title: title,
             subtitle: subtitle,
             body: body,

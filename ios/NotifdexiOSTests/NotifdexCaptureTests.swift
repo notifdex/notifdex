@@ -1002,4 +1002,172 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(Set(both.keys), [firstID, secondID])
         XCTAssertEqual(both[secondID]?.channel, .macosAX)
     }
+
+    // MARK: - Issue #180: Non-Throwing Intent Skip for Disabled, Unconfigured, Paused & Empty Fields
+
+    func testCaptureIntentSkipsDisabledCatalogAppWithoutThrowingAndLogsSkipped() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        // WhatsApp is in defaultApps with enabled: false.
+        let message = try CaptureNotificationIntent.execute(
+            app: "WhatsApp",
+            title: "Alex",
+            subtitle: nil,
+            body: "Hey there",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_000),
+            service: service
+        )
+
+        XCTAssertTrue(message.contains("WhatsApp"), "Expected skip summary mentioning app, got: \(message)")
+        XCTAssertEqual(try service.coreStore.observationCount(), 0)
+
+        let logs = try service.executionLogs(limit: 5)
+        let firstLog = try XCTUnwrap(logs.first)
+        XCTAssertEqual(firstLog.appLabel, "WhatsApp")
+        XCTAssertEqual(firstLog.outcome, "skipped")
+    }
+
+    func testCaptureIntentSkipsUnknownUnconfiguredAppWithoutThrowingAndCapturesAfterAddingCustomApp() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        // "Telegram" is not in CaptureSettingsState.defaultApps.
+        let skipOutcome = try service.ingest(IncomingNotificationPayload(
+            app: "Telegram",
+            title: "Sam",
+            subtitle: nil,
+            body: "Ping",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_100)
+        ))
+        XCTAssertEqual(skipOutcome, .skipped(.appNotConfigured("Telegram")))
+        XCTAssertEqual(try service.coreStore.observationCount(), 0)
+
+        let intentMessage = try CaptureNotificationIntent.execute(
+            app: "Telegram",
+            title: "Sam",
+            subtitle: nil,
+            body: "Ping 2",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_110),
+            service: service
+        )
+        XCTAssertTrue(intentMessage.contains("Telegram"), "Expected skip summary mentioning Telegram, got: \(intentMessage)")
+        XCTAssertEqual(try service.coreStore.observationCount(), 0)
+
+        let logs = try service.executionLogs(limit: 5)
+        let firstLog = try XCTUnwrap(logs.first)
+        XCTAssertEqual(firstLog.appLabel, "Telegram")
+        XCTAssertEqual(firstLog.outcome, "skipped")
+
+        // Once the user adds Telegram as a custom app in Notifdex, subsequent alerts capture normally.
+        _ = try service.addCustomApp(name: "Telegram")
+        let capturedMessage = try CaptureNotificationIntent.execute(
+            app: "Telegram",
+            title: "Sam",
+            subtitle: nil,
+            body: "Ping 3",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_120),
+            service: service
+        )
+        XCTAssertTrue(capturedMessage.contains("Captured Telegram"))
+        XCTAssertEqual(try service.coreStore.observationCount(), 1)
+    }
+
+    func testCaptureIntentHandlesPausedCaptureAndDuplicateWithoutThrowing() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        _ = try service.updateSettings { $0.paused = true }
+        let pausedMessage = try CaptureNotificationIntent.execute(
+            app: "X",
+            title: "Notifidex",
+            subtitle: nil,
+            body: "While paused",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_200),
+            service: service
+        )
+        XCTAssertTrue(pausedMessage.lowercased().contains("paused"))
+        XCTAssertEqual(try service.coreStore.observationCount(), 0)
+        XCTAssertEqual(try service.executionLogs(limit: 1).first?.outcome, "skipped")
+
+        _ = try service.updateSettings { $0.paused = false }
+        let firstMessage = try CaptureNotificationIntent.execute(
+            app: "X",
+            title: "Notifidex",
+            subtitle: nil,
+            body: "Active alert",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_210),
+            service: service
+        )
+        let dupMessage = try CaptureNotificationIntent.execute(
+            app: "X",
+            title: "Notifidex",
+            subtitle: nil,
+            body: "Active alert",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_215),
+            service: service
+        )
+        XCTAssertTrue(firstMessage.contains("Captured X"))
+        XCTAssertTrue(dupMessage.lowercased().contains("already captured"))
+        XCTAssertEqual(try service.coreStore.observationCount(), 1)
+        XCTAssertEqual(try service.executionLogs(limit: 1).first?.outcome, "duplicate")
+    }
+
+    func testCaptureIntentHandlesEmptyAndMissingNotificationFieldsGracefully() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        // Default-constructed intent tolerates nil for all parameters.
+        let emptyIntent = CaptureNotificationIntent()
+        XCTAssertNil(emptyIntent.app)
+        XCTAssertNil(emptyIntent.title)
+        XCTAssertNil(emptyIntent.subtitle)
+        XCTAssertNil(emptyIntent.body)
+
+        // Missing (nil) and whitespace-only App fields skip silently and log "(empty)".
+        let nilAppMessage = try CaptureNotificationIntent.execute(
+            app: nil,
+            title: nil,
+            subtitle: nil,
+            body: nil,
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_300),
+            service: service
+        )
+        XCTAssertFalse(nilAppMessage.isEmpty)
+        XCTAssertEqual(try service.coreStore.observationCount(), 0)
+        let nilLog = try XCTUnwrap(try service.executionLogs(limit: 1).first)
+        XCTAssertEqual(nilLog.appLabel, "(empty)")
+        XCTAssertEqual(nilLog.outcome, "skipped")
+
+        let blankAppMessage = try CaptureNotificationIntent.execute(
+            app: " \u{200E}\n ",
+            title: "Ignored title",
+            subtitle: "",
+            body: "",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_310),
+            service: service
+        )
+        XCTAssertFalse(blankAppMessage.isEmpty)
+        XCTAssertEqual(try service.coreStore.observationCount(), 0)
+        let blankLog = try XCTUnwrap(try service.executionLogs(limit: 1).first)
+        XCTAssertEqual(blankLog.appLabel, "(empty)")
+        XCTAssertEqual(blankLog.outcome, "skipped")
+
+        // Enabled app with empty/missing title, subtitle, and body captures cleanly without throwing.
+        let appOnlyMessage = try CaptureNotificationIntent.execute(
+            app: "X",
+            title: nil,
+            subtitle: "",
+            body: "   ",
+            receivedAt: Date(timeIntervalSince1970: 1_765_400_320),
+            service: service
+        )
+        XCTAssertTrue(appOnlyMessage.contains("Captured X"))
+        let saved = try service.notifications()
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved[0].appLabel, "X")
+        XCTAssertEqual(saved[0].title, "")
+        XCTAssertEqual(saved[0].subtitle, "")
+        XCTAssertEqual(saved[0].body, "")
+    }
 }

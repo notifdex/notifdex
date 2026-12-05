@@ -177,14 +177,14 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
 
         let p1 = IncomingNotificationPayload(
-            app: "WeChat",
+            app: "Messages",
             title: "Lin",
             subtitle: "",
             body: "On my way",
             receivedAt: Date(timeIntervalSince1970: 1_764_100_010)
         )
         let p2 = IncomingNotificationPayload(
-            app: "WeChat",
+            app: "Messages",
             title: "Lin",
             subtitle: nil,
             body: "On my way",
@@ -205,7 +205,7 @@ final class NotifdexCaptureTests: XCTestCase {
 
         // Identical text arriving after the 60s sliding window stays a distinct notification.
         let p3 = IncomingNotificationPayload(
-            app: "WeChat",
+            app: "Messages",
             title: "Lin",
             subtitle: nil,
             body: "On my way",
@@ -226,23 +226,23 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
 
         let initial = try service.settings()
-        let xApp = try XCTUnwrap(initial.apps.first(where: { $0.id == "x" }))
-        XCTAssertTrue(xApp.enabled)
-        XCTAssertFalse(initial.isVerified(app: xApp), "Selecting an app must never fabricate Shortcuts verification.")
+        let messagesApp = try XCTUnwrap(initial.apps.first(where: { $0.id == "messages" }))
+        XCTAssertTrue(messagesApp.enabled)
+        XCTAssertFalse(initial.isVerified(app: messagesApp), "Selecting an app must never fabricate Shortcuts verification.")
 
         // Toggling an app must not fabricate verification either.
         let afterToggle = try service.updateSettings { state in
-            if let idx = state.apps.firstIndex(where: { $0.id == "gmail" }) {
+            if let idx = state.apps.firstIndex(where: { $0.id == "mail" }) {
                 state.apps[idx].enabled.toggle()
                 state.apps[idx].enabled.toggle()
             }
         }
-        let gmailApp = try XCTUnwrap(afterToggle.apps.first(where: { $0.id == "gmail" }))
-        XCTAssertFalse(afterToggle.isVerified(app: gmailApp))
+        let mailApp = try XCTUnwrap(afterToggle.apps.first(where: { $0.id == "mail" }))
+        XCTAssertFalse(afterToggle.isVerified(app: mailApp))
 
         // Receiving a Shortcuts payload verifies that app.
         _ = try service.ingest(IncomingNotificationPayload(
-            app: "X",
+            app: "Messages",
             title: "Notifidex",
             body: "test123",
             receivedAt: Date(timeIntervalSince1970: 1_764_100_300),
@@ -250,17 +250,17 @@ final class NotifdexCaptureTests: XCTestCase {
         ))
 
         let afterDelivery = try service.settings()
-        XCTAssertTrue(afterDelivery.isVerified(app: xApp))
-        XCTAssertFalse(afterDelivery.isVerified(app: gmailApp))
+        XCTAssertTrue(afterDelivery.isVerified(app: messagesApp))
+        XCTAssertFalse(afterDelivery.isVerified(app: mailApp))
     }
 
     func testDisabledAppAndPausedCaptureSkipWithoutWritingOrLosingExistingRecords() throws {
         let store = try NotificationStore(databaseURL: dbURL)
         let service = CaptureService(store: store)
 
-        // Capture one X alert first.
+        // Capture one Messages alert first.
         let initialOutcome = try service.ingest(IncomingNotificationPayload(
-            app: "X",
+            app: "Messages",
             title: "Notifidex",
             body: "before pause",
             receivedAt: Date(timeIntervalSince1970: 1_764_100_400)
@@ -269,26 +269,26 @@ final class NotifdexCaptureTests: XCTestCase {
             return XCTFail("Expected initial capture to succeed")
         }
 
-        // Disable X dynamically inside Notifdex.
+        // Disable Messages dynamically inside Notifdex.
         _ = try service.updateSettings { state in
-            if let idx = state.apps.firstIndex(where: { $0.id == "x" }) {
+            if let idx = state.apps.firstIndex(where: { $0.id == "messages" }) {
                 state.apps[idx].enabled = false
             }
         }
 
         let disabledOutcome = try service.ingest(IncomingNotificationPayload(
-            app: "X",
+            app: "Messages",
             title: "Notifidex",
             body: "while disabled",
             receivedAt: Date(timeIntervalSince1970: 1_764_100_500)
         ))
-        XCTAssertEqual(disabledOutcome, .skipped(.appDisabled("X")))
+        XCTAssertEqual(disabledOutcome, .skipped(.appDisabled("Messages")))
         XCTAssertEqual(try service.notifications().count, 1)
 
-        // Global pause skips Gmail too while preserving prior records.
+        // Global pause skips Mail too while preserving prior records.
         _ = try service.updateSettings { $0.paused = true }
         let pausedOutcome = try service.ingest(IncomingNotificationPayload(
-            app: "Gmail",
+            app: "Mail",
             title: "Update",
             body: "while paused",
             receivedAt: Date(timeIntervalSince1970: 1_764_100_600)
@@ -304,7 +304,7 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
 
         let message = try CaptureNotificationIntent.execute(
-            app: "X",
+            app: "Messages",
             title: "Notifidex",
             subtitle: "",
             body: "test123",
@@ -316,7 +316,7 @@ final class NotifdexCaptureTests: XCTestCase {
         let records = try service.notifications()
         XCTAssertEqual(records.count, 1)
         let firstRecord = try XCTUnwrap(records.first)
-        XCTAssertEqual(firstRecord.appLabel, "X")
+        XCTAssertEqual(firstRecord.appLabel, "Messages")
         XCTAssertEqual(firstRecord.title, "Notifidex")
         XCTAssertEqual(firstRecord.subtitle, "")
         XCTAssertEqual(firstRecord.body, "test123")
@@ -326,13 +326,13 @@ final class NotifdexCaptureTests: XCTestCase {
         let logs = try service.executionLogs()
         XCTAssertEqual(logs.count, 1)
         let firstLog = try XCTUnwrap(logs.first)
-        XCTAssertEqual(firstLog.appLabel, "X")
+        XCTAssertEqual(firstLog.appLabel, "Messages")
         XCTAssertEqual(firstLog.outcome, "captured")
 
         let stats = try service.stats()
         XCTAssertEqual(stats.totalCount, 1)
         XCTAssertEqual(stats.lastCapturedAt, 1_764_100_700)
-        XCTAssertEqual(stats.countByApp["X"], 1)
+        XCTAssertEqual(stats.countByApp["Messages"], 1)
     }
 
     // MARK: - Phase 2 Shared NotifdexCore & Hybrid Sync on iOS
@@ -342,7 +342,7 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
 
         _ = try CaptureNotificationIntent.execute(
-            app: "Gmail",
+            app: "Mail",
             title: "Alex",
             subtitle: "Launch",
             body: "Ready for review",
@@ -353,7 +353,7 @@ final class NotifdexCaptureTests: XCTestCase {
         let items = try service.hybridInbox()
         XCTAssertEqual(items.count, 1)
         let entry = try XCTUnwrap(items.first?.primary)
-        XCTAssertEqual(entry.app, "Gmail")
+        XCTAssertEqual(entry.app, "Mail")
         XCTAssertEqual(items.first?.provenanceBadges, ["iPhone"])
 
         // Exercise shared NotifdexCore workflows (flag, save, follow-up, person, note).
@@ -398,7 +398,7 @@ final class NotifdexCaptureTests: XCTestCase {
             for idx in 0..<25 {
                 group.addTask {
                     _ = try CaptureNotificationIntent.execute(
-                        app: idx.isMultiple(of: 2) ? "Gmail" : "X",
+                        app: idx.isMultiple(of: 2) ? "Mail" : "Messages",
                         title: "Burst Sender \(idx)",
                         subtitle: "",
                         body: "Burst body \(idx)",
@@ -426,7 +426,7 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
 
         _ = try CaptureNotificationIntent.execute(
-            app: "Gmail",
+            app: "Mail",
             title: "Promo Bot",
             subtitle: "",
             body: "Flash sale 50% off",
@@ -434,7 +434,7 @@ final class NotifdexCaptureTests: XCTestCase {
             service: service
         )
         _ = try CaptureNotificationIntent.execute(
-            app: "Gmail",
+            app: "Mail",
             title: "Promo Bot",
             subtitle: "",
             body: "Another promo",
@@ -442,7 +442,7 @@ final class NotifdexCaptureTests: XCTestCase {
             service: service
         )
         _ = try CaptureNotificationIntent.execute(
-            app: "X",
+            app: "Messages",
             title: "Alice",
             subtitle: "",
             body: "Real message",
@@ -462,8 +462,8 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(try service.hybridInbox().count, 3)
         XCTAssertEqual(try service.hybridInbox(scope: .hidden(app: nil)).count, 0)
 
-        // Add a title hide rule -> hides both Gmail Promo Bot alerts; removing restores both.
-        let rule = InboxRuleMatch(app: "Gmail", field: .title, text: "Promo Bot")
+        // Add a title hide rule -> hides both Mail Promo Bot alerts; removing restores both.
+        let rule = InboxRuleMatch(app: "Mail", field: .title, text: "Promo Bot")
         XCTAssertTrue(try service.addHideRule(rule))
         XCTAssertEqual(try service.inboxFilters().count, 1)
         XCTAssertEqual(try service.hybridInbox().count, 1)
@@ -480,7 +480,7 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
 
         let outcome = try service.ingest(IncomingNotificationPayload(
-            app: "X",
+            app: "Messages",
             title: "Sam",
             subtitle: "DM",
             body: "Single store test",
@@ -489,12 +489,12 @@ final class NotifdexCaptureTests: XCTestCase {
         guard case .captured(let captured) = outcome else {
             return XCTFail("Expected .captured, got \(outcome)")
         }
-        XCTAssertEqual(captured.appLabel, "X")
+        XCTAssertEqual(captured.appLabel, "Messages")
         XCTAssertEqual(try store.fetchNotifications().count, 0, "New captures must not dual-write to legacy Phase 1 notifications table")
         XCTAssertEqual(try service.coreStore.observationCount(), 1)
         XCTAssertEqual(try service.notifications().count, 1)
         XCTAssertEqual(try service.stats().totalCount, 1)
-        XCTAssertEqual(try service.stats().countByApp["X"], 1)
+        XCTAssertEqual(try service.stats().countByApp["Messages"], 1)
 
         // 2. Existing Phase 1 legacy rows still migrate non-destructively into an empty coreStore on startup.
         let legacyDir = tempDir.appendingPathComponent("legacy-migration", isDirectory: true)
@@ -549,12 +549,12 @@ final class NotifdexCaptureTests: XCTestCase {
         let macCoord = HybridSyncCoordinator(store: macStore, transport: transport)
 
         _ = try iosService.ingest(IncomingNotificationPayload(
-            app: "Gmail", title: "Alerts", subtitle: nil, body: "Daily summary",
+            app: "Mail", title: "Alerts", subtitle: nil, body: "Daily summary",
             receivedAt: Date(timeIntervalSince1970: 1_764_700_000), channel: .iosShortcuts
         ))
 
         // Add an app-level rule on iOS, sync to Mac.
-        let appRule = InboxRuleMatch(app: "Gmail", field: .app, text: "Gmail")
+        let appRule = InboxRuleMatch(app: "Mail", field: .app, text: "Mail")
         XCTAssertTrue(try iosService.addHideRule(appRule))
         XCTAssertTrue(try iosService.hybridInbox().isEmpty)
 
@@ -587,18 +587,18 @@ final class NotifdexCaptureTests: XCTestCase {
         let bigBody = String(repeating: "Large alert payload for iOS storage reclamation. ", count: 40)
         for i in 0..<20 {
             _ = try service.ingest(IncomingNotificationPayload(
-                app: "Gmail", title: "Digest \(i)", subtitle: nil, body: bigBody,
+                app: "Mail", title: "Digest \(i)", subtitle: nil, body: bigBody,
                 receivedAt: Date(timeIntervalSince1970: now - 120 * day + Double(i)),
                 channel: .iosShortcuts
             ))
         }
         _ = try service.ingest(IncomingNotificationPayload(
-            app: "X", title: "Keep Flagged", subtitle: nil, body: "Important old alert",
+            app: "Messages", title: "Keep Flagged", subtitle: nil, body: "Important old alert",
             receivedAt: Date(timeIntervalSince1970: now - 120 * day - 10),
             channel: .iosShortcuts
         ))
         _ = try service.ingest(IncomingNotificationPayload(
-            app: "X", title: "Recent", subtitle: nil, body: "Fresh alert",
+            app: "Messages", title: "Recent", subtitle: nil, body: "Fresh alert",
             receivedAt: Date(timeIntervalSince1970: now - 2 * day),
             channel: .iosShortcuts
         ))
@@ -659,7 +659,7 @@ final class NotifdexCaptureTests: XCTestCase {
 
         do {
             _ = try CaptureNotificationIntent.execute(
-                app: "Gmail",
+                app: "Mail",
                 title: secretTitle,
                 subtitle: secretSubtitle,
                 body: secretBody,
@@ -698,7 +698,7 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(externalDB, "DROP TRIGGER test_fail_capture;", nil, nil, nil), SQLITE_OK)
 
         let firstSuccess = try CaptureNotificationIntent.execute(
-            app: "Gmail",
+            app: "Mail",
             title: secretTitle,
             subtitle: secretSubtitle,
             body: secretBody,
@@ -706,14 +706,14 @@ final class NotifdexCaptureTests: XCTestCase {
             service: service
         )
         let secondRetry = try CaptureNotificationIntent.execute(
-            app: "Gmail",
+            app: "Mail",
             title: secretTitle,
             subtitle: secretSubtitle,
             body: secretBody,
             receivedAt: capturedDate.addingTimeInterval(5),
             service: service
         )
-        XCTAssertTrue(firstSuccess.contains("Captured Gmail"))
+        XCTAssertTrue(firstSuccess.contains("Captured Mail"))
         XCTAssertTrue(secondRetry.lowercased().contains("already captured"))
         XCTAssertEqual(try service.coreStore.observationCount(), 1)
     }
@@ -1079,7 +1079,7 @@ final class NotifdexCaptureTests: XCTestCase {
 
         _ = try service.updateSettings { $0.paused = true }
         let pausedMessage = try CaptureNotificationIntent.execute(
-            app: "X",
+            app: "Messages",
             title: "Notifidex",
             subtitle: nil,
             body: "While paused",
@@ -1092,7 +1092,7 @@ final class NotifdexCaptureTests: XCTestCase {
 
         _ = try service.updateSettings { $0.paused = false }
         let firstMessage = try CaptureNotificationIntent.execute(
-            app: "X",
+            app: "Messages",
             title: "Notifidex",
             subtitle: nil,
             body: "Active alert",
@@ -1100,14 +1100,14 @@ final class NotifdexCaptureTests: XCTestCase {
             service: service
         )
         let dupMessage = try CaptureNotificationIntent.execute(
-            app: "X",
+            app: "Messages",
             title: "Notifidex",
             subtitle: nil,
             body: "Active alert",
             receivedAt: Date(timeIntervalSince1970: 1_765_400_215),
             service: service
         )
-        XCTAssertTrue(firstMessage.contains("Captured X"))
+        XCTAssertTrue(firstMessage.contains("Captured Messages"))
         XCTAssertTrue(dupMessage.lowercased().contains("already captured"))
         XCTAssertEqual(try service.coreStore.observationCount(), 1)
         XCTAssertEqual(try service.executionLogs(limit: 1).first?.outcome, "duplicate")
@@ -1155,19 +1155,138 @@ final class NotifdexCaptureTests: XCTestCase {
 
         // Enabled app with empty/missing title, subtitle, and body captures cleanly without throwing.
         let appOnlyMessage = try CaptureNotificationIntent.execute(
-            app: "X",
+            app: "Messages",
             title: nil,
             subtitle: "",
             body: "   ",
             receivedAt: Date(timeIntervalSince1970: 1_765_400_320),
             service: service
         )
-        XCTAssertTrue(appOnlyMessage.contains("Captured X"))
+        XCTAssertTrue(appOnlyMessage.contains("Captured Messages"))
         let saved = try service.notifications()
         XCTAssertEqual(saved.count, 1)
-        XCTAssertEqual(saved[0].appLabel, "X")
+        XCTAssertEqual(saved[0].appLabel, "Messages")
         XCTAssertEqual(saved[0].title, "")
         XCTAssertEqual(saved[0].subtitle, "")
         XCTAssertEqual(saved[0].body, "")
+    }
+
+    // MARK: - Refs #178 / #179: Fresh-Install Defaults & Skipped-App Prompt in Capture
+
+    func testFreshInstallDefaultsEnableMessagesAndMailOnly() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let settings = try service.settings()
+
+        let enabledIDs = Set(settings.apps.filter(\.enabled).map(\.id))
+        XCTAssertEqual(enabledIDs, ["messages", "mail"])
+        XCTAssertTrue(settings.isAppEnabled("Messages"))
+        XCTAssertTrue(settings.isAppEnabled("Mail"))
+
+        for expectedDisabled in ["gmail", "whatsapp", "slack", "x", "wechat", "discord", "linkedin"] {
+            let app = try XCTUnwrap(settings.apps.first(where: { $0.id == expectedDisabled }), "Missing catalog app \(expectedDisabled)")
+            XCTAssertFalse(app.enabled, "Catalog app \(expectedDisabled) should start disabled on fresh installs")
+        }
+    }
+
+    func testExistingSavedSettingsArePreservedAcrossUpgradeWithoutOverwritingDefaults() throws {
+        // Seed a legacy capture_settings_v1 payload without dismissedSkippedAppLabels,
+        // where the user had X enabled and Messages disabled.
+        _ = try NotificationStore(databaseURL: dbURL)
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        defer { sqlite3_close(rawDB) }
+
+        let legacyJSON = """
+        {"apps":[{"enabled":true,"id":"x","isBuiltIn":true,"labels":["X","Twitter"],"name":"X"},{"enabled":false,"id":"messages","isBuiltIn":true,"labels":["Messages"],"name":"Messages"}],"deviceID":"legacy-iphone-42","paused":false,"sourceID":"legacy-iphone-42:ios_shortcuts","verifiedAppLabels":["X"]}
+        """
+        let sql = "INSERT INTO kv_settings(key, value) VALUES ('capture_settings_v1', '\(legacyJSON)') ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+        XCTAssertEqual(sqlite3_exec(rawDB, sql, nil, nil, nil), SQLITE_OK)
+
+        let reopened = try NotificationStore(databaseURL: dbURL)
+        let settings = try reopened.loadOrCreateSettings(defaultDeviceID: "should-not-overwrite")
+        XCTAssertEqual(settings.deviceID, "legacy-iphone-42")
+        XCTAssertTrue(settings.isAppEnabled("X"))
+        XCTAssertFalse(settings.isAppEnabled("Messages"))
+        XCTAssertTrue(settings.dismissedSkippedAppLabels.isEmpty)
+    }
+
+    func testSkippedAppSuggestionsSurfaceDisabledAndUnconfiguredAppsAndSupportOneTapEnableAndDismiss() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_765_500_000
+
+        // 1. Trigger skipped alerts for a disabled catalog app (Gmail) and an unconfigured app (Telegram).
+        _ = try CaptureNotificationIntent.execute(
+            app: "Gmail", title: "Priya", subtitle: nil, body: "Deck ready",
+            receivedAt: Date(timeIntervalSince1970: baseTime), service: service
+        )
+        _ = try CaptureNotificationIntent.execute(
+            app: "Telegram", title: "Alex", subtitle: nil, body: "Ping 1",
+            receivedAt: Date(timeIntervalSince1970: baseTime + 10), service: service
+        )
+        _ = try CaptureNotificationIntent.execute(
+            app: "Telegram", title: "Alex", subtitle: nil, body: "Ping 2",
+            receivedAt: Date(timeIntervalSince1970: baseTime + 20), service: service
+        )
+        // Also send an empty payload and a globally-paused Messages alert — neither should become an app suggestion.
+        _ = try CaptureNotificationIntent.execute(
+            app: nil, title: nil, subtitle: nil, body: nil,
+            receivedAt: Date(timeIntervalSince1970: baseTime + 30), service: service
+        )
+        _ = try service.updateSettings { $0.paused = true }
+        _ = try CaptureNotificationIntent.execute(
+            app: "Messages", title: "Mom", subtitle: nil, body: "Dinner?",
+            receivedAt: Date(timeIntervalSince1970: baseTime + 40), service: service
+        )
+        _ = try service.updateSettings { $0.paused = false }
+
+        let initialSuggestions = try service.settings().skippedAppSuggestions(from: try service.executionLogs())
+        XCTAssertEqual(initialSuggestions.map(\.appLabel), ["Telegram", "Gmail"])
+        XCTAssertFalse(initialSuggestions[0].isConfiguredInCatalog)
+        XCTAssertEqual(initialSuggestions[0].skippedCount, 2)
+        XCTAssertTrue(initialSuggestions[1].isConfiguredInCatalog)
+        XCTAssertEqual(initialSuggestions[1].existingAppID, "gmail")
+        XCTAssertEqual(initialSuggestions[1].skippedCount, 1)
+
+        // 2. 1-tap Enable on existing catalog app (Gmail) enables in-place without duplicating.
+        let appCountBefore = try service.settings().apps.count
+        _ = try service.enableOrAddApp(named: "Gmail")
+        let afterEnableGmail = try service.settings()
+        XCTAssertEqual(afterEnableGmail.apps.count, appCountBefore)
+        XCTAssertTrue(afterEnableGmail.isAppEnabled("Gmail"))
+        XCTAssertEqual(afterEnableGmail.skippedAppSuggestions(from: try service.executionLogs()).map(\.appLabel), ["Telegram"])
+
+        let gmailCaptured = try CaptureNotificationIntent.execute(
+            app: "Gmail", title: "Priya", subtitle: nil, body: "Follow-up",
+            receivedAt: Date(timeIntervalSince1970: baseTime + 100), service: service
+        )
+        XCTAssertTrue(gmailCaptured.contains("Captured Gmail"))
+
+        // 3. 1-tap Add & Enable on unconfigured app (Telegram) adds it to settings and captures subsequent alerts.
+        _ = try service.enableOrAddApp(named: "Telegram")
+        let afterAddTelegram = try service.settings()
+        XCTAssertEqual(afterAddTelegram.apps.count, appCountBefore + 1)
+        XCTAssertTrue(afterAddTelegram.isAppEnabled("Telegram"))
+        XCTAssertTrue(afterAddTelegram.skippedAppSuggestions(from: try service.executionLogs()).isEmpty)
+
+        let telegramCaptured = try CaptureNotificationIntent.execute(
+            app: "Telegram", title: "Alex", subtitle: nil, body: "Ping 3",
+            receivedAt: Date(timeIntervalSince1970: baseTime + 110), service: service
+        )
+        XCTAssertTrue(telegramCaptured.contains("Captured Telegram"))
+        XCTAssertEqual(try service.coreStore.observationCount(), 2)
+
+        // 4. Dismissing a skipped app persists across store reopen.
+        _ = try CaptureNotificationIntent.execute(
+            app: "Slack", title: "Ops", subtitle: nil, body: "Deploy",
+            receivedAt: Date(timeIntervalSince1970: baseTime + 120), service: service
+        )
+        XCTAssertEqual(try service.settings().skippedAppSuggestions(from: try service.executionLogs()).map(\.appLabel), ["Slack"])
+
+        _ = try service.dismissSkippedAppSuggestion(appLabel: "Slack")
+        let reopened = try NotificationStore(databaseURL: dbURL)
+        let reopenedSettings = try reopened.loadOrCreateSettings()
+        XCTAssertTrue(reopenedSettings.skippedAppSuggestions(from: try reopened.fetchExecutionLogs()).isEmpty)
     }
 }

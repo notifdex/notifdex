@@ -66,6 +66,22 @@ struct CaptureSetupView: View {
                     .padding(.vertical, 6)
                 }
 
+                if !viewModel.skippedAppSuggestions.isEmpty {
+                    Section {
+                        ForEach(viewModel.skippedAppSuggestions) { suggestion in
+                            SkippedAppSuggestionRow(
+                                suggestion: suggestion,
+                                onEnable: { viewModel.enableSkippedApp(suggestion) },
+                                onDismiss: { viewModel.dismissSkippedApp(suggestion) }
+                            )
+                        }
+                    } header: {
+                        Text("Skipped from Shortcuts")
+                    } footer: {
+                        Text("Apple Shortcuts forwarded alerts from these apps, but capture is turned off for them in Notifdex.")
+                    }
+                }
+
                 Section {
                     ForEach(viewModel.settings.apps) { app in
                         CaptureAppRow(
@@ -107,6 +123,50 @@ struct CaptureSetupView: View {
             } message: {
                 Text("Match the App label exposed by your iOS 27 / iPadOS 27 Shortcuts Notification automation.")
             }
+    }
+}
+
+private struct SkippedAppSuggestionRow: View {
+    let suggestion: SkippedAppSuggestion
+    let onEnable: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(NotifdexTheme.color(for: suggestion.appLabel).opacity(0.14))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: NotifdexTheme.symbol(for: suggestion.appLabel))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(NotifdexTheme.color(for: suggestion.appLabel))
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Shortcuts sent alerts from \(suggestion.appLabel)")
+                        .font(.subheadline.weight(.medium))
+                    Text(suggestion.skippedCount == 1 ? "1 alert skipped · Enable capture?" : "\(suggestion.skippedCount) alerts skipped · Enable capture?")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button(suggestion.isConfiguredInCatalog ? "Enable" : "Add & Enable") {
+                    onEnable()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button("Dismiss") {
+                    onDismiss()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

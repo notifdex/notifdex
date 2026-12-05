@@ -151,13 +151,13 @@ struct SettingsView: View {
             Section {
                 Button {
                     viewModel.simulateTestCapture(
-                        app: "X",
-                        title: "Notifidex",
+                        app: "Messages",
+                        title: "Notifdex",
                         subtitle: "",
                         body: "Simulated test alert (\(Int(Date().timeIntervalSince1970) % 10_000))"
                     )
                 } label: {
-                    Label("Simulate X Notification", systemImage: "paperplane.fill")
+                    Label("Simulate Messages Notification", systemImage: "paperplane.fill")
                 }
 
                 Button {

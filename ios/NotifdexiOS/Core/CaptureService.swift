@@ -494,6 +494,52 @@ public final class CaptureService: @unchecked Sendable {
                     isBuiltIn: false
                 )
             )
+            state.dismissedSkippedAppLabels.removeAll {
+                CaptureNormalizer.normalizeAppLabel($0).caseInsensitiveCompare(cleaned) == .orderedSame
+            }
+        }
+    }
+
+    /// Enables a matching catalog/custom app in-place, or adds and enables a new custom app.
+    @discardableResult
+    public func enableOrAddApp(named appLabel: String) throws -> CaptureSettingsState {
+        let cleaned = CaptureNormalizer.normalizeAppLabel(appLabel)
+        guard !cleaned.isEmpty else {
+            throw CaptureStoreError("Enter an app name as shown in Notifications.")
+        }
+        return try updateSettings { state in
+            if let idx = state.apps.firstIndex(where: { $0.matches(appLabel: cleaned) }) {
+                state.apps[idx].enabled = true
+                let matched = state.apps[idx]
+                state.dismissedSkippedAppLabels.removeAll { matched.matches(appLabel: $0) }
+            } else {
+                state.apps.append(
+                    CaptureAppConfig(
+                        id: UUID().uuidString,
+                        name: cleaned,
+                        labels: [cleaned],
+                        enabled: true,
+                        isBuiltIn: false
+                    )
+                )
+                state.dismissedSkippedAppLabels.removeAll {
+                    CaptureNormalizer.normalizeAppLabel($0).caseInsensitiveCompare(cleaned) == .orderedSame
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func dismissSkippedAppSuggestion(appLabel: String) throws -> CaptureSettingsState {
+        let cleaned = CaptureNormalizer.normalizeAppLabel(appLabel)
+        guard !cleaned.isEmpty else {
+            return try settings()
+        }
+        return try updateSettings { state in
+            let canonical = state.appConfig(for: cleaned)?.name ?? cleaned
+            if !state.isSkippedAppDismissed(canonical) {
+                state.dismissedSkippedAppLabels.append(canonical)
+            }
         }
     }
 
@@ -567,7 +613,7 @@ public final class CaptureService: @unchecked Sendable {
     public func seedSampleAlerts(at baseDate: Date = Date()) throws -> Int {
         let samples: [IncomingNotificationPayload] = [
             IncomingNotificationPayload(
-                app: "Gmail",
+                app: "Mail",
                 title: "Priya Nair",
                 subtitle: "Coffee next week?",
                 body: "Are you free Thursday morning to catch up on the launch timeline?",
@@ -576,16 +622,16 @@ public final class CaptureService: @unchecked Sendable {
                 sourceMetadata: ["origin_ui": "onboarding_sample"]
             ),
             IncomingNotificationPayload(
-                app: "X",
+                app: "Messages",
                 title: "Hannah Park",
-                subtitle: "Direct Message",
+                subtitle: nil,
                 body: "Just sent over the notes from our run club—let me know what you think.",
                 receivedAt: baseDate.addingTimeInterval(-300),
                 channel: .manualTest,
                 sourceMetadata: ["origin_ui": "onboarding_sample"]
             ),
             IncomingNotificationPayload(
-                app: "WeChat",
+                app: "Messages",
                 title: "Marco Rossi",
                 subtitle: nil,
                 body: "Tile samples arrived early, I can drop them by at 4 PM.",

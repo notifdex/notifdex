@@ -275,7 +275,7 @@ struct CaptureSetupView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This device only: restores Mail and Messages enabled, disables remaining built-in apps, removes custom apps, and clears dismissed skipped-app suggestions. No captured notifications will be deleted.")
+                Text("This device only: restores Mail and Messages enabled, removes other apps, and clears dismissed skipped-app suggestions. No captured notifications will be deleted.")
             }
     }
 

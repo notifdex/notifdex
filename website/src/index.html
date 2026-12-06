@@ -225,14 +225,14 @@
               <div class="sidebar-spacer" aria-hidden="true"></div>
 
               <div class="sidebar-group sidebar-secondary-group">
-                <button type="button" class="sidebar-btn" role="tab" data-app-view="apps" aria-selected="false">
+                <button type="button" class="sidebar-btn" data-utility-modal="apps" aria-pressed="false">
                   <span class="sidebar-label">
                     <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /><rect x="9" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
                     <span>Apps</span>
                   </span>
                   <span class="sidebar-count">4</span>
                 </button>
-                <button type="button" class="sidebar-btn" role="tab" data-app-view="recovery" aria-selected="false">
+                <button type="button" class="sidebar-btn" data-utility-modal="recovery" aria-pressed="false">
                   <span class="sidebar-label">
                     <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4M3.2 5.2v2.8H6" /></svg>
                     <span>Recovery</span>
@@ -340,13 +340,16 @@
                 </div>
               </div>
 
-              <!-- People (List | Map toggle matching v0.3.0+ macOS) -->
+              <!-- People (matches WorkflowView + PeopleMapView + PersonChannelsView) -->
               <div class="view-panel" data-view-panel="people" role="tabpanel" hidden>
-                <div class="single-pane">
-                  <div class="people-header-bar">
-                    <div>
-                      <h3>People</h3>
-                      <p class="pane-sub">Unified Channels &amp; interactive concentric-ring People Map.</p>
+                <div class="people-shell">
+                  <div class="people-toolbar">
+                    <div class="people-toolbar-left">
+                      <span class="mac-pill-control">
+                        <span id="people-selected-name">Hannah Park</span>
+                        <span aria-hidden="true">&#9662;</span>
+                      </span>
+                      <span class="mac-pill-control">+ New Person</span>
                     </div>
                     <div class="mac-segmented" role="group" aria-label="People view mode">
                       <button type="button" class="mac-seg-btn" data-people-mode="list" aria-pressed="true">List</button>
@@ -354,33 +357,25 @@
                     </div>
                   </div>
 
-                  <div id="people-list-view" class="people-grid">
-                    <div>
-                      <div class="people-person-title">Hannah Park</div>
-                      <p class="pane-sub">Friends, Running club &middot; Messages, WhatsApp, Gmail</p>
-                      <div class="field-label">Shared note</div>
-                      <p class="note-excerpt">
-                        Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
-                      </p>
-                    </div>
-                    <div>
-                      <div class="field-label">Recent timeline</div>
-                      <ul class="hairline-list">
-                        <li>
+                  <div id="people-list-view" class="inbox-split people-split">
+                    <div class="inbox-list-col">
+                      <div class="people-col-header">Recent activity</div>
+                      <ul class="people-activity-list">
+                        <li class="people-activity-row">
                           <div class="alert-row-meta">
                             <span class="alert-source">Messages &middot; iPhone</span>
                             <span class="alert-time">10:14</span>
                           </div>
                           <div class="alert-excerpt">Still good for Thursday? Also found that physical therapist my sister recommended—let me know if you want her number.</div>
                         </li>
-                        <li>
+                        <li class="people-activity-row">
                           <div class="alert-row-meta">
                             <span class="alert-source">WhatsApp &middot; iPhone</span>
                             <span class="alert-time">Tue</span>
                           </div>
                           <div class="alert-excerpt">We’re meeting at Green Lake at 7:30 Saturday morning if your knee is feeling better.</div>
                         </li>
-                        <li>
+                        <li class="people-activity-row">
                           <div class="alert-row-meta">
                             <span class="alert-source">Gmail &middot; iPhone</span>
                             <span class="alert-time">Mon</span>
@@ -389,35 +384,86 @@
                         </li>
                       </ul>
                     </div>
-                  </div>
 
-                  <div id="people-map-view" class="people-map-wrap" hidden>
-                    <div class="people-map-canvas" aria-label="Concentric-ring relationship activity map">
-                      <div class="map-ring map-ring-outer" aria-hidden="true"></div>
-                      <div class="map-ring map-ring-mid" aria-hidden="true"></div>
-                      <div class="map-ring map-ring-inner" aria-hidden="true"></div>
-                      <div class="map-node map-node-you">You</div>
-                      <div class="map-node map-node-a">
-                        <span class="map-dot map-dot-friends" aria-hidden="true"></span>
-                        <span>Hannah Park</span>
+                    <div class="inspector-col">
+                      <div>
+                        <div class="inspector-meta">Inner ring &middot; Pinned</div>
+                        <h3 class="inspector-title">Hannah Park</h3>
+                        <div class="people-ws-pills">
+                          <span class="mini-btn">Friends</span>
+                          <span class="mini-btn">Running club</span>
+                        </div>
                       </div>
-                      <div class="map-node map-node-b">
-                        <span class="map-dot map-dot-home" aria-hidden="true"></span>
-                        <span>Marco Rossi</span>
+                      <div class="people-card-section">
+                        <div class="field-label">Channels</div>
+                        <ul class="channels-list">
+                          <li><strong>Messages</strong> <span>Hannah Park &middot; Auto-match</span></li>
+                          <li><strong>WhatsApp</strong> <span>Hannah Park &middot; Auto-match</span></li>
+                          <li><strong>Gmail</strong> <span>hannah@example.com</span></li>
+                        </ul>
                       </div>
-                      <div class="map-node map-node-c">
-                        <span class="map-dot map-dot-work" aria-hidden="true"></span>
-                        <span>Priya Nair</span>
-                      </div>
-                      <div class="map-node map-node-d">
-                        <span class="map-dot map-dot-community" aria-hidden="true"></span>
-                        <span>Daniel Okafor</span>
+                      <div class="people-card-section">
+                        <div class="field-label">Notes</div>
+                        <p class="note-excerpt">
+                          Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
+                        </p>
                       </div>
                     </div>
-                    <div class="people-map-legend">
-                      <span><strong>Inner ring:</strong> Active this week</span>
-                      <span><strong>Middle ring:</strong> 30-day activity</span>
-                      <span><strong>Outer ring:</strong> Quiet &middot; Pin or override anytime</span>
+                  </div>
+
+                  <div id="people-map-view" class="people-map-layout" hidden>
+                    <div class="people-map-main">
+                      <div class="map-controls-bar">
+                        <div class="map-filter-group" aria-label="Activity filters">
+                          <span class="map-chip is-selected">All</span>
+                          <span class="map-chip">Active</span>
+                          <span class="map-chip">Gone quiet</span>
+                          <span class="map-chip">Pinned</span>
+                          <span class="map-chip">Follow-ups</span>
+                        </div>
+                        <span class="map-window-pill">30d</span>
+                      </div>
+                      <div class="people-map-canvas" aria-label="Concentric-ring relationship activity map">
+                        <div class="map-ring map-ring-outer" aria-hidden="true"></div>
+                        <div class="map-ring map-ring-mid" aria-hidden="true"></div>
+                        <div class="map-ring map-ring-inner" aria-hidden="true"></div>
+                        <div class="map-node map-node-you">You</div>
+                        <button type="button" class="map-node map-node-a is-selected" data-map-person="hannah">
+                          <span class="map-dot map-dot-friends" aria-hidden="true"></span>
+                          <span>Hannah Park</span>
+                        </button>
+                        <button type="button" class="map-node map-node-b" data-map-person="marco">
+                          <span class="map-dot map-dot-home" aria-hidden="true"></span>
+                          <span>Marco Rossi</span>
+                        </button>
+                        <button type="button" class="map-node map-node-c" data-map-person="priya">
+                          <span class="map-dot map-dot-work" aria-hidden="true"></span>
+                          <span>Priya Nair</span>
+                        </button>
+                        <button type="button" class="map-node map-node-d" data-map-person="daniel">
+                          <span class="map-dot map-dot-community" aria-hidden="true"></span>
+                          <span>Daniel Okafor</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="inspector-col people-map-inspector">
+                      <div class="inspector-meta" id="map-detail-ring">Inner ring &middot; Pinned</div>
+                      <h3 class="inspector-title" id="map-detail-name">Hannah Park</h3>
+                      <div class="people-card-section">
+                        <div class="field-label">Relationship activity</div>
+                        <div class="field-value" id="map-detail-activity">12 alerts in 30d &middot; Friends, Running club</div>
+                      </div>
+                      <div class="people-card-section">
+                        <div class="field-label">Channels</div>
+                        <div class="field-value" id="map-detail-channels">Messages, WhatsApp, Gmail</div>
+                      </div>
+                      <div class="people-card-section">
+                        <div class="field-label">Note</div>
+                        <p class="note-excerpt" id="map-detail-note">
+                          Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -526,61 +572,83 @@
                 </div>
               </div>
 
-              <!-- Apps -->
-              <div class="view-panel" data-view-panel="apps" role="tabpanel" hidden>
-                <div class="single-pane">
-                  <h3>Apps</h3>
-                  <p class="pane-sub">Choose which Mac and forwarded iPhone apps Notifdex captures.</p>
-                  <ul class="hairline-list">
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">Messages</span>
-                        <span class="alert-time">Enabled</span>
-                      </div>
-                      <div class="alert-excerpt">Native Mac + forwarded iPhone alerts.</div>
-                    </li>
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">WhatsApp</span>
-                        <span class="alert-time">Enabled</span>
-                      </div>
-                      <div class="alert-excerpt">Forwarded from iPhone &middot; Open in WhatsApp supported.</div>
-                    </li>
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">Gmail &middot; LinkedIn</span>
-                        <span class="alert-time">Enabled</span>
-                      </div>
-                      <div class="alert-excerpt">Forwarded from iPhone &middot; Plus custom apps anytime.</div>
-                    </li>
-                  </ul>
+            </div>
+          </div>
+
+          <!-- Compact glassmorphic UtilityModalOverlay (Apps & Recovery pop-up modals) -->
+          <div id="mac-utility-modal" class="utility-modal-backdrop" hidden>
+            <div class="utility-modal-card" role="dialog" aria-modal="true" aria-labelledby="utility-modal-title">
+              <div class="utility-modal-header">
+                <div class="utility-modal-head-left">
+                  <span id="utility-modal-icon" class="utility-modal-icon-tile" aria-hidden="true"></span>
+                  <div>
+                    <div class="utility-modal-title-row">
+                      <h3 id="utility-modal-title" class="utility-modal-title">Apps</h3>
+                      <span id="utility-modal-badge" class="utility-modal-badge">4 enabled</span>
+                    </div>
+                    <p id="utility-modal-subtitle" class="utility-modal-subtitle">Choose which Mac and forwarded iPhone apps Notifdex captures.</p>
+                  </div>
                 </div>
+                <button type="button" id="utility-modal-close" class="utility-modal-close" aria-label="Close modal">&times;</button>
               </div>
 
-              <!-- Recovery -->
-              <div class="view-panel" data-view-panel="recovery" role="tabpanel" hidden>
-                <div class="single-pane">
-                  <h3>Recovery</h3>
-                  <p class="pane-sub">
-                    Checks Notification Center for alerts you haven’t cleared yet, and notes when your Mac was asleep so you know what might have been missed.
-                  </p>
-                  <ul class="hairline-list">
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">Wake scan completed</span>
-                        <span class="alert-time">08:02</span>
-                      </div>
-                      <div class="alert-excerpt">3 unread notifications recovered from Notification Center.</div>
-                    </li>
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">Time away</span>
-                        <span class="alert-time">00:15 – 08:01</span>
-                      </div>
-                      <div class="alert-excerpt">Mac was asleep. Alerts cleared on your iPhone overnight aren’t visible to macOS.</div>
-                    </li>
-                  </ul>
-                </div>
+              <div id="utility-modal-apps" class="utility-modal-body">
+                <ul class="hairline-list">
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">Messages</div>
+                      <div class="field-label">Native Mac + forwarded iPhone alerts</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">WhatsApp</div>
+                      <div class="field-label">Forwarded from iPhone</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">Gmail</div>
+                      <div class="field-label">Forwarded from iPhone</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">LinkedIn</div>
+                      <div class="field-label">Forwarded from iPhone</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                </ul>
+              </div>
+
+              <div id="utility-modal-recovery" class="utility-modal-body" hidden>
+                <ul class="hairline-list">
+                  <li>
+                    <div class="alert-row-meta">
+                      <span class="alert-source">Wake scan completed</span>
+                      <span class="alert-time">08:02</span>
+                    </div>
+                    <div class="alert-excerpt">3 unread notifications recovered from Notification Center.</div>
+                  </li>
+                  <li>
+                    <div class="alert-row-meta">
+                      <span class="alert-source">Time away</span>
+                      <span class="alert-time">00:15 – 08:01</span>
+                    </div>
+                    <div class="alert-excerpt">Mac was asleep. Alerts cleared on your iPhone overnight aren’t visible to macOS.</div>
+                  </li>
+                  <li>
+                    <div class="alert-row-meta">
+                      <span class="alert-source">iOS &amp; iCloud Sync</span>
+                      <span class="alert-time">Paired</span>
+                    </div>
+                    <div class="alert-excerpt">Private CloudKit sync active &middot; Hidden Mac alerts stay local.</div>
+                  </li>
+                </ul>
               </div>
             </div>
           </div>

@@ -556,6 +556,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 
 /* Unified macOS App Center window (light glass by default) */
 .app-window {
+  position: relative;
   --win-bg: linear-gradient(135deg, #f6f5f2 0%, #efede8 100%);
   --win-orb-a: rgba(250, 245, 235, 0.75);
   --win-orb-b: rgba(210, 207, 201, 0.35);
@@ -760,13 +761,15 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   color: var(--ink);
 }
 
-.sidebar-btn[aria-selected="true"] {
+.sidebar-btn[aria-selected="true"],
+.sidebar-btn[aria-pressed="true"] {
   background: var(--win-selection);
   color: var(--ink);
   font-weight: 500;
 }
 
-.sidebar-btn[aria-selected="true"]::before {
+.sidebar-btn[aria-selected="true"]::before,
+.sidebar-btn[aria-pressed="true"]::before {
   background: var(--win-accent);
 }
 
@@ -1031,17 +1034,42 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   color: var(--ink-secondary);
 }
 
-.people-header-bar {
+/* Authentic macOS People view (List + Map) */
+.people-shell {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
+  flex-direction: column;
+  min-height: 496px;
 }
 
-.people-header-bar .pane-sub {
-  margin-bottom: 0;
+.people-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--win-inspector);
+}
+
+.people-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mac-pill-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-strong);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink);
 }
 
 .mac-segmented {
@@ -1071,24 +1099,133 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   box-shadow: 0 1px 2px rgba(23, 23, 26, 0.08);
 }
 
-.people-person-title {
-  font-family: var(--font-serif);
-  font-size: 1.15rem;
-  color: var(--ink);
-  margin-bottom: 3px;
+.people-split {
+  min-height: 448px;
 }
 
-.people-map-wrap[hidden],
-.people-grid[hidden] {
+.people-split[hidden],
+.people-map-layout[hidden] {
   display: none;
+}
+
+.people-col-header {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.people-activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.people-activity-row {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.people-activity-row:last-child {
+  border-bottom: 0;
+}
+
+.people-ws-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.people-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.channels-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.channels-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 0.79rem;
+  color: var(--ink);
+}
+
+.channels-list li span {
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+}
+
+.people-map-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  min-height: 448px;
+}
+
+.people-map-main {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--hairline);
+}
+
+.map-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.map-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.map-chip {
+  font-size: 0.71rem;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  background: transparent;
+}
+
+.map-chip.is-selected {
+  background: var(--win-selection);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.map-window-pill {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
 }
 
 .people-map-canvas {
   position: relative;
-  height: 268px;
-  border-radius: 10px;
-  border: 1px solid var(--hairline);
-  background: rgba(23, 23, 26, 0.02);
+  flex: 1 1 auto;
+  min-height: 360px;
+  background: rgba(23, 23, 26, 0.015);
   overflow: hidden;
 }
 
@@ -1101,9 +1238,9 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   border: 1px dashed var(--hairline-strong);
 }
 
-.map-ring-inner { width: 108px; height: 108px; }
-.map-ring-mid { width: 192px; height: 192px; }
-.map-ring-outer { width: 276px; height: 276px; }
+.map-ring-inner { width: 112px; height: 112px; }
+.map-ring-mid { width: 204px; height: 204px; }
+.map-ring-outer { width: 296px; height: 296px; }
 
 .map-node {
   position: absolute;
@@ -1111,15 +1248,23 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 9px;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--hairline-strong);
   background: var(--surface-strong);
+  font-family: var(--font-sans);
   font-size: 0.74rem;
   font-weight: 500;
   color: var(--ink);
   box-shadow: 0 2px 8px rgba(23, 23, 26, 0.06);
   white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.map-node.is-selected {
+  border-color: var(--win-accent);
+  box-shadow: 0 0 0 2px var(--win-selection);
 }
 
 .map-node-you {
@@ -1130,11 +1275,12 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   color: #ffffff;
   font-weight: 600;
   padding: 5px 11px;
+  cursor: default;
 }
 
-.map-node-a { left: 32%; top: 31%; }
-.map-node-b { left: 70%; top: 39%; }
-.map-node-c { left: 28%; top: 68%; }
+.map-node-a { left: 31%; top: 32%; }
+.map-node-b { left: 70%; top: 38%; }
+.map-node-c { left: 28%; top: 69%; }
 .map-node-d { left: 73%; top: 75%; }
 
 .map-dot {
@@ -1148,13 +1294,133 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .map-dot-work { background: #d63d2e; }
 .map-dot-community { background: #477ddb; }
 
-.people-map-legend {
+.people-map-inspector {
+  padding: 18px;
+  gap: 14px;
+}
+
+/* Compact glassmorphic UtilityModalOverlay (Apps & Recovery pop-up modals) */
+.utility-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(17, 18, 22, 0.16);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.utility-modal-backdrop[hidden],
+.utility-modal-body[hidden] {
+  display: none;
+}
+
+.utility-modal-card {
+  width: min(460px, 100%);
+  max-height: 410px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  margin-top: 12px;
-  font-size: 0.76rem;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.58);
+  background: rgba(248, 247, 244, 0.88);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  box-shadow:
+    0 24px 60px rgba(17, 18, 22, 0.22),
+    0 2px 10px rgba(17, 18, 22, 0.08);
+  overflow: hidden;
+}
+
+.utility-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.utility-modal-head-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.utility-modal-icon-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(23, 23, 26, 0.05);
+  color: var(--win-accent);
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
+
+.utility-modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.utility-modal-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 1.08rem;
+  color: var(--ink);
+}
+
+.utility-modal-badge {
+  font-size: 0.68rem;
+  font-weight: 500;
   color: var(--ink-secondary);
+  background: rgba(23, 23, 26, 0.06);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.utility-modal-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.74rem;
+  color: var(--ink-secondary);
+}
+
+.utility-modal-close {
+  appearance: none;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--ink-secondary);
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.utility-modal-close:hover {
+  color: var(--ink);
+  border-color: var(--hairline-strong);
+}
+
+.utility-modal-body {
+  padding: 6px 18px 14px;
+  overflow-y: auto;
+}
+
+.modal-app-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .people-grid {
@@ -2617,8 +2883,14 @@ html[data-theme="dark"] .platform-ios {
     display: none;
   }
 
-  .inbox-split {
+  .inbox-split,
+  .people-map-layout {
     grid-template-columns: 1fr;
+  }
+
+  .people-map-main {
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
   }
 
   .inbox-list-col {
@@ -2943,6 +3215,26 @@ html[data-theme="dark"] .ios-stage {
 
 html[data-theme="dark"] .mac-segmented {
   background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-theme="dark"] .utility-modal-backdrop {
+  background: rgba(0, 0, 0, 0.36);
+}
+
+html[data-theme="dark"] .utility-modal-card {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(26, 27, 34, 0.88);
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.56);
+}
+
+html[data-theme="dark"] .utility-modal-icon-tile {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-theme="dark"] .utility-modal-badge,
+html[data-theme="dark"] .utility-modal-close {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 html[data-theme="dark"] .ios-device {

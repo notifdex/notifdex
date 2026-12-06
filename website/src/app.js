@@ -593,7 +593,7 @@
     });
   }
 
-  // macOS People List | Map toggle
+  // macOS People List | Map toggle & interactive Map node selection
   const peopleModeButtons = Array.from(document.querySelectorAll("[data-people-mode]"));
   const peopleListView = document.getElementById("people-list-view");
   const peopleMapView = document.getElementById("people-map-view");
@@ -605,6 +605,116 @@
       for (const other of peopleModeButtons) {
         other.setAttribute("aria-pressed", String(other === btn));
       }
+    });
+  }
+
+  const mapPeople = {
+    hannah: {
+      name: "Hannah Park",
+      ring: "Inner ring · Pinned",
+      activity: "12 alerts in 30d · Friends, Running club",
+      channels: "Messages, WhatsApp, Gmail",
+      note: "Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.",
+    },
+    marco: {
+      name: "Marco Rossi",
+      ring: "Inner ring · Active",
+      activity: "7 alerts in 30d · Home",
+      channels: "WhatsApp, Messages",
+      note: "Bringing warm limestone kitchen tile samples around 4 PM today.",
+    },
+    priya: {
+      name: "Priya Nair",
+      ring: "Middle ring · Follow-up due",
+      activity: "4 alerts in 30d · Work",
+      channels: "Gmail, Slack",
+      note: "Connected her with Sam; follow up Friday at 10 AM to set up coffee next week.",
+    },
+    daniel: {
+      name: "Daniel Okafor",
+      ring: "Outer ring · Quiet",
+      activity: "1 alert in 30d · Community",
+      channels: "LinkedIn",
+      note: "Met after last week’s talk—offered coffee next time in Seattle.",
+    },
+  };
+
+  const mapPersonButtons = Array.from(document.querySelectorAll("[data-map-person]"));
+  for (const btn of mapPersonButtons) {
+    btn.addEventListener("click", () => {
+      const person = mapPeople[btn.dataset.mapPerson || "hannah"];
+      if (!person) return;
+      for (const other of mapPersonButtons) {
+        other.classList.toggle("is-selected", other === btn);
+      }
+      const fields = {
+        "map-detail-ring": person.ring,
+        "map-detail-name": person.name,
+        "map-detail-activity": person.activity,
+        "map-detail-channels": person.channels,
+        "map-detail-note": person.note,
+      };
+      for (const [id, text] of Object.entries(fields)) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+      }
+    });
+  }
+
+  // macOS compact glassmorphic UtilityModalOverlay (Apps & Recovery pop-up modals)
+  const utilityModalButtons = Array.from(document.querySelectorAll("[data-utility-modal]"));
+  const utilityModal = document.getElementById("mac-utility-modal");
+  const utilityModalClose = document.getElementById("utility-modal-close");
+  const utilityModalIcon = document.getElementById("utility-modal-icon");
+  const utilityModalTitle = document.getElementById("utility-modal-title");
+  const utilityModalBadge = document.getElementById("utility-modal-badge");
+  const utilityModalSubtitle = document.getElementById("utility-modal-subtitle");
+  const utilityModalApps = document.getElementById("utility-modal-apps");
+  const utilityModalRecovery = document.getElementById("utility-modal-recovery");
+  let activeUtilityModal = null;
+
+  function setUtilityModal(kind) {
+    activeUtilityModal = activeUtilityModal === kind ? null : kind;
+    if (utilityModal) utilityModal.hidden = !activeUtilityModal;
+    for (const btn of utilityModalButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.utilityModal === activeUtilityModal));
+    }
+    if (!activeUtilityModal) return;
+
+    const isApps = activeUtilityModal === "apps";
+    if (utilityModalIcon) utilityModalIcon.textContent = isApps ? "⊞" : "↻";
+    if (utilityModalTitle) utilityModalTitle.textContent = isApps ? "Apps" : "Recovery";
+    if (utilityModalBadge) {
+      utilityModalBadge.textContent = isApps ? "4 enabled" : "Paired";
+    }
+    if (utilityModalSubtitle) {
+      utilityModalSubtitle.textContent = isApps
+        ? "Choose which Mac and forwarded iPhone apps Notifdex captures."
+        : "Notification Center wake scans, sleep coverage gaps, and iCloud Sync.";
+    }
+    if (utilityModalApps) utilityModalApps.hidden = !isApps;
+    if (utilityModalRecovery) utilityModalRecovery.hidden = isApps;
+  }
+
+  for (const btn of utilityModalButtons) {
+    btn.addEventListener("click", () => {
+      setUtilityModal(btn.dataset.utilityModal || "apps");
+    });
+  }
+
+  for (const btn of navButtons) {
+    btn.addEventListener("click", () => {
+      if (activeUtilityModal) setUtilityModal(null);
+    });
+  }
+
+  if (utilityModalClose) {
+    utilityModalClose.addEventListener("click", () => setUtilityModal(null));
+  }
+
+  if (utilityModal) {
+    utilityModal.addEventListener("click", (ev) => {
+      if (ev.target === utilityModal) setUtilityModal(null);
     });
   }
 

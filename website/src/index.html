@@ -95,12 +95,18 @@
     <section id="preview" class="plate-section" aria-label="Interactive App Center preview">
       <div class="container">
         <div class="plate-header">
-          <div>
-            <p class="plate-label">Interactive preview</p>
-            <p class="plate-note">Sample data only—nothing here touches your Mac.</p>
+          <div class="plate-title-group">
+            <div class="plate-title-row">
+              <p class="plate-label">Interactive preview</p>
+              <div class="preview-platform-group" role="group" aria-label="Preview platform">
+                <button type="button" class="preview-platform-btn" data-preview-platform="macos" aria-pressed="true">Mac</button>
+                <button type="button" class="preview-platform-btn" data-preview-platform="ios" aria-pressed="false">iPhone</button>
+              </div>
+            </div>
+            <p class="plate-note">Sample data only—nothing here touches your devices.</p>
           </div>
 
-          <div class="atelier-bar">
+          <div id="preview-mac-controls" class="atelier-bar">
             <span class="atelier-caption">Theme</span>
             <div class="swatch-group" role="group" aria-label="Window theme">
               <button type="button" class="swatch-btn" data-pigment-choice="mineral" aria-pressed="true">
@@ -128,6 +134,12 @@
                 <span>Nocturne</span>
               </button>
             </div>
+          </div>
+
+          <div id="preview-ios-controls" class="ios-preview-meta" hidden>
+            <span class="platform-pill platform-ios">iOS 27</span>
+            <span class="ios-preview-meta-text">Active via Apple Shortcuts</span>
+            <a class="action-link" href="/ios-setup">Setup guide &rarr;</a>
           </div>
         </div>
 
@@ -234,26 +246,26 @@
                   <h3>Today</h3>
                   <p class="pane-sub">Reminders you attached to notifications, sorted by when they’re due.</p>
                   <ul class="hairline-list">
-                    <li class="followup-row">
+                    <li class="followup-row" data-followup-id="f1">
                       <div>
                         <div class="followup-title alert-sender">Reply to Hannah Park about Thursday and ask for the PT’s name</div>
                         <div class="field-label">Thursday, 12:00 PM &middot; Messages &middot; Friends</div>
                       </div>
-                      <button type="button" class="followup-toggle" data-toggle-followup aria-pressed="false">Done</button>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f1" aria-pressed="false">Done</button>
                     </li>
-                    <li class="followup-row">
+                    <li class="followup-row" data-followup-id="f2">
                       <div>
                         <div class="followup-title alert-sender">Confirm 4 PM tile sample drop-off with Marco Rossi</div>
                         <div class="field-label">Today, 3:00 PM &middot; WhatsApp &middot; Home</div>
                       </div>
-                      <button type="button" class="followup-toggle" data-toggle-followup aria-pressed="false">Done</button>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f2" aria-pressed="false">Done</button>
                     </li>
-                    <li class="followup-row">
+                    <li class="followup-row" data-followup-id="f3">
                       <div>
                         <div class="followup-title alert-sender">Send Priya Nair a note to set up coffee next week</div>
                         <div class="field-label">Friday, 10:00 AM &middot; Gmail &middot; Work</div>
                       </div>
-                      <button type="button" class="followup-toggle" data-toggle-followup aria-pressed="false">Done</button>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f3" aria-pressed="false">Done</button>
                     </li>
                   </ul>
                 </div>
@@ -325,6 +337,193 @@
                     </li>
                   </ul>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="demo-ios-stage" class="ios-stage" hidden>
+          <div class="ios-stage-grid">
+            <div class="ios-device" aria-label="Interactive Notifdex for iPhone preview">
+              <div class="ios-statusbar" aria-hidden="true">
+                <span class="ios-status-time">9:41</span>
+                <span class="ios-dynamic-island"></span>
+                <span class="ios-status-signal">5G &middot; 100%</span>
+              </div>
+
+              <div class="ios-screen">
+                <!-- iOS Inbox -->
+                <div class="ios-panel" data-ios-panel="inbox" role="tabpanel">
+                  <div id="ios-inbox-list-view">
+                    <div class="ios-nav-header">
+                      <span class="ios-nav-title">Inbox</span>
+                      <span class="ios-sync-badge"><span class="status-dot" aria-hidden="true"></span>Synced</span>
+                    </div>
+                    <div class="ios-filter-row" role="group" aria-label="Filter iPhone inbox">
+                      <button type="button" class="ios-filter-pill" data-ios-filter="all" aria-pressed="true">All</button>
+                      <button type="button" class="ios-filter-pill" data-ios-filter="unread" aria-pressed="false">Unread</button>
+                      <button type="button" class="ios-filter-pill" data-ios-filter="flagged" aria-pressed="false">Flagged</button>
+                    </div>
+                    <div id="demo-ios-alert-list" class="ios-alert-list"></div>
+                  </div>
+
+                  <div id="ios-inbox-detail-view" class="ios-detail-view" hidden>
+                    <button type="button" id="ios-detail-back" class="ios-back-btn">&lsaquo; Inbox</button>
+                    <div id="ios-detail-meta" class="ios-detail-meta"></div>
+                    <h3 id="ios-detail-title" class="ios-detail-title"></h3>
+                    <p id="ios-detail-body" class="ios-detail-body"></p>
+                    <div class="ios-detail-card">
+                      <div class="ios-detail-row">
+                        <span class="field-label">Person</span>
+                        <span id="ios-detail-person" class="field-value"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="field-label">Workspace</span>
+                        <span id="ios-detail-workspace" class="field-value"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="field-label">Follow-up</span>
+                        <span id="ios-detail-followup" class="field-value"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="field-label">Capture</span>
+                        <span class="field-value">iPhone &middot; Shortcuts</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- iOS Today -->
+                <div class="ios-panel" data-ios-panel="today" role="tabpanel" hidden>
+                  <div class="ios-nav-header">
+                    <span class="ios-nav-title">Today</span>
+                    <span class="ios-nav-sub">3 due</span>
+                  </div>
+                  <ul class="ios-simple-list">
+                    <li class="followup-row ios-followup-row" data-followup-id="f1">
+                      <div>
+                        <div class="followup-title ios-row-title">Reply to Hannah Park about Thursday</div>
+                        <div class="ios-row-sub">Thu 12:00 PM &middot; Messages &middot; Friends</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f1" aria-pressed="false">Done</button>
+                    </li>
+                    <li class="followup-row ios-followup-row" data-followup-id="f2">
+                      <div>
+                        <div class="followup-title ios-row-title">Confirm 4 PM tile drop-off with Marco</div>
+                        <div class="ios-row-sub">Today 3:00 PM &middot; WhatsApp &middot; Home</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f2" aria-pressed="false">Done</button>
+                    </li>
+                    <li class="followup-row ios-followup-row" data-followup-id="f3">
+                      <div>
+                        <div class="followup-title ios-row-title">Send Priya Nair a note for coffee</div>
+                        <div class="ios-row-sub">Fri 10:00 AM &middot; Gmail &middot; Work</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f3" aria-pressed="false">Done</button>
+                    </li>
+                  </ul>
+                </div>
+
+                <!-- iOS People -->
+                <div class="ios-panel" data-ios-panel="people" role="tabpanel" hidden>
+                  <div class="ios-nav-header">
+                    <span class="ios-nav-title">People</span>
+                    <span class="ios-nav-sub">4 contacts</span>
+                  </div>
+                  <div class="ios-profile-card">
+                    <div class="ios-profile-name">Hannah Park</div>
+                    <div class="ios-row-sub">Friends, Running club</div>
+                    <p class="ios-profile-note">
+                      Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
+                    </p>
+                  </div>
+                  <ul class="ios-simple-list">
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Marco Rossi</div>
+                      <div class="ios-row-sub">Home &middot; WhatsApp &middot; Today 09:48</div>
+                    </li>
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Priya Nair</div>
+                      <div class="ios-row-sub">Work &middot; Gmail &middot; Yesterday</div>
+                    </li>
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Daniel Okafor</div>
+                      <div class="ios-row-sub">Community &middot; LinkedIn &middot; Yesterday</div>
+                    </li>
+                  </ul>
+                </div>
+
+                <!-- iOS Notes -->
+                <div class="ios-panel" data-ios-panel="notes" role="tabpanel" hidden>
+                  <div class="ios-nav-header">
+                    <span class="ios-nav-title">Notes</span>
+                    <span class="ios-nav-sub">Synced</span>
+                  </div>
+                  <ul class="ios-simple-list">
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Hannah Park</div>
+                      <div class="ios-row-sub">People note &middot; Updated today</div>
+                      <div class="ios-row-excerpt">Training for the half marathon in May. Ask for her sister’s PT in Ballard on Thursday.</div>
+                    </li>
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Kitchen remodel</div>
+                      <div class="ios-row-sub">Personal &middot; Home</div>
+                      <div class="ios-row-excerpt">Marco bringing warm limestone tile samples at 4 PM today.</div>
+                    </li>
+                  </ul>
+                </div>
+
+                <!-- iOS Setup -->
+                <div class="ios-panel" data-ios-panel="setup" role="tabpanel" hidden>
+                  <div class="ios-nav-header">
+                    <span class="ios-nav-title">Setup</span>
+                    <span class="ios-nav-sub">Capture</span>
+                  </div>
+                  <div class="ios-detail-card">
+                    <div class="ios-detail-row">
+                      <span class="ios-row-title">Messages</span>
+                      <span class="ios-status-pill">Active via Shortcuts</span>
+                    </div>
+                    <div class="ios-detail-row">
+                      <span class="ios-row-title">Mail</span>
+                      <span class="ios-status-pill">Active via Shortcuts</span>
+                    </div>
+                    <div class="ios-detail-row">
+                      <span class="ios-row-title">iCloud Sync</span>
+                      <span class="ios-row-sub">Up to date</span>
+                    </div>
+                  </div>
+                  <p class="ios-setup-hint">
+                    Mail and Messages start enabled out of the box—add any other app in Shortcuts and enable it in one tap.
+                  </p>
+                </div>
+              </div>
+
+              <nav class="ios-tabbar" role="tablist" aria-label="iPhone app tabs">
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="inbox" aria-selected="true">Inbox</button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="today" aria-selected="false">Today</button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="people" aria-selected="false">People</button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="notes" aria-selected="false">Notes</button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="setup" aria-selected="false">Setup</button>
+              </nav>
+              <div class="ios-home-indicator" aria-hidden="true"></div>
+            </div>
+
+            <div class="ios-stage-aside">
+              <p class="ios-stage-eyebrow">Notifdex for iPhone &amp; iPad</p>
+              <h3>Same inbox, synced privately in your pocket.</h3>
+              <p class="ios-stage-lead">
+                Tap any alert to inspect details, switch tabs below, or check off a follow-up in
+                <strong>Today</strong> and flip back to <strong>Mac</strong>—both views stay in sync.
+              </p>
+              <ul class="ios-stage-points">
+                <li><strong>Direct on-device capture:</strong> Runs through a one-time Apple Shortcuts Notification automation on iOS 27 / iPadOS 27—even while your Mac is asleep.</li>
+                <li><strong>Standalone or paired:</strong> Works completely offline in local SQLite, or pairs with macOS over your own Apple iCloud Private Database.</li>
+                <li><strong>Clean defaults:</strong> Starts with Mail and Messages enabled, plus 1-tap onboarding for any extra app you forward.</li>
+              </ul>
+              <div class="ios-stage-actions">
+                <a class="action-primary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>
+                <a class="action-secondary" href="/ios-setup">Interactive iOS setup guide &rarr;</a>
               </div>
             </div>
           </div>

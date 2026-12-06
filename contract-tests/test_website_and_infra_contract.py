@@ -52,6 +52,8 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn("Requires iOS 27 / iPadOS 27 or later", index_html)
         self.assertIn('id="ios-setup"', index_html)
         self.assertIn('href="/ios-setup"', index_html)
+        self.assertIn('id="demo-ios-stage"', index_html)
+        self.assertIn('data-preview-platform="ios"', index_html)
         self.assertNotIn('id="ios-walkthrough-video"', index_html)
         self.assertIn('href="/privacy.html"', index_html)
         self.assertIn('href="mailto:support@notifdex.com"', index_html)

@@ -122,6 +122,8 @@ if (failures.length === 0) {
 
   // iOS 27 walkthrough video embed & poster live on dedicated /ios-setup page (#176, #195)
   assert(!indexHtml.includes('id="ios-walkthrough-video"'), "index.html should keep the homepage lightweight and link to /ios-setup instead of embedding #ios-walkthrough-video");
+  assert(indexHtml.includes('id="demo-ios-stage"'), "index.html missing #demo-ios-stage interactive iPhone preview");
+  assert(indexHtml.includes('data-preview-platform="ios"'), "index.html missing iPhone preview switcher button");
   assert(iosSetupHtml.includes('id="ios-walkthrough-video"'), "ios-setup.html missing #ios-walkthrough-video element");
   assert(iosSetupHtml.includes('src="/ios-setup-walkthrough.mp4"'), "ios-setup.html missing /ios-setup-walkthrough.mp4 source");
   assert(iosSetupHtml.includes('poster="/ios-setup-poster.jpg"'), "ios-setup.html missing /ios-setup-poster.jpg poster");

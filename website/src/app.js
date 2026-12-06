@@ -533,10 +533,35 @@
   renderList();
   renderInspector(sampleAlerts[0]);
 
-  // Today follow-up toggles
+  // Today follow-up toggles (synced across Mac and iPhone previews)
+  const completedFollowups = new Set();
   const toggleButtons = Array.from(document.querySelectorAll("[data-toggle-followup]"));
+
+  function syncFollowupState(id) {
+    const isDone = completedFollowups.has(id);
+    const matchingRows = Array.from(document.querySelectorAll(`.followup-row[data-followup-id="${id}"]`));
+    for (const row of matchingRows) {
+      row.classList.toggle("is-done", isDone);
+      const btn = row.querySelector("[data-toggle-followup]");
+      if (btn) {
+        btn.textContent = isDone ? "Reopen" : "Done";
+        btn.setAttribute("aria-pressed", String(isDone));
+      }
+    }
+  }
+
   for (const btn of toggleButtons) {
     btn.addEventListener("click", () => {
+      const id = btn.dataset.toggleFollowup;
+      if (id) {
+        if (completedFollowups.has(id)) {
+          completedFollowups.delete(id);
+        } else {
+          completedFollowups.add(id);
+        }
+        syncFollowupState(id);
+        return;
+      }
       const row = btn.closest(".followup-row");
       if (!row) return;
       const done = row.classList.toggle("is-done");
@@ -544,6 +569,143 @@
       btn.setAttribute("aria-pressed", String(done));
     });
   }
+
+  // Mac / iPhone interactive preview switcher
+  const previewPlatformButtons = Array.from(document.querySelectorAll("[data-preview-platform]"));
+  const iosStage = document.getElementById("demo-ios-stage");
+  const macControls = document.getElementById("preview-mac-controls");
+  const iosControls = document.getElementById("preview-ios-controls");
+
+  function setPreviewPlatform(platform) {
+    const isIos = platform === "ios";
+    if (appWindow) appWindow.hidden = isIos;
+    if (iosStage) iosStage.hidden = !isIos;
+    if (macControls) macControls.hidden = isIos;
+    if (iosControls) iosControls.hidden = !isIos;
+    for (const btn of previewPlatformButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.previewPlatform === platform));
+    }
+  }
+
+  for (const btn of previewPlatformButtons) {
+    btn.addEventListener("click", () => {
+      setPreviewPlatform(btn.dataset.previewPlatform || "macos");
+    });
+  }
+
+  // iPhone interactive preview: tabs, inbox list, filter, and detail drill-in
+  const iosTabButtons = Array.from(document.querySelectorAll("[data-ios-tab]"));
+  const iosPanels = Array.from(document.querySelectorAll("[data-ios-panel]"));
+  const iosAlertListEl = document.getElementById("demo-ios-alert-list");
+  const iosInboxListView = document.getElementById("ios-inbox-list-view");
+  const iosInboxDetailView = document.getElementById("ios-inbox-detail-view");
+  const iosDetailBackBtn = document.getElementById("ios-detail-back");
+  const iosFilterButtons = Array.from(document.querySelectorAll("[data-ios-filter]"));
+  let iosActiveFilter = "all";
+
+  function openIosDetail(alert) {
+    const fields = {
+      "ios-detail-meta": `${alert.app} · ${alert.time} · iPhone`,
+      "ios-detail-title": alert.title,
+      "ios-detail-body": alert.body,
+      "ios-detail-person": alert.person,
+      "ios-detail-workspace": alert.workspace,
+      "ios-detail-followup": alert.followup,
+    };
+    for (const [id, text] of Object.entries(fields)) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+    if (iosInboxListView) iosInboxListView.hidden = true;
+    if (iosInboxDetailView) iosInboxDetailView.hidden = false;
+  }
+
+  function closeIosDetail() {
+    if (iosInboxDetailView) iosInboxDetailView.hidden = true;
+    if (iosInboxListView) iosInboxListView.hidden = false;
+  }
+
+  function renderIosList() {
+    if (!iosAlertListEl) return;
+    const items = sampleAlerts.filter((item) => {
+      if (iosActiveFilter === "unread") return item.unread;
+      if (iosActiveFilter === "flagged") return item.flagged;
+      return true;
+    });
+
+    iosAlertListEl.textContent = "";
+    for (const item of items) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "ios-alert-card";
+
+      const meta = document.createElement("div");
+      meta.className = "alert-row-meta";
+
+      const src = document.createElement("span");
+      src.className = "alert-source";
+      if (item.unread) {
+        const dot = document.createElement("span");
+        dot.className = "unread-dot";
+        dot.setAttribute("aria-hidden", "true");
+        src.appendChild(dot);
+      }
+      src.appendChild(document.createTextNode(item.app));
+
+      const time = document.createElement("span");
+      time.className = "alert-time";
+      time.textContent = item.time;
+
+      meta.appendChild(src);
+      meta.appendChild(time);
+
+      const sender = document.createElement("div");
+      sender.className = "alert-sender";
+      sender.textContent = item.sender;
+
+      const excerpt = document.createElement("div");
+      excerpt.className = "alert-excerpt";
+      excerpt.textContent = item.body;
+
+      card.appendChild(meta);
+      card.appendChild(sender);
+      card.appendChild(excerpt);
+
+      card.addEventListener("click", () => openIosDetail(item));
+      iosAlertListEl.appendChild(card);
+    }
+  }
+
+  for (const btn of iosTabButtons) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.iosTab;
+      for (const other of iosTabButtons) {
+        other.setAttribute("aria-selected", String(other === btn));
+      }
+      for (const panel of iosPanels) {
+        panel.hidden = panel.dataset.iosPanel !== target;
+      }
+      if (target === "inbox") {
+        closeIosDetail();
+      }
+    });
+  }
+
+  for (const btn of iosFilterButtons) {
+    btn.addEventListener("click", () => {
+      iosActiveFilter = btn.dataset.iosFilter || "all";
+      for (const other of iosFilterButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      renderIosList();
+    });
+  }
+
+  if (iosDetailBackBtn) {
+    iosDetailBackBtn.addEventListener("click", closeIosDetail);
+  }
+
+  renderIosList();
 
   // Copy install command
   const copyBtn = document.getElementById("copy-install-btn");

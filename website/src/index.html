@@ -151,35 +151,84 @@
                 <span class="tl tl-min"></span>
                 <span class="tl tl-max"></span>
               </div>
+              <span class="window-chrome-icon" aria-hidden="true" title="Toggle sidebar">
+                <svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
+              </span>
               <span class="window-name">
                 <img src="/app-icon.png" alt="" width="17" height="17" />
                 <span>Notifdex</span>
               </span>
             </div>
-            <div class="window-status">
-              <span class="status-dot" aria-hidden="true"></span>
-              <span>Collecting</span>
+            <div class="window-right">
+              <span class="window-search-pill" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="11" height="11"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.3" /><line x1="10.4" y1="10.4" x2="13.8" y2="13.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+                <span>Search alerts…</span>
+              </span>
+              <span class="window-chrome-icon" aria-hidden="true" title="Toggle inspector">
+                <svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="10.5" y1="2.5" x2="10.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
+              </span>
             </div>
           </div>
 
           <div class="window-shell">
             <aside class="window-sidebar" role="tablist" aria-label="App Center views">
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="inbox" aria-selected="true">
-                <span>Inbox</span>
-                <span class="sidebar-count">4</span>
-              </button>
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="today" aria-selected="false">
-                <span>Today</span>
-                <span class="sidebar-count">3</span>
-              </button>
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="people" aria-selected="false">
-                <span>People</span>
-                <span class="sidebar-count">4</span>
-              </button>
-              <div class="sidebar-rule" aria-hidden="true"></div>
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="recovery" aria-selected="false">
-                <span>Recovery</span>
-              </button>
+              <div class="sidebar-group">
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="inbox" aria-selected="true">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M2.2 9.5 3.6 3.5h8.8l1.4 6v3H2.2v-3Zm0 0h3.5l1 1.6h2.6l1-1.6h3.5" /></svg>
+                    <span>Inbox</span>
+                  </span>
+                  <span class="sidebar-count">4</span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="today" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.25" /><line x1="2" y1="6.5" x2="14" y2="6.5" stroke="currentColor" stroke-width="1.1" /><line x1="5.2" y1="1.6" x2="5.2" y2="4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><line x1="10.8" y1="1.6" x2="10.8" y2="4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
+                    <span>Today</span>
+                  </span>
+                  <span class="sidebar-count">3</span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="people" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="6.2" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.25" /><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" d="M2.2 13c.5-2 2-3.2 4-3.2s3.5 1.2 4 3.2" /><circle cx="11.2" cy="6.2" r="1.6" fill="none" stroke="currentColor" stroke-width="1.15" /><path fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" d="M11 9.8c1.4.2 2.4 1.1 2.8 2.6" /></svg>
+                    <span>People</span>
+                  </span>
+                  <span class="sidebar-count">4</span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="notes" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="3" y="2" width="10" height="12" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="5.3" y1="5.5" x2="10.7" y2="5.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /><line x1="5.3" y1="8.2" x2="10.7" y2="8.2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /><line x1="5.3" y1="10.8" x2="8.6" y2="10.8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /></svg>
+                    <span>Notes</span>
+                  </span>
+                </button>
+              </div>
+
+              <div class="sidebar-spacer" aria-hidden="true"></div>
+
+              <div class="sidebar-group sidebar-secondary-group">
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="flagged" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M3.5 2.5v11M3.5 3h8.2l-1.6 2.8 1.6 2.8H3.5" /></svg>
+                    <span>Flagged</span>
+                  </span>
+                  <span class="sidebar-count">2</span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="recovery" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4M3.2 5.2v2.8H6" /></svg>
+                    <span>Recovery</span>
+                  </span>
+                </button>
+              </div>
+
+              <div class="sidebar-footer" aria-label="Collection status">
+                <span class="sidebar-live">
+                  <span class="status-dot" aria-hidden="true"></span>
+                  <span>Live &middot; 4</span>
+                </span>
+                <span class="sidebar-sliders" aria-hidden="true" title="Appearance Studio">
+                  <svg viewBox="0 0 16 16" width="13" height="13"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /><circle cx="6" cy="4.5" r="1.4" fill="currentColor" /><line x1="2.5" y1="8" x2="13.5" y2="8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /><circle cx="10.5" cy="8" r="1.4" fill="currentColor" /><line x1="2.5" y1="11.5" x2="13.5" y2="11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /><circle cx="7.5" cy="11.5" r="1.4" fill="currentColor" /></svg>
+                </span>
+              </div>
             </aside>
 
             <div class="window-main">
@@ -271,13 +320,24 @@
                 </div>
               </div>
 
-              <!-- People -->
+              <!-- People (List | Map toggle matching v0.3.0+ macOS) -->
               <div class="view-panel" data-view-panel="people" role="tabpanel" hidden>
                 <div class="single-pane">
-                  <div class="people-grid">
+                  <div class="people-header-bar">
                     <div>
-                      <h3>Hannah Park</h3>
-                      <p class="pane-sub">Friends, Running club &middot; Connected across Messages, WhatsApp, and Gmail.</p>
+                      <h3>People</h3>
+                      <p class="pane-sub">Unified Channels &amp; interactive concentric-ring People Map.</p>
+                    </div>
+                    <div class="mac-segmented" role="group" aria-label="People view mode">
+                      <button type="button" class="mac-seg-btn" data-people-mode="list" aria-pressed="true">List</button>
+                      <button type="button" class="mac-seg-btn" data-people-mode="map" aria-pressed="false">Map</button>
+                    </div>
+                  </div>
+
+                  <div id="people-list-view" class="people-grid">
+                    <div>
+                      <div class="people-person-title">Hannah Park</div>
+                      <p class="pane-sub">Friends, Running club &middot; Messages, WhatsApp, Gmail</p>
                       <div class="field-label">Shared note</div>
                       <p class="note-excerpt">
                         Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
@@ -310,6 +370,86 @@
                       </ul>
                     </div>
                   </div>
+
+                  <div id="people-map-view" class="people-map-wrap" hidden>
+                    <div class="people-map-canvas" aria-label="Concentric-ring relationship activity map">
+                      <div class="map-ring map-ring-outer" aria-hidden="true"></div>
+                      <div class="map-ring map-ring-mid" aria-hidden="true"></div>
+                      <div class="map-ring map-ring-inner" aria-hidden="true"></div>
+                      <div class="map-node map-node-you">You</div>
+                      <div class="map-node map-node-a">
+                        <span class="map-dot map-dot-friends" aria-hidden="true"></span>
+                        <span>Hannah Park</span>
+                      </div>
+                      <div class="map-node map-node-b">
+                        <span class="map-dot map-dot-home" aria-hidden="true"></span>
+                        <span>Marco Rossi</span>
+                      </div>
+                      <div class="map-node map-node-c">
+                        <span class="map-dot map-dot-work" aria-hidden="true"></span>
+                        <span>Priya Nair</span>
+                      </div>
+                      <div class="map-node map-node-d">
+                        <span class="map-dot map-dot-community" aria-hidden="true"></span>
+                        <span>Daniel Okafor</span>
+                      </div>
+                    </div>
+                    <div class="people-map-legend">
+                      <span><strong>Inner ring:</strong> Active this week</span>
+                      <span><strong>Middle ring:</strong> 30-day activity</span>
+                      <span><strong>Outer ring:</strong> Quiet &middot; Pin or override anytime</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Notes -->
+              <div class="view-panel" data-view-panel="notes" role="tabpanel" hidden>
+                <div class="single-pane">
+                  <h3>Notes</h3>
+                  <p class="pane-sub">Personal folders and People Notes stay in sync with your iPhone.</p>
+                  <ul class="hairline-list">
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">People Notes &middot; Hannah Park</span>
+                        <span class="alert-time">Today</span>
+                      </div>
+                      <div class="alert-excerpt">Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.</div>
+                    </li>
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">My Notes &middot; Home</span>
+                        <span class="alert-time">Today</span>
+                      </div>
+                      <div class="alert-excerpt">Kitchen remodel: Marco dropping off warm limestone tile samples at 4 PM.</div>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <!-- Flagged -->
+              <div class="view-panel" data-view-panel="flagged" role="tabpanel" hidden>
+                <div class="single-pane">
+                  <h3>Flagged</h3>
+                  <p class="pane-sub">Alerts marked for follow-up across your Mac and iPhone.</p>
+                  <ul class="hairline-list">
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">Messages &middot; iPhone</span>
+                        <span class="alert-time">10:14</span>
+                      </div>
+                      <div class="alert-sender">Hannah Park</div>
+                      <div class="alert-excerpt">Still good for Thursday? Also found that physical therapist my sister recommended—let me know if you want her number.</div>
+                    </li>
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">Gmail &middot; iPhone</span>
+                        <span class="alert-time">Yest</span>
+                      </div>
+                      <div class="alert-sender">Priya Nair</div>
+                      <div class="alert-excerpt">Thanks for connecting us—we’re grabbing coffee next Tuesday. Would love to catch up properly soon.</div>
+                    </li>
+                  </ul>
                 </div>
               </div>
 
@@ -352,19 +492,51 @@
               </div>
 
               <div class="ios-screen">
-                <!-- iOS Inbox -->
+                <!-- iOS Inbox (matches InboxView.swift) -->
                 <div class="ios-panel" data-ios-panel="inbox" role="tabpanel">
                   <div id="ios-inbox-list-view">
-                    <div class="ios-nav-header">
-                      <span class="ios-nav-title">Inbox</span>
-                      <span class="ios-sync-badge"><span class="status-dot" aria-hidden="true"></span>Synced</span>
+                    <div class="ios-nav-bar">
+                      <span class="ios-large-title">Inbox</span>
+                      <span class="ios-toolbar-icon" aria-hidden="true" title="Refresh Inbox">
+                        <svg viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M13 8a5 5 0 1 1-1.3-3.4M13 3v2.6h-2.6" /></svg>
+                      </span>
                     </div>
-                    <div class="ios-filter-row" role="group" aria-label="Filter iPhone inbox">
-                      <button type="button" class="ios-filter-pill" data-ios-filter="all" aria-pressed="true">All</button>
-                      <button type="button" class="ios-filter-pill" data-ios-filter="unread" aria-pressed="false">Unread</button>
-                      <button type="button" class="ios-filter-pill" data-ios-filter="flagged" aria-pressed="false">Flagged</button>
+
+                    <div class="ios-search-field" aria-hidden="true">
+                      <svg viewBox="0 0 16 16" width="12" height="12"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><line x1="10.4" y1="10.4" x2="13.8" y2="13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                      <span>Search app, title, or message</span>
                     </div>
-                    <div id="demo-ios-alert-list" class="ios-alert-list"></div>
+
+                    <div class="ios-segmented" role="group" aria-label="Filter iPhone inbox scope">
+                      <button type="button" class="ios-seg-btn" data-ios-filter="all" aria-pressed="true">All</button>
+                      <button type="button" class="ios-seg-btn" data-ios-filter="unread" aria-pressed="false">Unread</button>
+                      <button type="button" class="ios-seg-btn" data-ios-filter="flagged" aria-pressed="false">Flagged</button>
+                    </div>
+
+                    <div class="ios-chip-bar" role="group" aria-label="Filter iPhone inbox by app">
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="all" aria-pressed="true">
+                        <span class="ios-chip-dot chip-prussian" aria-hidden="true"></span>
+                        <span>All</span>
+                        <span class="ios-chip-count">4</span>
+                      </button>
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="Messages" aria-pressed="false">
+                        <span class="ios-chip-dot chip-messages" aria-hidden="true"></span>
+                        <span>Messages</span>
+                        <span class="ios-chip-count">1</span>
+                      </button>
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="WhatsApp" aria-pressed="false">
+                        <span class="ios-chip-dot chip-whatsapp" aria-hidden="true"></span>
+                        <span>WhatsApp</span>
+                        <span class="ios-chip-count">1</span>
+                      </button>
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="Gmail" aria-pressed="false">
+                        <span class="ios-chip-dot chip-gmail" aria-hidden="true"></span>
+                        <span>Gmail</span>
+                        <span class="ios-chip-count">1</span>
+                      </button>
+                    </div>
+
+                    <div id="demo-ios-alert-list" class="ios-plain-list"></div>
                   </div>
 
                   <div id="ios-inbox-detail-view" class="ios-detail-view" hidden>
@@ -372,22 +544,22 @@
                     <div id="ios-detail-meta" class="ios-detail-meta"></div>
                     <h3 id="ios-detail-title" class="ios-detail-title"></h3>
                     <p id="ios-detail-body" class="ios-detail-body"></p>
-                    <div class="ios-detail-card">
+                    <div class="ios-grouped-card">
                       <div class="ios-detail-row">
-                        <span class="field-label">Person</span>
-                        <span id="ios-detail-person" class="field-value"></span>
+                        <span class="ios-row-label">Person</span>
+                        <span id="ios-detail-person" class="ios-row-val"></span>
                       </div>
                       <div class="ios-detail-row">
-                        <span class="field-label">Workspace</span>
-                        <span id="ios-detail-workspace" class="field-value"></span>
+                        <span class="ios-row-label">Workspace</span>
+                        <span id="ios-detail-workspace" class="ios-row-val"></span>
                       </div>
                       <div class="ios-detail-row">
-                        <span class="field-label">Follow-up</span>
-                        <span id="ios-detail-followup" class="field-value"></span>
+                        <span class="ios-row-label">Follow-up</span>
+                        <span id="ios-detail-followup" class="ios-row-val"></span>
                       </div>
                       <div class="ios-detail-row">
-                        <span class="field-label">Capture</span>
-                        <span class="field-value">iPhone &middot; Shortcuts</span>
+                        <span class="ios-row-label">Capture</span>
+                        <span class="ios-row-val">iPhone &middot; Shortcuts</span>
                       </div>
                     </div>
                   </div>
@@ -395,11 +567,11 @@
 
                 <!-- iOS Today -->
                 <div class="ios-panel" data-ios-panel="today" role="tabpanel" hidden>
-                  <div class="ios-nav-header">
-                    <span class="ios-nav-title">Today</span>
+                  <div class="ios-nav-bar">
+                    <span class="ios-large-title">Today</span>
                     <span class="ios-nav-sub">3 due</span>
                   </div>
-                  <ul class="ios-simple-list">
+                  <ul class="ios-grouped-list">
                     <li class="followup-row ios-followup-row" data-followup-id="f1">
                       <div>
                         <div class="followup-title ios-row-title">Reply to Hannah Park about Thursday</div>
@@ -426,18 +598,22 @@
 
                 <!-- iOS People -->
                 <div class="ios-panel" data-ios-panel="people" role="tabpanel" hidden>
-                  <div class="ios-nav-header">
-                    <span class="ios-nav-title">People</span>
-                    <span class="ios-nav-sub">4 contacts</span>
+                  <div class="ios-nav-bar">
+                    <span class="ios-large-title">People</span>
+                    <span class="ios-nav-sub">4</span>
                   </div>
-                  <div class="ios-profile-card">
+                  <div class="ios-search-field" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="12" height="12"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><line x1="10.4" y1="10.4" x2="13.8" y2="13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                    <span>Search people</span>
+                  </div>
+                  <div class="ios-grouped-card ios-profile-block">
                     <div class="ios-profile-name">Hannah Park</div>
                     <div class="ios-row-sub">Friends, Running club</div>
                     <p class="ios-profile-note">
                       Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
                     </p>
                   </div>
-                  <ul class="ios-simple-list">
+                  <ul class="ios-grouped-list">
                     <li class="ios-list-item">
                       <div class="ios-row-title">Marco Rossi</div>
                       <div class="ios-row-sub">Home &middot; WhatsApp &middot; Today 09:48</div>
@@ -455,14 +631,14 @@
 
                 <!-- iOS Notes -->
                 <div class="ios-panel" data-ios-panel="notes" role="tabpanel" hidden>
-                  <div class="ios-nav-header">
-                    <span class="ios-nav-title">Notes</span>
+                  <div class="ios-nav-bar">
+                    <span class="ios-large-title">Notes</span>
                     <span class="ios-nav-sub">Synced</span>
                   </div>
-                  <ul class="ios-simple-list">
+                  <ul class="ios-grouped-list">
                     <li class="ios-list-item">
                       <div class="ios-row-title">Hannah Park</div>
-                      <div class="ios-row-sub">People note &middot; Updated today</div>
+                      <div class="ios-row-sub">People Note &middot; Updated today</div>
                       <div class="ios-row-excerpt">Training for the half marathon in May. Ask for her sister’s PT in Ballard on Thursday.</div>
                     </li>
                     <li class="ios-list-item">
@@ -473,38 +649,94 @@
                   </ul>
                 </div>
 
-                <!-- iOS Setup -->
+                <!-- iOS Setup Hub (matches SetupHubView: Capture | Sync & Status) -->
                 <div class="ios-panel" data-ios-panel="setup" role="tabpanel" hidden>
-                  <div class="ios-nav-header">
-                    <span class="ios-nav-title">Setup</span>
-                    <span class="ios-nav-sub">Capture</span>
+                  <div class="ios-nav-bar">
+                    <span id="ios-setup-nav-title" class="ios-large-title">Capture</span>
                   </div>
-                  <div class="ios-detail-card">
-                    <div class="ios-detail-row">
-                      <span class="ios-row-title">Messages</span>
-                      <span class="ios-status-pill">Active via Shortcuts</span>
+                  <div class="ios-segmented" role="group" aria-label="iOS Setup section">
+                    <button type="button" class="ios-seg-btn" data-ios-setup-sub="capture" aria-pressed="true">Capture</button>
+                    <button type="button" class="ios-seg-btn" data-ios-setup-sub="sync" aria-pressed="false">Sync &amp; Status</button>
+                  </div>
+
+                  <div id="ios-setup-capture-pane">
+                    <div class="ios-grouped-card ios-capture-hero">
+                      <div class="ios-capture-title-row">
+                        <span class="ios-row-title">iOS 27 Shortcuts Capture</span>
+                        <span class="ios-toggle-on" aria-hidden="true"></span>
+                      </div>
+                      <p class="ios-row-sub">Install Notifdex’s pre-wired shortcut in one tap, then toggle apps below.</p>
+                      <span class="ios-prominent-btn" aria-hidden="true">+ Add Notifdex Shortcut</span>
                     </div>
-                    <div class="ios-detail-row">
-                      <span class="ios-row-title">Mail</span>
-                      <span class="ios-status-pill">Active via Shortcuts</span>
-                    </div>
-                    <div class="ios-detail-row">
-                      <span class="ios-row-title">iCloud Sync</span>
-                      <span class="ios-row-sub">Up to date</span>
+                    <div class="ios-section-label">Captured Apps</div>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <div>
+                          <div class="ios-row-title">Mail</div>
+                          <div class="ios-status-text">Active via Shortcuts</div>
+                        </div>
+                        <span class="ios-toggle-on" aria-hidden="true"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <div>
+                          <div class="ios-row-title">Messages</div>
+                          <div class="ios-status-text">Active via Shortcuts</div>
+                        </div>
+                        <span class="ios-toggle-on" aria-hidden="true"></span>
+                      </div>
                     </div>
                   </div>
-                  <p class="ios-setup-hint">
-                    Mail and Messages start enabled out of the box—add any other app in Shortcuts and enable it in one tap.
-                  </p>
+
+                  <div id="ios-setup-sync-pane" hidden>
+                    <div class="ios-section-label">Storage &amp; Data Management</div>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <div>
+                          <div class="ios-row-title">Storage &amp; Cleanup</div>
+                          <div class="ios-row-sub">Per-app history &amp; selective reset</div>
+                        </div>
+                        <span class="ios-row-sub">4.2 MB</span>
+                      </div>
+                    </div>
+                    <div class="ios-section-label">Desktop &harr; iOS Sync</div>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Sync Mode</span>
+                        <span class="ios-status-text">Paired &middot; Auto-Sync On</span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Capture Status</span>
+                        <span class="ios-status-text">Listening for Shortcuts</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
               <nav class="ios-tabbar" role="tablist" aria-label="iPhone app tabs">
-                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="inbox" aria-selected="true">Inbox</button>
-                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="today" aria-selected="false">Today</button>
-                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="people" aria-selected="false">People</button>
-                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="notes" aria-selected="false">Notes</button>
-                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="setup" aria-selected="false">Setup</button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="inbox" aria-selected="true">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" d="M2.5 10.5 4 4h10l1.5 6.5V14h-13v-3.5Zm0 0h3.8l1.2 1.8h3l1.2-1.8h3.8" /></svg>
+                  <span>Inbox</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="today" aria-selected="false">
+                  <span class="ios-tab-icon-wrap">
+                    <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.45" /><line x1="2.5" y1="7.5" x2="15.5" y2="7.5" stroke="currentColor" stroke-width="1.25" /><line x1="6" y1="2" x2="6" y2="4.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" /><line x1="12" y1="2" x2="12" y2="4.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" /></svg>
+                    <span class="ios-tab-badge" aria-hidden="true">3</span>
+                  </span>
+                  <span>Today</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="people" aria-selected="false">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><circle cx="7" cy="6.2" r="2.4" fill="none" stroke="currentColor" stroke-width="1.45" /><path fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" d="M2.6 14.4c.6-2.2 2.2-3.5 4.4-3.5s3.8 1.3 4.4 3.5" /><circle cx="12.6" cy="7" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3" /><path fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" d="M12.3 10.9c1.5.2 2.6 1.2 3 2.9" /></svg>
+                  <span>People</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="notes" aria-selected="false">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="3.5" y="2.5" width="11" height="13" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.45" /><line x1="6" y1="6.2" x2="12" y2="6.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><line x1="6" y1="9.2" x2="12" y2="9.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><line x1="6" y1="12.2" x2="9.6" y2="12.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
+                  <span>Notes</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="setup" aria-selected="false">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" d="M10.2 2.2 4.5 10h4.2l-.9 5.8L13.5 8H9.3l.9-5.8Z" /></svg>
+                  <span>Setup</span>
+                </button>
               </nav>
               <div class="ios-home-indicator" aria-hidden="true"></div>
             </div>
@@ -513,13 +745,14 @@
               <p class="ios-stage-eyebrow">Notifdex for iPhone &amp; iPad</p>
               <h3>Same inbox, synced privately in your pocket.</h3>
               <p class="ios-stage-lead">
-                Tap any alert to inspect details, switch tabs below, or check off a follow-up in
-                <strong>Today</strong> and flip back to <strong>Mac</strong>—both views stay in sync.
+                Filter by scope or app, tap any alert to inspect details, switch tabs, or check off
+                a follow-up in <strong>Today</strong> and flip back to <strong>Mac</strong>—both
+                views stay in sync.
               </p>
               <ul class="ios-stage-points">
                 <li><strong>Direct on-device capture:</strong> Runs through a one-time Apple Shortcuts Notification automation on iOS 27 / iPadOS 27—even while your Mac is asleep.</li>
                 <li><strong>Standalone or paired:</strong> Works completely offline in local SQLite, or pairs with macOS over your own Apple iCloud Private Database.</li>
-                <li><strong>Clean defaults:</strong> Starts with Mail and Messages enabled, plus 1-tap onboarding for any extra app you forward.</li>
+                <li><strong>Clean defaults &amp; cleanup:</strong> Starts with Mail and Messages enabled, with per-app history clearing and granular Storage &amp; Cleanup built in.</li>
               </ul>
               <div class="ios-stage-actions">
                 <a class="action-primary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>

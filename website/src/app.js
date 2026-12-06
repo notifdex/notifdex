@@ -593,7 +593,22 @@
     });
   }
 
-  // iPhone interactive preview: tabs, inbox list, filter, and detail drill-in
+  // macOS People List | Map toggle
+  const peopleModeButtons = Array.from(document.querySelectorAll("[data-people-mode]"));
+  const peopleListView = document.getElementById("people-list-view");
+  const peopleMapView = document.getElementById("people-map-view");
+  for (const btn of peopleModeButtons) {
+    btn.addEventListener("click", () => {
+      const isMap = btn.dataset.peopleMode === "map";
+      if (peopleListView) peopleListView.hidden = isMap;
+      if (peopleMapView) peopleMapView.hidden = !isMap;
+      for (const other of peopleModeButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+    });
+  }
+
+  // iPhone interactive preview: tabs, inbox list, scope + app filters, detail drill-in, setup subtabs
   const iosTabButtons = Array.from(document.querySelectorAll("[data-ios-tab]"));
   const iosPanels = Array.from(document.querySelectorAll("[data-ios-panel]"));
   const iosAlertListEl = document.getElementById("demo-ios-alert-list");
@@ -601,7 +616,20 @@
   const iosInboxDetailView = document.getElementById("ios-inbox-detail-view");
   const iosDetailBackBtn = document.getElementById("ios-detail-back");
   const iosFilterButtons = Array.from(document.querySelectorAll("[data-ios-filter]"));
+  const iosAppFilterButtons = Array.from(document.querySelectorAll("[data-ios-app-filter]"));
+  const iosSetupSubButtons = Array.from(document.querySelectorAll("[data-ios-setup-sub]"));
+  const iosSetupNavTitle = document.getElementById("ios-setup-nav-title");
+  const iosSetupCapturePane = document.getElementById("ios-setup-capture-pane");
+  const iosSetupSyncPane = document.getElementById("ios-setup-sync-pane");
   let iosActiveFilter = "all";
+  let iosActiveApp = "all";
+
+  const iosAppGlyphs = {
+    Messages: "💬",
+    WhatsApp: "✆",
+    Gmail: "✉",
+    LinkedIn: "in",
+  };
 
   function openIosDetail(alert) {
     const fields = {
@@ -628,51 +656,75 @@
   function renderIosList() {
     if (!iosAlertListEl) return;
     const items = sampleAlerts.filter((item) => {
-      if (iosActiveFilter === "unread") return item.unread;
-      if (iosActiveFilter === "flagged") return item.flagged;
+      if (iosActiveFilter === "unread" && !item.unread) return false;
+      if (iosActiveFilter === "flagged" && !item.flagged) return false;
+      if (iosActiveApp !== "all" && item.app !== iosActiveApp) return false;
       return true;
     });
 
     iosAlertListEl.textContent = "";
     for (const item of items) {
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "ios-alert-card";
+      const appSlug = item.app.toLowerCase();
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "ios-inbox-row";
 
-      const meta = document.createElement("div");
-      meta.className = "alert-row-meta";
-
-      const src = document.createElement("span");
-      src.className = "alert-source";
+      const badge = document.createElement("span");
+      badge.className = `ios-app-badge ios-app-badge-${appSlug}`;
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = iosAppGlyphs[item.app] || "●";
       if (item.unread) {
         const dot = document.createElement("span");
-        dot.className = "unread-dot";
-        dot.setAttribute("aria-hidden", "true");
-        src.appendChild(dot);
+        dot.className = "ios-unread-dot";
+        badge.appendChild(dot);
       }
-      src.appendChild(document.createTextNode(item.app));
 
-      const time = document.createElement("span");
-      time.className = "alert-time";
-      time.textContent = item.time;
+      const main = document.createElement("div");
+      main.className = "ios-row-main";
 
-      meta.appendChild(src);
-      meta.appendChild(time);
+      const top = document.createElement("div");
+      top.className = "ios-row-top";
+
+      const appName = document.createElement("span");
+      appName.className = `ios-app-name ios-app-name-${appSlug}`;
+      appName.textContent = item.app;
+
+      const prov = document.createElement("span");
+      prov.className = "ios-prov-pill";
+      prov.textContent = "iPhone";
+
+      const right = document.createElement("span");
+      right.className = "ios-row-right";
+      if (item.flagged) {
+        const flag = document.createElement("span");
+        flag.className = "ios-flag-mark";
+        flag.textContent = "⚑";
+        flag.setAttribute("aria-hidden", "true");
+        right.appendChild(flag);
+      }
+      right.appendChild(document.createTextNode(item.time));
+
+      top.appendChild(appName);
+      top.appendChild(prov);
+      top.appendChild(right);
 
       const sender = document.createElement("div");
-      sender.className = "alert-sender";
+      sender.className = "ios-row-sender";
       sender.textContent = item.sender;
 
-      const excerpt = document.createElement("div");
-      excerpt.className = "alert-excerpt";
-      excerpt.textContent = item.body;
+      const body = document.createElement("div");
+      body.className = "ios-row-body";
+      body.textContent = item.body;
 
-      card.appendChild(meta);
-      card.appendChild(sender);
-      card.appendChild(excerpt);
+      main.appendChild(top);
+      main.appendChild(sender);
+      main.appendChild(body);
 
-      card.addEventListener("click", () => openIosDetail(item));
-      iosAlertListEl.appendChild(card);
+      row.appendChild(badge);
+      row.appendChild(main);
+
+      row.addEventListener("click", () => openIosDetail(item));
+      iosAlertListEl.appendChild(row);
     }
   }
 
@@ -698,6 +750,28 @@
         other.setAttribute("aria-pressed", String(other === btn));
       }
       renderIosList();
+    });
+  }
+
+  for (const btn of iosAppFilterButtons) {
+    btn.addEventListener("click", () => {
+      iosActiveApp = btn.dataset.iosAppFilter || "all";
+      for (const other of iosAppFilterButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      renderIosList();
+    });
+  }
+
+  for (const btn of iosSetupSubButtons) {
+    btn.addEventListener("click", () => {
+      const isSync = btn.dataset.iosSetupSub === "sync";
+      if (iosSetupCapturePane) iosSetupCapturePane.hidden = isSync;
+      if (iosSetupSyncPane) iosSetupSyncPane.hidden = !isSync;
+      if (iosSetupNavTitle) iosSetupNavTitle.textContent = isSync ? "Sync & Status" : "Capture";
+      for (const other of iosSetupSubButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
     });
   }
 

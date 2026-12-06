@@ -23,6 +23,38 @@ struct SettingsView: View {
     private var contentList: some View {
         List {
             Section {
+                NavigationLink {
+                    StorageManagementView(viewModel: viewModel)
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(NotifdexTheme.prussian.opacity(0.14))
+                                .frame(width: 34, height: 34)
+                            Image(systemName: "internaldrive")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(NotifdexTheme.prussian)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Storage & Cleanup")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("Clear sample alerts, per-app history, or selective user data")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(viewModel.databaseFileSizeDescription)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: {
+                Text("Storage & Data Management")
+            }
+
+            Section {
                 LabeledContent("Sync Mode") {
                     Text(viewModel.isSyncPaired ? (viewModel.autoSyncEnabled ? "Paired · Auto-Sync On" : "Paired · Manual Only") : "Local-Only")
                         .fontWeight(.semibold)
@@ -126,18 +158,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Device & Storage") {
-                NavigationLink {
-                    StorageManagementView(viewModel: viewModel)
-                } label: {
-                    HStack {
-                        Label("Storage & Cleanup", systemImage: "internaldrive")
-                        Spacer()
-                        Text(viewModel.databaseFileSizeDescription)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                }
+            Section("Device Info") {
                 LabeledContent("Source ID") {
                     Text(viewModel.settings.sourceID)
                         .font(.caption.monospaced())
@@ -177,9 +198,15 @@ struct SettingsView: View {
                 Button(role: .destructive) {
                     confirmClear = true
                 } label: {
-                    Label("Clear Shortcuts Telemetry Log", systemImage: "trash")
+                    HStack {
+                        Label("Clear Shortcuts Telemetry Log", systemImage: "trash")
+                        Spacer()
+                        Text("\(viewModel.executionLogs.count)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .disabled(viewModel.stats.totalCount == 0)
+                .disabled(viewModel.executionLogs.isEmpty)
             } header: {
                 Text("Diagnostics & Test Tools")
             } footer: {
@@ -222,10 +249,12 @@ struct SettingsView: View {
             isPresented: $confirmClear,
             titleVisibility: .visible
         ) {
-            Button("Clear", role: .destructive) {
-                viewModel.clearAllNotifications()
+            Button("Clear Log (\(viewModel.executionLogs.count))", role: .destructive) {
+                viewModel.clearExecutionLogs()
             }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This device only: clears recent Shortcuts intent execution diagnostics. Captured notifications are not affected.")
         }
     }
 

@@ -4,7 +4,19 @@ import SwiftUI
 struct StorageManagementView: View {
     @ObservedObject var viewModel: AppViewModel
     @State private var pendingConfirmation: StorageCleanupPreview?
+    @State private var pendingAppCleanup: AppStorageCleanupPreview?
+    @State private var confirmClearSamples = false
+    @State private var confirmClearTelemetry = false
+    @State private var pendingUserDataCategory: UserDataCleanupCategory?
     @State private var showBreakdown = false
+
+    private var sampleAlertsCount: Int {
+        viewModel.selectiveCounts?.sampleAlertsCount ?? 0
+    }
+
+    private var appSummaries: [AppHistorySummary] {
+        viewModel.selectiveCounts?.appSummaries ?? []
+    }
 
     var body: some View {
         List {
@@ -79,6 +91,81 @@ struct StorageManagementView: View {
             }
 
             Section {
+                Button(role: .destructive) {
+                    confirmClearSamples = true
+                } label: {
+                    HStack {
+                        Label("Clear Sample & Test Alerts", systemImage: "sparkles")
+                        Spacer()
+                        Text(sampleAlertsCount.formatted())
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(viewModel.storageBusy || sampleAlertsCount == 0)
+
+                Button(role: .destructive) {
+                    confirmClearTelemetry = true
+                } label: {
+                    HStack {
+                        Label("Clear Shortcuts Telemetry Log", systemImage: "list.bullet.rectangle")
+                        Spacer()
+                        Text(viewModel.executionLogs.count.formatted())
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(viewModel.storageBusy || viewModel.executionLogs.isEmpty)
+            } header: {
+                Text("Quick Cleanup")
+            } footer: {
+                Text("Removes onboarding samples, simulated test alerts, or Shortcuts debug logs on this iPhone only. Real captured notifications and user data stay untouched.")
+            }
+
+            if !appSummaries.isEmpty {
+                Section {
+                    ForEach(appSummaries) { summary in
+                        Button {
+                            let labels = matchingLabels(for: summary.appLabel)
+                            viewModel.prepareAppCleanupPreview(appLabel: summary.appLabel, appLabels: labels) { preview in
+                                pendingAppCleanup = preview
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: NotifdexTheme.symbol(for: summary.appLabel))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NotifdexTheme.color(for: summary.appLabel))
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(summary.appLabel)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
+                                    if summary.protectedCount > 0 {
+                                        Text("\(summary.removableCount) removable · \(summary.protectedCount) protected")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text("\(summary.totalCount) alert\(summary.totalCount == 1 ? "" : "s")")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Text("Clear…")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(NotifdexTheme.vermilion)
+                            }
+                        }
+                        .disabled(viewModel.storageBusy)
+                    }
+                } header: {
+                    Text("Clean Up by App")
+                } footer: {
+                    Text("Clear stored alerts from a single app on this iPhone only. Protected (saved, flagged, follow-up, or person-linked) alerts are kept unless you explicitly include them.")
+                }
+            }
+
+            Section {
                 Picker("Remove Notifications", selection: Binding(
                     get: { viewModel.selectedCleanupPeriod },
                     set: { period in
@@ -116,7 +203,7 @@ struct StorageManagementView: View {
             } header: {
                 Text("Clean Up Older History")
             } footer: {
-                Text("Age-based cleanup removes disposable older notifications and compacts SQLite to reclaim space. Saved, flagged, follow-up, and person-linked alerts are preserved.")
+                Text("This device only. Age-based cleanup removes disposable older notifications, sets a local prune watermark so iCloud Sync will not re-download them here, and preserves saved, flagged, follow-up, and person-linked alerts.")
             }
 
             Section {
@@ -131,7 +218,31 @@ struct StorageManagementView: View {
             } header: {
                 Text("Clear All History")
             } footer: {
-                Text("Permanently removes all stored notifications from this iPhone. People, notes, workspaces, and hide rules are preserved, and your paired Mac keeps its own history.")
+                Text("This device only. Permanently removes all stored notifications from this iPhone and records a local watermark so older alerts are not re-downloaded. People, notes, workspaces, hide rules, and your paired Mac's history are preserved.")
+            }
+
+            Section {
+                ForEach(UserDataCleanupCategory.allCases) { category in
+                    let count = viewModel.selectiveCounts?.count(for: category) ?? 0
+                    Button(role: .destructive) {
+                        pendingUserDataCategory = category
+                    } label: {
+                        HStack {
+                            Label("Clear \(category.title)…", systemImage: category.systemImage)
+                            Spacer()
+                            Text(count.formatted())
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(viewModel.storageBusy || count == 0)
+                }
+            } header: {
+                Text("Selective User Data Cleanup")
+            } footer: {
+                Text(viewModel.isSyncPaired
+                     ? "User-created data is never removed by notification history cleanup. Because iCloud Sync is paired, clearing a category here will also sync that deletion to your paired Mac."
+                     : "User-created data is never removed by notification history cleanup. Each category requires explicit confirmation and currently affects this iPhone only (iCloud Sync is off).")
             }
 
             if let message = viewModel.storageResultMessage {
@@ -175,11 +286,132 @@ struct StorageManagementView: View {
         } message: {
             if let preview = pendingConfirmation {
                 if preview.period.isClearAll {
-                    Text("This permanently deletes all \(preview.removableObservationCount) notifications from this iPhone (estimated \(preview.formattedEstimatedReclaim) reclaimed). People (\(preview.preservedPeopleCount)), notes (\(preview.preservedNotesCount)), workspaces (\(preview.preservedWorkspacesCount)), and hide rules (\(preview.preservedHideRulesCount)) stay safe.")
+                    Text("This device only: permanently deletes all \(preview.removableObservationCount) notifications from this iPhone (estimated \(preview.formattedEstimatedReclaim) reclaimed) and prevents older synced alerts from re-downloading here. People (\(preview.preservedPeopleCount)), notes (\(preview.preservedNotesCount)), workspaces (\(preview.preservedWorkspacesCount)), hide rules (\(preview.preservedHideRulesCount)), and your paired Mac stay safe.")
                 } else {
-                    Text("Deletes \(preview.removableObservationCount) alerts \(preview.period.title.lowercased()) (estimated \(preview.formattedEstimatedReclaim) reclaimed) and keeps \(preview.preservedObservationCount) protected alerts plus all people, notes, workspaces, and hide rules.")
+                    Text("This device only: deletes \(preview.removableObservationCount) alerts \(preview.period.title.lowercased()) (estimated \(preview.formattedEstimatedReclaim) reclaimed), keeps \(preview.preservedObservationCount) protected alerts plus all people, notes, workspaces, and hide rules, and prevents older alerts from resurrecting via iCloud Sync.")
                 }
             }
+        }
+        .confirmationDialog(
+            pendingAppCleanup.map { "Clear alerts from \($0.appLabel)?" } ?? "Clear app alerts?",
+            isPresented: Binding(
+                get: { pendingAppCleanup != nil },
+                set: { if !$0 { pendingAppCleanup = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let preview = pendingAppCleanup {
+                if preview.removableObservationCount > 0 {
+                    Button(
+                        preview.protectedObservationCount > 0
+                            ? "Clear \(preview.removableObservationCount) Alerts (Keep \(preview.protectedObservationCount) Protected)"
+                            : "Clear \(preview.removableObservationCount) Alerts",
+                        role: .destructive
+                    ) {
+                        let target = preview
+                        pendingAppCleanup = nil
+                        viewModel.executeAppHistoryCleanup(
+                            appLabel: target.appLabel,
+                            appLabels: target.matchingLabels,
+                            includeProtected: false
+                        )
+                    }
+                }
+                if preview.protectedObservationCount > 0 {
+                    Button(
+                        "Clear All \(preview.totalObservationCount) Alerts (Include Protected)",
+                        role: .destructive
+                    ) {
+                        let target = preview
+                        pendingAppCleanup = nil
+                        viewModel.executeAppHistoryCleanup(
+                            appLabel: target.appLabel,
+                            appLabels: target.matchingLabels,
+                            includeProtected: true
+                        )
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingAppCleanup = nil
+            }
+        } message: {
+            if let preview = pendingAppCleanup {
+                Text("This device only: removes stored \(preview.appLabel) alerts from this iPhone without affecting your paired Mac, People, Notes, or Hide Rules. Found \(preview.removableObservationCount) disposable and \(preview.protectedObservationCount) protected alert(s).")
+            }
+        }
+        .confirmationDialog(
+            "Clear sample and test alerts?",
+            isPresented: $confirmClearSamples,
+            titleVisibility: .visible
+        ) {
+            Button("Clear \(sampleAlertsCount) Sample Alert\(sampleAlertsCount == 1 ? "" : "s")", role: .destructive) {
+                viewModel.executeSampleAlertsCleanup()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This device only: removes \(sampleAlertsCount) onboarding sample and simulated test alert(s). Real notifications captured via Shortcuts or iCloud Sync stay untouched.")
+        }
+        .confirmationDialog(
+            "Clear Shortcuts telemetry log?",
+            isPresented: $confirmClearTelemetry,
+            titleVisibility: .visible
+        ) {
+            Button("Clear \(viewModel.executionLogs.count) Log Entr\(viewModel.executionLogs.count == 1 ? "y" : "ies")", role: .destructive) {
+                viewModel.clearExecutionLogs()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This device only: clears recent Shortcuts intent execution diagnostics on this iPhone. Captured notifications and Capture settings are not affected.")
+        }
+        .confirmationDialog(
+            pendingUserDataCategory.map { "Clear all \($0.title.lowercased())?" } ?? "Clear user data?",
+            isPresented: Binding(
+                get: { pendingUserDataCategory != nil },
+                set: { if !$0 { pendingUserDataCategory = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let category = pendingUserDataCategory {
+                let count = viewModel.selectiveCounts?.count(for: category) ?? 0
+                Button("Clear \(count) \(category.title)", role: .destructive) {
+                    pendingUserDataCategory = nil
+                    viewModel.executeSelectiveUserDataCleanup(category)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingUserDataCategory = nil
+            }
+        } message: {
+            if let category = pendingUserDataCategory {
+                Text(userDataConfirmationMessage(for: category))
+            }
+        }
+    }
+
+    private func matchingLabels(for appLabel: String) -> [String] {
+        if let config = viewModel.settings.appConfig(for: appLabel) {
+            return Array(Set([config.name] + config.labels + [appLabel]))
+        }
+        return [appLabel]
+    }
+
+    private func userDataConfirmationMessage(for category: UserDataCleanupCategory) -> String {
+        let count = viewModel.selectiveCounts?.count(for: category) ?? 0
+        let syncScope = viewModel.isSyncPaired
+            ? "iCloud Sync impact: this deletion will also sync to your paired devices."
+            : "This device only (iCloud Sync is not paired)."
+        switch category {
+        case .hideRules:
+            return "Permanently deletes all \(count) hide rule(s). Previously hidden alerts matching those rules will appear in Inbox again. \(syncScope)"
+        case .people:
+            return "Permanently deletes all \(count) person profile(s), along with their handles, match rules, and person-attached notes. Captured notifications stay intact (unlinked). \(syncScope)"
+        case .notes:
+            let personal = viewModel.selectiveCounts?.personalNotesCount ?? 0
+            let personNotes = viewModel.selectiveCounts?.personNotesCount ?? 0
+            return "Permanently deletes all \(count) note(s) (\(personal) personal, \(personNotes) attached to people). Captured notifications and People profiles stay intact. \(syncScope)"
+        case .followUps:
+            return "Clears schedules from all \(count) open follow-up(s) so Today is empty. Saved alerts and notification history stay intact. \(syncScope)"
         }
     }
 

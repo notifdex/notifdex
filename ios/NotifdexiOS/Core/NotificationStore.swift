@@ -396,6 +396,15 @@ public final class NotificationStore: @unchecked Sendable {
         try queue.sync {
             try transaction {
                 try execute("DELETE FROM captured_notifications")
+                try execute("DELETE FROM intent_execution_logs")
+            }
+        }
+    }
+
+    public func clearExecutionLogs() throws {
+        try queue.sync {
+            try transaction {
+                try execute("DELETE FROM intent_execution_logs")
             }
         }
     }

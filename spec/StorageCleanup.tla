@@ -21,12 +21,15 @@ AllObservations == {OldNormal, OldProtected, RecentNormal, RecentProtected}
 OldObservations == {OldNormal, OldProtected}
 ProtectedObservations == {OldProtected, RecentProtected}
 UserDataSet == {"people", "notes", "workspaces", "rules"}
-Phases == {"idle", "deleting_age", "deleting_all", "vacuuming"}
+SelectiveUserDataSet == {"people", "notes", "rules"}
+Phases == {"idle", "deleting_age", "deleting_app", "deleting_all", "deleting_userdata", "vacuuming"}
 
 VARIABLES
     observations,       \* Committed set of observations in SQLite
-    pendingDelete,      \* Uncommitted staging set during an active transaction
+    pendingDelete,      \* Uncommitted staging set during an active observation transaction
+    pendingUserData,    \* Uncommitted staging set during explicit selective user-data cleanup
     userData,           \* Committed user-created data (people, notes, workspaces, rules)
+    optedInUserData,    \* User-data categories explicitly confirmed for selective deletion
     phase,              \* Cleanup execution phase
     walPending,         \* TRUE when deleted pages/WAL space awaits checkpoint + VACUUM
     prunedOld,          \* Device-local retention watermark (old alerts pruned locally)
@@ -34,13 +37,15 @@ VARIABLES
     integrityOK,        \* SQLite PRAGMA integrity_check status
     usedClearAll        \* Tracks whether user explicitly confirmed Clear All History
 
-vars == <<observations, pendingDelete, userData, phase, walPending,
-          prunedOld, prunedAll, integrityOK, usedClearAll>>
+vars == <<observations, pendingDelete, pendingUserData, userData, optedInUserData,
+          phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 Init ==
     /\ observations = AllObservations
     /\ pendingDelete = {}
+    /\ pendingUserData = {}
     /\ userData = UserDataSet
+    /\ optedInUserData = {}
     /\ phase = "idle"
     /\ walPending = FALSE
     /\ prunedOld = FALSE
@@ -56,7 +61,17 @@ BeginAgeCleanup ==
        IN /\ targets # {}
           /\ pendingDelete' = targets
           /\ phase' = "deleting_age"
-    /\ UNCHANGED <<observations, userData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+
+\* User initiates per-app cleanup (default: preserves protected observations and all user data,
+\* and does not advance global prune watermarks for other apps).
+BeginAppCleanup(o) ==
+    /\ phase = "idle"
+    /\ o \in observations
+    /\ o \notin ProtectedObservations
+    /\ pendingDelete' = {o}
+    /\ phase' = "deleting_app"
+    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 \* User explicitly confirms "Clear All Notification History", targeting all observations
 \* while leaving all user-created data (people, notes, workspaces, rules) untouched.
@@ -65,47 +80,61 @@ BeginClearAll ==
     /\ observations # {}
     /\ pendingDelete' = observations
     /\ phase' = "deleting_all"
-    /\ UNCHANGED <<observations, userData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+
+\* User explicitly opts into clearing a single user-data category (e.g., hide rules, people, notes)
+\* via its own destructive confirmation dialog — never bundled into routine history cleanup.
+BeginSelectiveUserDataCleanup(d) ==
+    /\ phase = "idle"
+    /\ d \in SelectiveUserDataSet
+    /\ d \in userData
+    /\ pendingUserData' = {d}
+    /\ phase' = "deleting_userdata"
+    /\ UNCHANGED <<observations, pendingDelete, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 \* Atomic COMMIT of the active deletion transaction.
 CommitDelete ==
-    /\ phase \in {"deleting_age", "deleting_all"}
-    /\ observations' = observations \ pendingDelete
+    /\ phase \in {"deleting_age", "deleting_app", "deleting_all", "deleting_userdata"}
+    /\ observations' = IF phase = "deleting_userdata" THEN observations ELSE observations \ pendingDelete
     /\ pendingDelete' = {}
+    /\ userData' = IF phase = "deleting_userdata" THEN userData \ pendingUserData ELSE userData
+    /\ optedInUserData' = IF phase = "deleting_userdata" THEN optedInUserData \cup pendingUserData ELSE optedInUserData
+    /\ pendingUserData' = {}
     /\ walPending' = TRUE
-    /\ prunedOld' = TRUE
+    /\ prunedOld' = IF phase \in {"deleting_age", "deleting_all"} THEN TRUE ELSE prunedOld
     /\ prunedAll' = IF phase = "deleting_all" THEN TRUE ELSE prunedAll
     /\ usedClearAll' = IF phase = "deleting_all" THEN TRUE ELSE usedClearAll
     /\ phase' = "vacuuming"
-    /\ UNCHANGED <<userData, integrityOK>>
+    /\ UNCHANGED <<integrityOK>>
 
 \* Crash or interruption before COMMIT rolls back atomically; committed state & integrity stay intact.
 CrashDuringDelete ==
-    /\ phase \in {"deleting_age", "deleting_all"}
+    /\ phase \in {"deleting_age", "deleting_app", "deleting_all", "deleting_userdata"}
     /\ pendingDelete' = {}
+    /\ pendingUserData' = {}
     /\ phase' = "idle"
-    /\ UNCHANGED <<observations, userData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 \* Post-commit SQLite maintenance: WAL checkpoint (TRUNCATE) + VACUUM + integrity check.
 CompleteMaintenance ==
     /\ phase = "vacuuming"
     /\ walPending' = FALSE
     /\ phase' = "idle"
-    /\ UNCHANGED <<observations, pendingDelete, userData, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 \* Crash or SQLITE_BUSY during VACUUM leaves committed deletions intact and DB integral;
 \* walPending remains TRUE until a subsequent compaction succeeds.
 InterruptMaintenance ==
     /\ phase = "vacuuming"
     /\ phase' = "idle"
-    /\ UNCHANGED <<observations, pendingDelete, userData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 \* Manual compaction ("Compact Database") reclaims pending WAL/freelist space without deleting data.
 RunStandaloneCompaction ==
     /\ phase = "idle"
     /\ walPending = TRUE
     /\ walPending' = FALSE
-    /\ UNCHANGED <<observations, pendingDelete, userData, phase, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, phase, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 \* Paired CloudKit sync pulls remote alerts from another device:
 \* - Old alerts are filtered out when `prunedOld` is TRUE.
@@ -118,7 +147,7 @@ RemoteSyncPull(o) ==
     /\ ~(prunedOld /\ o \in OldObservations)
     /\ ~prunedAll
     /\ observations' = observations \cup {o}
-    /\ UNCHANGED <<pendingDelete, userData, phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<pendingDelete, pendingUserData, userData, optedInUserData, phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
 
 \* Read-only storage usage refresh is always available while idle (prevents artificial terminal deadlock).
 RefreshStorageUsage ==
@@ -127,7 +156,9 @@ RefreshStorageUsage ==
 
 Next ==
     \/ BeginAgeCleanup
+    \/ \E o \in {OldNormal, RecentNormal} : BeginAppCleanup(o)
     \/ BeginClearAll
+    \/ \E d \in SelectiveUserDataSet : BeginSelectiveUserDataCleanup(d)
     \/ CommitDelete
     \/ CrashDuringDelete
     \/ CompleteMaintenance
@@ -141,7 +172,9 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ observations \subseteq AllObservations
     /\ pendingDelete \subseteq AllObservations
+    /\ pendingUserData \subseteq SelectiveUserDataSet
     /\ userData \subseteq UserDataSet
+    /\ optedInUserData \subseteq SelectiveUserDataSet
     /\ phase \in Phases
     /\ walPending \in BOOLEAN
     /\ prunedOld \in BOOLEAN
@@ -149,11 +182,12 @@ TypeOK ==
     /\ integrityOK \in BOOLEAN
     /\ usedClearAll \in BOOLEAN
 
-\* People, notes, workspaces, and hide rules are NEVER deleted by notification cleanup.
+\* People, notes, workspaces, and hide rules are NEVER deleted unless explicitly opted into;
+\* routine notification cleanup and Clear All History never mutate optedInUserData or userData.
 UserDataAlwaysPreserved ==
-    userData = UserDataSet
+    (UserDataSet \ optedInUserData) \subseteq userData
 
-\* Standard age-based cleanup NEVER removes protected (saved/flagged/follow-up/person-linked) alerts.
+\* Standard age-based and default per-app cleanup NEVER removes protected (saved/flagged/follow-up/person-linked) alerts.
 ProtectedAlertsPreservedByAgeCleanup ==
     (~usedClearAll) => (ProtectedObservations \subseteq observations)
 
@@ -165,9 +199,10 @@ IntegrityAlwaysOK ==
 PrunedOldNeverResurrected ==
     prunedOld => (OldNormal \notin observations)
 
-\* Crash during uncommitted delete leaves committed observations unchanged.
+\* Crash during uncommitted delete leaves committed observations and userData unchanged.
 UncommittedDeleteNeverMutatesObservations == [][
-    (phase \in {"deleting_age", "deleting_all"} /\ phase' = "idle") => (observations' = observations)
+    (phase \in {"deleting_age", "deleting_app", "deleting_all", "deleting_userdata"} /\ phase' = "idle")
+        => (observations' = observations /\ userData' = userData)
     ]_vars
 
 \* Device-local prune watermarks are monotonic.

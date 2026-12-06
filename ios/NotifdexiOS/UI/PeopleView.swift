@@ -5,6 +5,7 @@ struct PeopleView: View {
     @ObservedObject var viewModel: AppViewModel
     @State private var showingNewPerson = false
     @State private var newName = ""
+    @State private var personPendingDelete: PersonRecord?
 
     var body: some View {
         NavigationStack {
@@ -21,6 +22,20 @@ struct PeopleView: View {
                             )
                         Text(person.name)
                             .font(.body.weight(.medium))
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        personPendingDelete = person
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+                .contextMenu {
+                    Button(role: .destructive) {
+                        personPendingDelete = person
+                    } label: {
+                        Label("Delete \(person.name)…", systemImage: "trash")
                     }
                 }
             }
@@ -77,6 +92,30 @@ struct PeopleView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
+            .confirmationDialog(
+                personPendingDelete.map { "Delete \($0.name)?" } ?? "Delete person?",
+                isPresented: Binding(
+                    get: { personPendingDelete != nil },
+                    set: { if !$0 { personPendingDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let person = personPendingDelete {
+                    Button("Delete \(person.name)", role: .destructive) {
+                        personPendingDelete = nil
+                        viewModel.deletePerson(person)
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    personPendingDelete = nil
+                }
+            } message: {
+                if let person = personPendingDelete {
+                    Text(viewModel.isSyncPaired
+                         ? "Deletes \(person.name), their handles, and notes attached to them across your paired iCloud devices. Captured notifications remain in Inbox (unlinked)."
+                         : "Deletes \(person.name), their handles, and notes attached to them on this iPhone. Captured notifications remain in Inbox (unlinked).")
+                }
+            }
         }
     }
 }
@@ -84,10 +123,12 @@ struct PeopleView: View {
 private struct PersonProfileView: View {
     let person: PersonRecord
     @ObservedObject var viewModel: AppViewModel
+    @Environment(\.dismiss) private var dismiss
     @State private var showingAddNote = false
     @State private var noteTitle = ""
     @State private var noteBody = ""
     @State private var inspectedAlert: HybridInboxItem?
+    @State private var confirmingDeletePerson = false
     @State private var workspaces: [WorkspaceRecord] = []
     @State private var identities: [PersonIdentity] = []
     @State private var notes: [PersonNote] = []
@@ -139,11 +180,18 @@ private struct PersonProfileView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 2)
-                        .swipeActions {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 viewModel.deletePersonNote(note.id, personID: person.id)
                             } label: {
                                 Label("Delete", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                viewModel.deletePersonNote(note.id, personID: person.id)
+                            } label: {
+                                Label("Delete Note", systemImage: "trash")
                             }
                         }
                     }
@@ -203,9 +251,31 @@ private struct PersonProfileView: View {
                     }
                 }
             }
+            Section {
+                Button(role: .destructive) {
+                    confirmingDeletePerson = true
+                } label: {
+                    Label("Delete \(person.name)…", systemImage: "trash")
+                }
+            }
         }
         .navigationTitle(person.name)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Delete \(person.name)?",
+            isPresented: $confirmingDeletePerson,
+            titleVisibility: .visible
+        ) {
+            Button("Delete \(person.name)", role: .destructive) {
+                viewModel.deletePerson(person)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(viewModel.isSyncPaired
+                 ? "Deletes \(person.name), their handles, and notes attached to them across your paired iCloud devices. Captured notifications remain in Inbox (unlinked)."
+                 : "Deletes \(person.name), their handles, and notes attached to them on this iPhone. Captured notifications remain in Inbox (unlinked).")
+        }
         .task(id: "\(person.id):\(viewModel.dataRevision)") {
             await loadProfile()
         }

@@ -253,4 +253,163 @@ final class StorageManagementTests: XCTestCase {
         XCTAssertTrue(result.integrityOK)
         XCTAssertEqual(try store.observationCount(), 1)
     }
+
+    func testPerAppHistoryCleanupPreservesProtectedByDefaultAndAllowsExplicitInclude() throws {
+        let (store, dbURL) = try makeStore(named: "per-app")
+        let now: Double = 1_760_000_000
+        let runID = try store.startRun(at: now - 200)
+
+        try store.record(Observation(
+            sourceID: "ios-1:ios_shortcuts", sourceEventID: "mail-1", capturedAt: now - 100,
+            description: "Mail, Newsletter, Weekly digest, from iPhone", title: "Newsletter", body: "Weekly digest"
+        ), runID: runID)
+        try store.record(Observation(
+            sourceID: "ios-1:ios_shortcuts", sourceEventID: "mail-2", capturedAt: now - 90,
+            description: "Mail, VIP, Contract attached, from iPhone", title: "VIP", body: "Contract attached"
+        ), runID: runID)
+        try store.record(Observation(
+            sourceID: "ios-1:ios_shortcuts", sourceEventID: "msg-1", capturedAt: now - 80,
+            description: "Messages, Maya, Coffee at 10?, from iPhone", title: "Maya", body: "Coffee at 10?"
+        ), runID: runID)
+
+        let entries = try store.inbox(InboxQuery(limit: 20))
+        let vipMailID = try XCTUnwrap(entries.first(where: { $0.title == "VIP" })?.id)
+        try store.setFlag(vipMailID, flagged: true)
+
+        let preview = try store.previewAppStorageCleanup(appLabels: ["Mail"], includeProtected: false)
+        XCTAssertEqual(preview.totalObservationCount, 2)
+        XCTAssertEqual(preview.removableObservationCount, 1)
+        XCTAssertEqual(preview.protectedObservationCount, 1)
+
+        // Default per-app cleanup preserves protected Mail alert and all Messages alerts.
+        let defaultResult = try store.clearAppHistory(appLabels: ["Mail"], includeProtected: false, databaseURL: dbURL, now: now)
+        XCTAssertEqual(defaultResult.removedObservations, 1)
+        XCTAssertEqual(defaultResult.preservedObservations, 1)
+        XCTAssertTrue(defaultResult.integrityOK)
+        XCTAssertEqual(try store.observationCount(), 2)
+        XCTAssertTrue(try store.inbox(InboxQuery()).contains(where: { $0.title == "VIP" }))
+        XCTAssertTrue(try store.inbox(InboxQuery()).contains(where: { $0.title == "Maya" }))
+
+        // Explicit includeProtected removes remaining protected Mail alert while still leaving Messages intact.
+        let fullResult = try store.clearAppHistory(appLabels: ["Mail"], includeProtected: true, databaseURL: dbURL, now: now + 5)
+        XCTAssertEqual(fullResult.removedObservations, 1)
+        XCTAssertEqual(fullResult.preservedObservations, 0)
+        XCTAssertTrue(fullResult.integrityOK)
+        XCTAssertEqual(try store.observationCount(), 1)
+        XCTAssertEqual(try store.inbox(InboxQuery()).map(\.app), ["Messages"])
+    }
+
+    func testClearSampleNotificationsRemovesManualTestOnlyAndPreservesRealAlerts() throws {
+        let (store, dbURL) = try makeStore(named: "samples")
+        let now: Double = 1_760_000_000
+
+        _ = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Mail", title: "Priya Nair", subtitle: "Sample", body: "Onboarding sample",
+            capturedAt: now - 50, origin: .iphone, channel: .manualTest
+        )
+        _ = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Notifdex", subtitle: "", body: "Simulated test alert",
+            capturedAt: now - 40, origin: .iphone, channel: .manualTest
+        )
+        _ = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Real Friend", subtitle: "", body: "Real notification",
+            capturedAt: now - 30, origin: .iphone, channel: .iosShortcuts
+        )
+
+        XCTAssertEqual(try store.sampleObservationCount(), 2)
+        let countsBefore = try store.selectiveCleanupCounts()
+        XCTAssertEqual(countsBefore.sampleAlertsCount, 2)
+
+        let result = try store.clearSampleNotifications(databaseURL: dbURL, now: now)
+        XCTAssertEqual(result.removedObservations, 2)
+        XCTAssertTrue(result.integrityOK)
+        XCTAssertEqual(try store.sampleObservationCount(), 0)
+        XCTAssertEqual(try store.observationCount(), 1)
+        XCTAssertEqual(try store.inbox(InboxQuery()).map(\.title), ["Real Friend"])
+    }
+
+    func testSelectiveUserDataCleanupClearsEachCategoryWithFKIntegrityAndPreservesAlerts() throws {
+        let (store, dbURL) = try makeStore(named: "selective-userdata")
+        let now: Double = 1_760_000_000
+
+        let (obsID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Alex", subtitle: "", body: "Ping",
+            capturedAt: now - 50, origin: .iphone, channel: .iosShortcuts
+        )
+        try store.setSaved(obsID, saved: true)
+        try store.schedule(obsID, dueAt: now + 3600)
+        let wsID = try store.createWorkspace(name: "Work")
+        let personID = try store.createPerson(name: "Alex Chen", linking: obsID, workspace: wsID)
+        _ = try store.addPersonNote(person: personID, title: "Intro", body: "Met at conference", at: now - 20)
+        _ = try store.savePersonalNote(folderID: nil, title: "Todo", body: "Follow up next week", at: now - 15)
+        _ = try store.addHideRule(InboxRuleMatch(app: "Gmail", field: .title, text: "Promo"), at: now - 10)
+
+        let counts = try store.selectiveCleanupCounts()
+        XCTAssertEqual(counts.hideRulesCount, 1)
+        XCTAssertEqual(counts.peopleCount, 1)
+        XCTAssertEqual(counts.personalNotesCount, 1)
+        XCTAssertEqual(counts.personNotesCount, 1)
+        XCTAssertEqual(counts.totalNotesCount, 2)
+        XCTAssertEqual(counts.openFollowUpsCount, 1)
+
+        // 1. Clear Hide Rules only
+        let rulesResult = try store.clearUserData(category: .hideRules, originDeviceID: "ios-1", databaseURL: dbURL, now: now)
+        XCTAssertEqual(rulesResult.removedCount, 1)
+        XCTAssertTrue(rulesResult.integrityOK)
+        XCTAssertEqual(try store.inboxFilters().count, 0)
+        XCTAssertEqual(try store.people().count, 1)
+        XCTAssertEqual(try store.personalNotes().count, 1)
+        XCTAssertEqual(try store.observationCount(), 1)
+
+        // 2. Clear Open Follow-ups only (must preserve saved flag and observation)
+        let followUpsResult = try store.clearUserData(category: .followUps, originDeviceID: "ios-1", databaseURL: dbURL, now: now + 1)
+        XCTAssertEqual(followUpsResult.removedCount, 1)
+        XCTAssertTrue(followUpsResult.integrityOK)
+        XCTAssertEqual(try store.selectiveCleanupCounts().openFollowUpsCount, 0)
+        let entryAfterFollowUpClear = try XCTUnwrap(try store.inbox(InboxQuery()).first)
+        XCTAssertTrue(entryAfterFollowUpClear.saved)
+        XCTAssertNil(entryAfterFollowUpClear.dueAt)
+
+        // 3. Clear Notes only (personal + person notes, keeping people intact)
+        let notesResult = try store.clearUserData(category: .notes, originDeviceID: "ios-1", databaseURL: dbURL, now: now + 2)
+        XCTAssertEqual(notesResult.removedCount, 2)
+        XCTAssertTrue(notesResult.integrityOK)
+        XCTAssertEqual(try store.personalNotes().count, 0)
+        XCTAssertEqual(try store.personNotes(for: personID).count, 0)
+        XCTAssertEqual(try store.people().count, 1)
+
+        // 4. Clear People & Handles only (keeping observations intact & unlinked)
+        let peopleResult = try store.clearUserData(category: .people, originDeviceID: "ios-1", databaseURL: dbURL, now: now + 3)
+        XCTAssertEqual(peopleResult.removedCount, 1)
+        XCTAssertTrue(peopleResult.integrityOK)
+        XCTAssertEqual(try store.people().count, 0)
+        XCTAssertEqual(try store.observationCount(), 1)
+        XCTAssertTrue(try XCTUnwrap(try store.inbox(InboxQuery()).first).personName.isEmpty)
+    }
+
+    func testDeleteObservationsRemovesSpecificAlertWithoutTouchingUserData() throws {
+        let (store, _) = try makeStore(named: "delete-single")
+        let now: Double = 1_760_000_000
+        let (id1, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Mail", title: "Delete Me", subtitle: "", body: "One",
+            capturedAt: now - 20, origin: .iphone, channel: .iosShortcuts
+        )
+        let (_, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Mail", title: "Keep Me", subtitle: "", body: "Two",
+            capturedAt: now - 10, origin: .iphone, channel: .iosShortcuts
+        )
+        _ = try store.createPerson(name: "Sam", linking: id1)
+
+        let removed = try store.deleteObservations([id1])
+        XCTAssertEqual(removed, 1)
+        XCTAssertEqual(try store.observationCount(), 1)
+        XCTAssertEqual(try store.inbox(InboxQuery()).map(\.title), ["Keep Me"])
+        XCTAssertEqual(try store.people().map(\.name), ["Sam"])
+    }
 }

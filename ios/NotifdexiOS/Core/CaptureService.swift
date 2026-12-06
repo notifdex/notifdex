@@ -344,6 +344,22 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func deletePerson(_ id: String) throws {
+        try ingestQueue.sync {
+            try coreStore.deletePerson(id)
+            notifyChanged()
+        }
+    }
+
+    @discardableResult
+    public func deleteObservations(_ ids: [Int64]) throws -> Int {
+        try ingestQueue.sync {
+            let removed = try coreStore.deleteObservations(ids)
+            notifyChanged()
+            return removed
+        }
+    }
+
     public func link(_ observationID: Int64, to personID: String?) throws {
         try ingestQueue.sync {
             let deviceID = try store.loadOrCreateSettings().deviceID
@@ -530,6 +546,31 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     @discardableResult
+    public func removeCustomApp(id: String) throws -> CaptureSettingsState {
+        try updateSettings { state in
+            guard let idx = state.apps.firstIndex(where: { $0.id == id }) else {
+                throw CaptureStoreError("That app is no longer in your capture list.")
+            }
+            guard !state.apps[idx].isBuiltIn else {
+                throw CaptureStoreError("Built-in apps cannot be removed; toggle them off instead.")
+            }
+            let removed = state.apps.remove(at: idx)
+            state.dismissedSkippedAppLabels.removeAll { removed.matches(appLabel: $0) }
+        }
+    }
+
+    /// Restores the Capture app list to fresh-install defaults (Mail & Messages enabled,
+    /// other built-in apps disabled, custom apps removed, dismissed skipped-app suggestions cleared)
+    /// without deleting any captured notifications.
+    @discardableResult
+    public func resetCaptureAppsToDefaults() throws -> CaptureSettingsState {
+        try updateSettings { state in
+            state.apps = CaptureSettingsState.defaultApps
+            state.dismissedSkippedAppLabels = []
+        }
+    }
+
+    @discardableResult
     public func dismissSkippedAppSuggestion(appLabel: String) throws -> CaptureSettingsState {
         let cleaned = CaptureNormalizer.normalizeAppLabel(appLabel)
         guard !cleaned.isEmpty else {
@@ -657,7 +698,82 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    // MARK: - Storage Usage & Cleanup (Shared NotifdexCore, Issue #110)
+    public func clearExecutionLogs() throws {
+        try ingestQueue.sync {
+            try store.clearExecutionLogs()
+            notifyChanged()
+        }
+    }
+
+    // MARK: - Storage Usage & Cleanup (Shared NotifdexCore, Issues #110 & #185)
+
+    public func selectiveCleanupCounts() throws -> SelectiveCleanupCounts {
+        try ingestQueue.sync {
+            try coreStore.selectiveCleanupCounts()
+        }
+    }
+
+    public func previewAppStorageCleanup(
+        appLabels: [String],
+        includeProtected: Bool = false
+    ) throws -> AppStorageCleanupPreview {
+        try ingestQueue.sync {
+            try coreStore.previewAppStorageCleanup(appLabels: appLabels, includeProtected: includeProtected)
+        }
+    }
+
+    @discardableResult
+    public func clearAppHistory(
+        appLabels: [String],
+        includeProtected: Bool = false,
+        now: Double = Date().timeIntervalSince1970
+    ) throws -> StorageCleanupResult {
+        try ingestQueue.sync {
+            let result = try coreStore.clearAppHistory(
+                appLabels: appLabels,
+                includeProtected: includeProtected,
+                databaseURL: coreDatabaseURL,
+                auxiliaryDatabaseURLs: [store.databaseURL],
+                now: now
+            )
+            notifyChanged()
+            return result
+        }
+    }
+
+    @discardableResult
+    public func clearSampleNotifications(
+        now: Double = Date().timeIntervalSince1970
+    ) throws -> StorageCleanupResult {
+        try ingestQueue.sync {
+            let result = try coreStore.clearSampleNotifications(
+                databaseURL: coreDatabaseURL,
+                auxiliaryDatabaseURLs: [store.databaseURL],
+                now: now
+            )
+            notifyChanged()
+            return result
+        }
+    }
+
+    @discardableResult
+    public func clearUserData(
+        category: UserDataCleanupCategory,
+        now: Double = Date().timeIntervalSince1970
+    ) throws -> UserDataCleanupResult {
+        try ingestQueue.sync {
+            let deviceID = try store.loadOrCreateSettings().deviceID
+            let result = try coreStore.clearUserData(
+                category: category,
+                originDeviceID: deviceID,
+                databaseURL: coreDatabaseURL,
+                auxiliaryDatabaseURLs: [store.databaseURL],
+                now: now
+            )
+            notifyChanged()
+            return result
+        }
+    }
 
     public func storageUsageReport(at now: Double = Date().timeIntervalSince1970) throws -> StorageUsageReport {
         try ingestQueue.sync {

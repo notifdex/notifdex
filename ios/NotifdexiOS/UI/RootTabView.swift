@@ -230,7 +230,7 @@ private struct WelcomeOnboardingSheet: View {
                             icon: "bolt.badge.automatic.fill",
                             tint: NotifdexTheme.celadon,
                             title: "1-Tap Capture via Apple Shortcuts",
-                            detail: "Requires iOS 27 / iPadOS 27 or later. Add Notifdex's pre-wired Notification shortcut, toggle it on, pick your apps, and enable Allow Running When Locked."
+                            detail: "Requires iOS 27 / iPadOS 27 or later. Add Notifdex's pre-wired Notification shortcut, set Automation: ON and Notify: OFF, pick your apps, and enable Allow Running When Locked."
                         )
                         OnboardingFeatureRow(
                             icon: "icloud.fill",

@@ -74,6 +74,7 @@ final class AppViewModel: ObservableObject {
 
     @Published var storageReport: StorageUsageReport? = nil
     @Published var storagePreview: StorageCleanupPreview? = nil
+    @Published var selectiveCounts: SelectiveCleanupCounts? = nil
     @Published var selectedCleanupPeriod: StorageCleanupPeriod = .olderThan90Days
     @Published var storageBusy: Bool = false
     @Published var storageResultMessage: String? = nil
@@ -331,9 +332,11 @@ final class AppViewModel: ObservableObject {
             do {
                 let report = try service.storageUsageReport()
                 let preview = try service.previewStorageCleanup(period: period)
+                let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     self?.storageReport = report
                     self?.storagePreview = preview
+                    self?.selectiveCounts = counts
                     self?.storageBusy = false
                 }
             } catch {
@@ -393,10 +396,12 @@ final class AppViewModel: ObservableObject {
                 let outcome = try service.performStorageCleanup(period: period)
                 let report = try service.storageUsageReport()
                 let preview = try service.previewStorageCleanup(period: activePeriod)
+                let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.storageReport = report
                     self.storagePreview = preview
+                    self.selectiveCounts = counts
                     self.storageBusy = false
                     let integrityNote = outcome.integrityOK ? "Integrity verified." : "Integrity warning."
                     let msg = "Removed \(outcome.removedObservations) alert(s), reclaimed \(outcome.formattedReclaimedBytes). \(integrityNote)"
@@ -406,6 +411,145 @@ final class AppViewModel: ObservableObject {
                         self.selectedAppFilter = nil
                     }
                     self.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.errorMessage = error.localizedDescription
+                    self?.storageBusy = false
+                }
+            }
+        }
+    }
+
+    func prepareAppCleanupPreview(
+        appLabel: String,
+        appLabels: [String],
+        onReady: @escaping @MainActor (AppStorageCleanupPreview) -> Void
+    ) {
+        guard !storageBusy else { return }
+        storageBusy = true
+        let service = self.service
+        let labels = appLabels.isEmpty ? [appLabel] : appLabels
+        Task.detached(priority: .utility) {
+            do {
+                let raw = try service.previewAppStorageCleanup(appLabels: labels, includeProtected: false)
+                let preview = AppStorageCleanupPreview(
+                    appLabel: appLabel,
+                    matchingLabels: raw.matchingLabels,
+                    removableObservationCount: raw.removableObservationCount,
+                    protectedObservationCount: raw.protectedObservationCount,
+                    totalObservationCount: raw.totalObservationCount,
+                    includeProtected: false
+                )
+                await MainActor.run { [weak self] in
+                    self?.storageBusy = false
+                    onReady(preview)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.errorMessage = error.localizedDescription
+                    self?.storageBusy = false
+                }
+            }
+        }
+    }
+
+    func executeAppHistoryCleanup(appLabel: String, appLabels: [String], includeProtected: Bool) {
+        guard !storageBusy else { return }
+        storageBusy = true
+        storageResultMessage = nil
+        let service = self.service
+        let activePeriod = self.selectedCleanupPeriod
+        let labels = appLabels.isEmpty ? [appLabel] : appLabels
+        Task.detached(priority: .utility) {
+            do {
+                let outcome = try service.clearAppHistory(appLabels: labels, includeProtected: includeProtected)
+                let report = try service.storageUsageReport()
+                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let counts = try service.selectiveCleanupCounts()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.storageReport = report
+                    self.storagePreview = preview
+                    self.selectiveCounts = counts
+                    self.storageBusy = false
+                    var msg = "Cleared \(outcome.removedObservations) \(appLabel) alert(s)"
+                    if outcome.preservedObservations > 0 {
+                        msg += " (\(outcome.preservedObservations) protected kept)"
+                    }
+                    msg += ", reclaimed \(outcome.formattedReclaimedBytes)."
+                    self.storageResultMessage = msg
+                    self.showToast(msg)
+                    if let selected = self.selectedAppFilter,
+                       labels.contains(where: { $0.caseInsensitiveCompare(selected) == .orderedSame }) {
+                        self.selectedAppFilter = nil
+                    }
+                    self.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.errorMessage = error.localizedDescription
+                    self?.storageBusy = false
+                }
+            }
+        }
+    }
+
+    func executeSampleAlertsCleanup() {
+        guard !storageBusy else { return }
+        storageBusy = true
+        storageResultMessage = nil
+        let service = self.service
+        let activePeriod = self.selectedCleanupPeriod
+        Task.detached(priority: .utility) {
+            do {
+                let outcome = try service.clearSampleNotifications()
+                let report = try service.storageUsageReport()
+                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let counts = try service.selectiveCleanupCounts()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.storageReport = report
+                    self.storagePreview = preview
+                    self.selectiveCounts = counts
+                    self.storageBusy = false
+                    let msg = "Removed \(outcome.removedObservations) sample/test alert(s)."
+                    self.storageResultMessage = msg
+                    self.showToast(msg)
+                    self.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.errorMessage = error.localizedDescription
+                    self?.storageBusy = false
+                }
+            }
+        }
+    }
+
+    func executeSelectiveUserDataCleanup(_ category: UserDataCleanupCategory) {
+        guard !storageBusy else { return }
+        storageBusy = true
+        storageResultMessage = nil
+        let service = self.service
+        let activePeriod = self.selectedCleanupPeriod
+        Task.detached(priority: .utility) {
+            do {
+                let outcome = try service.clearUserData(category: category)
+                let report = try service.storageUsageReport()
+                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let counts = try service.selectiveCleanupCounts()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.storageReport = report
+                    self.storagePreview = preview
+                    self.selectiveCounts = counts
+                    self.storageBusy = false
+                    let msg = "Cleared \(outcome.removedCount) \(category.title.lowercased())."
+                    self.storageResultMessage = msg
+                    self.showToast(msg)
+                    self.reload()
+                    self.triggerAutoSync(.localCapture)
                 }
             } catch {
                 await MainActor.run { [weak self] in
@@ -426,10 +570,12 @@ final class AppViewModel: ObservableObject {
                 let outcome = try service.compactDatabase()
                 let report = try service.storageUsageReport()
                 let preview = try service.previewStorageCleanup(period: activePeriod)
+                let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     self.storageReport = report
                     self.storagePreview = preview
+                    self.selectiveCounts = counts
                     self.storageBusy = false
                     let msg = outcome.vacuumPerformed
                         ? "Compacted database and reclaimed \(outcome.formattedReclaimedBytes)."
@@ -583,6 +729,18 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func deletePerson(_ person: PersonRecord) {
+        performAction(toast: "Deleted \(person.name).") {
+            try service.deletePerson(person.id)
+        }
+    }
+
+    func deleteAlert(_ item: HybridInboxItem) {
+        performAction(toast: "Deleted alert from this iPhone.", triggersSync: false) {
+            _ = try service.deleteObservations(item.observationIDs)
+        }
+    }
+
     func link(_ observationID: Int64, to personID: String?) {
         performAction {
             try service.link(observationID, to: personID)
@@ -675,6 +833,24 @@ final class AppViewModel: ObservableObject {
     func addCustomApp(name: String) {
         performAction(toast: "Added \(CaptureNormalizer.normalizeAppLabel(name)).") {
             settings = try service.addCustomApp(name: name)
+        }
+    }
+
+    func removeCustomApp(_ app: CaptureAppConfig) {
+        performAction(toast: "Removed \(app.name) from Capture.", triggersSync: false) {
+            settings = try service.removeCustomApp(id: app.id)
+        }
+    }
+
+    func resetCaptureAppsToDefaults() {
+        performAction(toast: "Restored default Capture apps.", triggersSync: false) {
+            settings = try service.resetCaptureAppsToDefaults()
+        }
+    }
+
+    func capturedCount(for app: CaptureAppConfig) -> Int {
+        stats.countByApp.reduce(0) { partial, entry in
+            app.matches(appLabel: entry.key) ? partial + entry.value : partial
         }
     }
 
@@ -787,8 +963,17 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func clearExecutionLogs() {
+        performAction(toast: "Cleared Shortcuts telemetry log.", triggersSync: false) {
+            try service.clearExecutionLogs()
+        }
+        if storageReport != nil {
+            refreshStorageUsage()
+        }
+    }
+
     func clearAllNotifications() {
-        performAction(toast: "Cleared Shortcuts telemetry log.") {
+        performAction(toast: "Cleared Shortcuts telemetry log.", triggersSync: false) {
             try service.clearAllNotifications()
             selectedAppFilter = nil
         }

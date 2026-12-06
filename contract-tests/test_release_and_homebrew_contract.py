@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD_APP = ROOT / "tools" / "build-app.sh"
 RENDER_CASK = ROOT / "tools" / "render-homebrew-cask.sh"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release-macos.yml"
+IOS_RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release-ios-testflight.yml"
 RELEASE_GUIDE = ROOT / "docs" / "release-signing.md"
 GITIGNORE = ROOT / ".gitignore"
 
@@ -208,6 +209,53 @@ class ReleaseAndHomebrewContractTests(unittest.TestCase):
         self.assertIn("< VERSION", mac_script)
         self.assertIn("< VERSION", ios_script)
         self.assertIn("repo_version=", workflow)
+
+    def test_ios_testflight_workflow_imports_reusable_p12_into_ephemeral_keychain_and_cleans_up(self):
+        workflow = IOS_RELEASE_WORKFLOW.read_text(encoding="utf-8")
+        for required in (
+            "APPLE_IOS_DEV_CERT_P12_BASE64",
+            "APPLE_IOS_DEV_CERT_P12_PASSWORD",
+            "security create-keychain",
+            "security set-keychain-settings",
+            "security unlock-keychain",
+            "security import",
+            "security set-key-partition-list -S apple-tool:,apple:,codesign:",
+            "security list-keychains -d user -s",
+            "security default-keychain -d user -s",
+            "security find-identity -v -p codesigning",
+            "if: always()",
+            "security delete-keychain",
+            "ios-dev-cert.p12",
+            "AuthKey_*.p8",
+        ):
+            self.assertIn(required, workflow)
+
+        # Ensure keychain import runs before archiving/uploading.
+        self.assertLess(
+            workflow.index("security set-key-partition-list"),
+            workflow.index("bash tools/archive-ios-testflight.sh"),
+        )
+
+        # GitHub Actions rejects references to `secrets.*` inside step/job `if:` expressions.
+        invalid_if_lines = [
+            f"line {idx}: {line.strip()}"
+            for idx, line in enumerate(workflow.splitlines(), start=1)
+            if re.match(r"^\s*if\s*:", line) and "secrets." in line
+        ]
+        self.assertEqual(
+            invalid_if_lines,
+            [],
+            f"Workflow must not reference secrets.* in if: expressions: {invalid_if_lines}",
+        )
+
+        guide = RELEASE_GUIDE.read_text(encoding="utf-8")
+        ops = (ROOT / "docs" / "operations.md").read_text(encoding="utf-8")
+        for secret_name in (
+            "APPLE_IOS_DEV_CERT_P12_BASE64",
+            "APPLE_IOS_DEV_CERT_P12_PASSWORD",
+        ):
+            self.assertIn(secret_name, guide)
+            self.assertIn(secret_name, ops)
 
 
 if __name__ == "__main__":

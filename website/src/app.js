@@ -605,3 +605,110 @@
 
   applyFilter("all");
 })();
+
+// iOS 27 walkthrough video synced setup steps
+(() => {
+  const video = document.getElementById("ios-walkthrough-video");
+  const steps = Array.from(document.querySelectorAll(".walkthrough-step[data-step-start]"));
+  const timeEl = document.getElementById("ios-walkthrough-time");
+  if (!(video instanceof HTMLVideoElement) || !steps.length) return;
+
+  function formatTime(seconds) {
+    const clamped = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function updateTimeDisplay() {
+    if (!timeEl) return;
+    const total = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 42;
+    if (video.currentTime > 0 && !video.ended) {
+      timeEl.textContent = `${formatTime(video.currentTime)} / ${formatTime(total)}`;
+    } else {
+      timeEl.textContent = formatTime(total);
+    }
+  }
+
+  function syncActiveStep(currentTime) {
+    let matched = steps[0];
+    for (const step of steps) {
+      const start = Number(step.dataset.stepStart);
+      const end = Number(step.dataset.stepEnd);
+      if (currentTime >= start && currentTime < end) {
+        matched = step;
+        break;
+      }
+    }
+    for (const step of steps) {
+      const active = step === matched;
+      step.classList.toggle("is-active", active);
+      const trigger = step.querySelector(".walkthrough-step-trigger");
+      if (trigger) {
+        if (active) {
+          trigger.setAttribute("aria-current", "step");
+        } else {
+          trigger.removeAttribute("aria-current");
+        }
+      }
+    }
+  }
+
+  function jumpToStep(step) {
+    const seek = Number(step.dataset.stepSeek ?? step.dataset.stepStart);
+    if (!Number.isFinite(seek)) return;
+    const target = Number.isFinite(video.duration) && video.duration > 0
+      ? Math.min(seek, Math.max(0, video.duration - 0.1))
+      : seek;
+
+    const applySeek = () => {
+      video.currentTime = target;
+      syncActiveStep(target);
+      updateTimeDisplay();
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {});
+      }
+    };
+
+    if (video.readyState >= 1) {
+      applySeek();
+    } else {
+      video.addEventListener("loadedmetadata", applySeek, { once: true });
+      video.load();
+    }
+  }
+
+  for (const step of steps) {
+    const trigger = step.querySelector(".walkthrough-step-trigger");
+    if (trigger) {
+      trigger.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        jumpToStep(step);
+      });
+    }
+    step.addEventListener("click", (ev) => {
+      if (ev.target instanceof Element && ev.target.closest("a, button")) return;
+      jumpToStep(step);
+    });
+  }
+
+  video.addEventListener("timeupdate", () => {
+    syncActiveStep(video.currentTime);
+    updateTimeDisplay();
+  });
+
+  video.addEventListener("seeked", () => {
+    syncActiveStep(video.currentTime);
+    updateTimeDisplay();
+  });
+
+  video.addEventListener("loadedmetadata", updateTimeDisplay);
+  video.addEventListener("ended", () => {
+    syncActiveStep(video.duration || 42);
+    updateTimeDisplay();
+  });
+
+  syncActiveStep(0);
+  updateTimeDisplay();
+})();

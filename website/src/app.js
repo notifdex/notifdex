@@ -5,7 +5,6 @@
   const THEME_KEY = "notifdex-theme";
   const themeToggleBtn = document.getElementById("theme-toggle");
   const themeLabelEl = themeToggleBtn?.querySelector(".theme-toggle-label");
-  const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
   function getSavedTheme() {
     try {
@@ -36,7 +35,8 @@
     }
   }
 
-  applyTheme(getSavedTheme() || (darkMedia.matches ? "dark" : "light"), false);
+  // Default to Light mode (Gallery Alabaster); respect explicit saved toggle choice
+  applyTheme(getSavedTheme() || "light", false);
 
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener("click", () => {
@@ -44,12 +44,6 @@
       applyTheme(current === "dark" ? "light" : "dark", true);
     });
   }
-
-  darkMedia.addEventListener("change", (ev) => {
-    if (!getSavedTheme()) {
-      applyTheme(ev.matches ? "dark" : "light", false);
-    }
-  });
 
   /* =========================================================================
      1. Cursor-reactive kinetic glass-leaf sculpture
@@ -591,6 +585,24 @@
     btn.addEventListener("click", () => {
       setPreviewPlatform(btn.dataset.previewPlatform || "macos");
     });
+  }
+
+  // On iPhone/iPad visitors, promote the iOS App Store CTA to primary and default preview to iPhone
+  const isIOSVisitor =
+    /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOSVisitor) {
+    const heroActions = document.getElementById("hero-actions");
+    const macCta = document.getElementById("hero-cta-mac");
+    const iosCta = document.getElementById("hero-cta-ios");
+    if (heroActions && macCta && iosCta) {
+      iosCta.classList.remove("action-secondary");
+      iosCta.classList.add("action-primary");
+      macCta.classList.remove("action-primary");
+      macCta.classList.add("action-secondary");
+      heroActions.insertBefore(iosCta, macCta);
+    }
+    setPreviewPlatform("ios");
   }
 
   // macOS People List | Map toggle & interactive Map node selection

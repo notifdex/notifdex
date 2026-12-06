@@ -14,47 +14,62 @@ class StorageCleanupContractTests(unittest.TestCase):
         old_obs = frozenset({old_norm, old_prot})
         prot_obs = frozenset({old_prot, rec_prot})
         user_data = frozenset({"people", "notes", "workspaces", "rules"})
+        selective_user_data = frozenset({"people", "notes", "rules"})
 
-        # State: (obs, pending, user_data, phase, wal_pending, pruned_old, pruned_all, integrity_ok, used_clear_all)
-        init = (all_obs, frozenset(), user_data, "idle", False, False, False, True, False)
+        # State: (obs, pending, pend_ud, user_data, opted_in_ud, phase, wal_pending, pruned_old, pruned_all, integrity_ok, used_clear_all)
+        init = (all_obs, frozenset(), frozenset(), user_data, frozenset(), "idle", False, False, False, True, False)
         visited = {init}
         queue = collections.deque([init])
         transitions = 0
 
         def next_states(s):
-            obs, pend, udata, phase, wal, p_old, p_all, ok, clear_all = s
+            obs, pend, pend_ud, udata, opted_ud, phase, wal, p_old, p_all, ok, clear_all = s
             out = []
             if phase == "idle":
                 targets = frozenset(o for o in obs if o in old_obs and o not in prot_obs)
                 if targets:
-                    out.append((obs, targets, udata, "deleting_age", wal, p_old, p_all, ok, clear_all))
+                    out.append((obs, targets, pend_ud, udata, opted_ud, "deleting_age", wal, p_old, p_all, ok, clear_all))
+                for o in (old_norm, rec_norm):
+                    if o in obs and o not in prot_obs:
+                        out.append((obs, frozenset({o}), pend_ud, udata, opted_ud, "deleting_app", wal, p_old, p_all, ok, clear_all))
                 if obs:
-                    out.append((obs, obs, udata, "deleting_all", wal, p_old, p_all, ok, clear_all))
+                    out.append((obs, obs, pend_ud, udata, opted_ud, "deleting_all", wal, p_old, p_all, ok, clear_all))
+                for d in selective_user_data:
+                    if d in udata:
+                        out.append((obs, pend, frozenset({d}), udata, opted_ud, "deleting_userdata", wal, p_old, p_all, ok, clear_all))
                 if wal:
-                    out.append((obs, pend, udata, "idle", False, p_old, p_all, ok, clear_all))
+                    out.append((obs, pend, pend_ud, udata, opted_ud, "idle", False, p_old, p_all, ok, clear_all))
                 for o in (old_norm, rec_norm):
                     if o not in obs and not (p_old and o in old_obs) and not p_all:
-                        out.append((obs | {o}, pend, udata, "idle", wal, p_old, p_all, ok, clear_all))
-            elif phase in ("deleting_age", "deleting_all"):
+                        out.append((obs | {o}, pend, pend_ud, udata, opted_ud, "idle", wal, p_old, p_all, ok, clear_all))
+            elif phase in ("deleting_age", "deleting_app", "deleting_all", "deleting_userdata"):
                 # CommitDelete
                 out.append((
-                    obs - pend, frozenset(), udata, "vacuuming", True, True,
-                    True if phase == "deleting_all" else p_all, ok,
+                    obs if phase == "deleting_userdata" else obs - pend,
+                    frozenset(),
+                    frozenset(),
+                    udata - pend_ud if phase == "deleting_userdata" else udata,
+                    opted_ud | pend_ud if phase == "deleting_userdata" else opted_ud,
+                    "vacuuming",
+                    True,
+                    True if phase in ("deleting_age", "deleting_all") else p_old,
+                    True if phase == "deleting_all" else p_all,
+                    ok,
                     True if phase == "deleting_all" else clear_all
                 ))
                 # CrashDuringDelete (atomic rollback)
-                out.append((obs, frozenset(), udata, "idle", wal, p_old, p_all, ok, clear_all))
+                out.append((obs, frozenset(), frozenset(), udata, opted_ud, "idle", wal, p_old, p_all, ok, clear_all))
             elif phase == "vacuuming":
                 # CompleteMaintenance
-                out.append((obs, pend, udata, "idle", False, p_old, p_all, ok, clear_all))
+                out.append((obs, pend, pend_ud, udata, opted_ud, "idle", False, p_old, p_all, ok, clear_all))
                 # InterruptMaintenance
-                out.append((obs, pend, udata, "idle", wal, p_old, p_all, ok, clear_all))
+                out.append((obs, pend, pend_ud, udata, opted_ud, "idle", wal, p_old, p_all, ok, clear_all))
             return out
 
         while queue:
             s = queue.popleft()
-            obs, pend, udata, phase, wal, p_old, p_all, ok, clear_all = s
-            self.assertEqual(udata, user_data)
+            obs, pend, pend_ud, udata, opted_ud, phase, wal, p_old, p_all, ok, clear_all = s
+            self.assertTrue((user_data - opted_ud).issubset(udata))
             self.assertTrue(ok)
             if not clear_all:
                 self.assertTrue(prot_obs.issubset(obs))
@@ -63,9 +78,10 @@ class StorageCleanupContractTests(unittest.TestCase):
 
             for ns in next_states(s):
                 transitions += 1
-                nobs, _, _, nphase, _, np_old, np_all, _, _ = ns
-                if phase in ("deleting_age", "deleting_all") and nphase == "idle":
+                nobs, _, _, nudata, _, nphase, _, np_old, np_all, _, _ = ns
+                if phase in ("deleting_age", "deleting_app", "deleting_all", "deleting_userdata") and nphase == "idle":
                     self.assertEqual(nobs, obs)
+                    self.assertEqual(nudata, udata)
                 if p_old:
                     self.assertTrue(np_old)
                 if p_all:
@@ -74,8 +90,8 @@ class StorageCleanupContractTests(unittest.TestCase):
                     visited.add(ns)
                     queue.append(ns)
 
-        self.assertGreaterEqual(len(visited), 10)
-        self.assertGreaterEqual(transitions, 15)
+        self.assertGreaterEqual(len(visited), 40)
+        self.assertGreaterEqual(transitions, 80)
         self.assertTrue((ROOT / "spec" / "StorageCleanup.tla").is_file())
         self.assertTrue((ROOT / "spec" / "StorageCleanup.cfg").is_file())
 

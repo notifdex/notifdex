@@ -7,6 +7,7 @@ struct InboxView: View {
     var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
     @State private var inspectedItem: HybridInboxItem?
+    @State private var itemPendingDelete: HybridInboxItem?
     @State private var showingHideRules = false
 
     var body: some View {
@@ -137,6 +138,45 @@ struct InboxView: View {
                                     }
                                     .tint(NotifdexTheme.celadon)
                                 }
+                                .contextMenu {
+                                    Button {
+                                        viewModel.toggleRead(item.primary)
+                                    } label: {
+                                        Label(item.primary.isRead ? "Mark Unread" : "Mark Read",
+                                              systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
+                                    }
+                                    Button {
+                                        viewModel.toggleFlag(item.primary)
+                                    } label: {
+                                        Label(item.primary.isFlagged ? "Remove Flag" : "Flag Alert",
+                                              systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
+                                    }
+                                    Button {
+                                        viewModel.toggleSaved(item.primary)
+                                    } label: {
+                                        Label(item.primary.saved ? "Remove from Saved" : "Save Alert",
+                                              systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
+                                    }
+                                    Divider()
+                                    if viewModel.inboxFilter == .hidden {
+                                        Button {
+                                            viewModel.restoreAlert(item.primary)
+                                        } label: {
+                                            Label("Restore Alert", systemImage: "arrow.uturn.backward")
+                                        }
+                                    } else {
+                                        Button {
+                                            viewModel.hideAlert(item.primary)
+                                        } label: {
+                                            Label("Hide Alert", systemImage: "eye.slash")
+                                        }
+                                    }
+                                    Button(role: .destructive) {
+                                        itemPendingDelete = item
+                                    } label: {
+                                        Label("Delete Permanently…", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
                         .listStyle(.plain)
@@ -184,6 +224,26 @@ struct InboxView: View {
             }
             .sheet(isPresented: $showingHideRules) {
                 HideRulesSheet(viewModel: viewModel)
+            }
+            .confirmationDialog(
+                "Delete alert permanently?",
+                isPresented: Binding(
+                    get: { itemPendingDelete != nil },
+                    set: { if !$0 { itemPendingDelete = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = itemPendingDelete {
+                    Button("Delete Permanently", role: .destructive) {
+                        itemPendingDelete = nil
+                        viewModel.deleteAlert(target)
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    itemPendingDelete = nil
+                }
+            } message: {
+                Text("This device only: permanently removes this notification from this iPhone. People, Notes, and your paired Mac are not affected.")
             }
         }
     }
@@ -411,6 +471,7 @@ struct HybridNotificationDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showingNewPerson = false
     @State private var newPersonName = ""
+    @State private var confirmingDeleteAlert = false
     @State private var followUpDate: Date
     @State private var followUpJustScheduled = false
     @State private var followUpFeedbackTask: Task<Void, Never>?
@@ -653,6 +714,14 @@ struct HybridNotificationDetailSheet: View {
                     LabeledContent("Sources", value: item.provenanceBadges.joined(separator: " · "))
                     LabeledContent("Observations", value: "\(item.observationIDs.count)")
                 }
+
+                Section {
+                    Button(role: .destructive) {
+                        confirmingDeleteAlert = true
+                    } label: {
+                        Label("Delete Alert Permanently…", systemImage: "trash")
+                    }
+                }
             }
             .navigationTitle(entry.app)
             .navigationBarTitleDisplayMode(.inline)
@@ -667,6 +736,19 @@ struct HybridNotificationDetailSheet: View {
                     viewModel.createPerson(name: newPersonName, linking: entry.id)
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog(
+                "Delete alert permanently?",
+                isPresented: $confirmingDeleteAlert,
+                titleVisibility: .visible
+            ) {
+                Button("Delete Permanently", role: .destructive) {
+                    viewModel.deleteAlert(item)
+                    dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This device only: permanently removes this notification from this iPhone. People, Notes, and your paired Mac are not affected.")
             }
             .onDisappear {
                 followUpFeedbackTask?.cancel()
@@ -735,11 +817,24 @@ private struct HideRulesSheet: View {
                             ))
                             .labelsHidden()
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
                                 viewModel.removeHideRule(rule.match)
                             } label: {
                                 Label("Remove", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button {
+                                viewModel.setHideRuleEnabled(rule.match, enabled: !rule.enabled)
+                            } label: {
+                                Label(rule.enabled ? "Pause Rule" : "Resume Rule",
+                                      systemImage: rule.enabled ? "pause.circle" : "play.circle")
+                            }
+                            Button(role: .destructive) {
+                                viewModel.removeHideRule(rule.match)
+                            } label: {
+                                Label("Delete Rule", systemImage: "trash")
                             }
                         }
                     }

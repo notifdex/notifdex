@@ -1305,4 +1305,116 @@ final class NotifdexCaptureTests: XCTestCase {
             "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666"
         )
     }
+
+    func testRemoveCustomAppAndResetCaptureDefaultsPreservesCapturedAlerts() throws {
+        let dbURL = tempDir.appendingPathComponent("custom-app-reset.db")
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        // Add custom app Telegram and capture an alert from it.
+        _ = try service.addCustomApp(name: "Telegram")
+        let added = try service.settings()
+        let telegram = try XCTUnwrap(added.appConfig(for: "Telegram"))
+        XCTAssertFalse(telegram.isBuiltIn)
+
+        let captured = try service.ingest(IncomingNotificationPayload(
+            app: "Telegram", title: "Alex", body: "Meet at 5?", receivedAt: Date(timeIntervalSince1970: 1_760_000_000)
+        ))
+        guard case .captured = captured else {
+            return XCTFail("Expected Telegram alert to be captured")
+        }
+
+        // Built-in apps cannot be removed via removeCustomApp.
+        XCTAssertThrowsError(try service.removeCustomApp(id: "mail"))
+
+        // Removing custom app removes it from settings without deleting captured alerts.
+        let afterRemove = try service.removeCustomApp(id: telegram.id)
+        XCTAssertNil(afterRemove.appConfig(for: "Telegram"))
+        XCTAssertEqual(try service.coreStore.observationCount(), 1)
+
+        // Enable Gmail, add custom Signal, dismiss Slack suggestion, then reset to defaults.
+        _ = try service.enableOrAddApp(named: "Gmail")
+        _ = try service.addCustomApp(name: "Signal")
+        _ = try service.dismissSkippedAppSuggestion(appLabel: "Slack")
+        let reset = try service.resetCaptureAppsToDefaults()
+        XCTAssertEqual(reset.apps.filter(\.enabled).map(\.name), ["Mail", "Messages"])
+        XCTAssertNil(reset.appConfig(for: "Signal"))
+        XCTAssertTrue(reset.dismissedSkippedAppLabels.isEmpty)
+        XCTAssertEqual(try service.coreStore.observationCount(), 1)
+    }
+
+    func testPerAppSampleAndSelectiveUserDataCleanupViaCaptureService() throws {
+        let dbURL = tempDir.appendingPathComponent("granular-cleanup.db")
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Seed 3 onboarding sample alerts (manual_test) + 2 real Mail alerts (1 flagged) + 1 real Messages alert.
+        let seeded = try service.seedSampleAlerts(at: now)
+        XCTAssertEqual(seeded, 3)
+
+        let realMail1 = try service.ingest(IncomingNotificationPayload(
+            app: "Mail", title: "Promo", body: "Sale", receivedAt: now.addingTimeInterval(10), channel: .iosShortcuts
+        ))
+        let realMail2 = try service.ingest(IncomingNotificationPayload(
+            app: "Mail", title: "Boss", body: "Review Q4", receivedAt: now.addingTimeInterval(20), channel: .iosShortcuts
+        ))
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages", title: "Maya", body: "On my way", receivedAt: now.addingTimeInterval(30), channel: .iosShortcuts
+        ))
+        guard case .captured(let mail1Record) = realMail1,
+              case .captured(let mail2Record) = realMail2 else {
+            return XCTFail("Expected real Mail alerts to capture")
+        }
+        try service.setFlag(mail2Record.id, flagged: true)
+
+        // 1. Clear sample/test alerts only.
+        let sampleResult = try service.clearSampleNotifications(now: now.timeIntervalSince1970 + 40)
+        XCTAssertEqual(sampleResult.removedObservations, 3)
+        XCTAssertTrue(sampleResult.integrityOK)
+        XCTAssertEqual(try service.coreStore.observationCount(), 3)
+
+        // 2. Per-app cleanup for Mail preserves flagged alert by default.
+        let mailPreview = try service.previewAppStorageCleanup(appLabels: ["Mail"], includeProtected: false)
+        XCTAssertEqual(mailPreview.removableObservationCount, 1)
+        XCTAssertEqual(mailPreview.protectedObservationCount, 1)
+
+        let mailResult = try service.clearAppHistory(appLabels: ["Mail"], includeProtected: false, now: now.timeIntervalSince1970 + 50)
+        XCTAssertEqual(mailResult.removedObservations, 1)
+        XCTAssertEqual(mailResult.preservedObservations, 1)
+        XCTAssertEqual(try service.coreStore.observationCount(), 2)
+        XCTAssertNil(try service.entry(id: mail1Record.id))
+        XCTAssertNotNil(try service.entry(id: mail2Record.id))
+
+        // 3. Telemetry log clearing removes intent_execution_logs without removing captured alerts.
+        XCTAssertFalse(try service.executionLogs().isEmpty)
+        try service.clearExecutionLogs()
+        XCTAssertTrue(try service.executionLogs().isEmpty)
+        XCTAssertEqual(try service.coreStore.observationCount(), 2)
+
+        // 4. Selective user-data cleanup (hide rules, notes, people, follow-ups) works independently.
+        _ = try service.addHideRule(InboxRuleMatch(app: "Mail", field: .title, text: "Spam"))
+        let personID = try service.createPerson(name: "Maya", linking: mail2Record.id)
+        try service.addPersonNote(personID: personID, title: "Pref", body: "Morning meetings")
+        try service.savePersonalNote(folderID: nil, title: "Scratch", body: "Test note")
+        try service.scheduleFollowUp(mail2Record.id, dueAt: now.timeIntervalSince1970 + 7200)
+
+        let counts = try service.selectiveCleanupCounts()
+        XCTAssertEqual(counts.hideRulesCount, 1)
+        XCTAssertEqual(counts.peopleCount, 1)
+        XCTAssertEqual(counts.totalNotesCount, 2)
+        XCTAssertEqual(counts.openFollowUpsCount, 1)
+
+        XCTAssertEqual(try service.clearUserData(category: .hideRules).removedCount, 1)
+        XCTAssertEqual(try service.clearUserData(category: .followUps).removedCount, 1)
+        XCTAssertEqual(try service.clearUserData(category: .notes).removedCount, 2)
+        XCTAssertEqual(try service.clearUserData(category: .people).removedCount, 1)
+
+        let countsAfter = try service.selectiveCleanupCounts()
+        XCTAssertEqual(countsAfter.hideRulesCount, 0)
+        XCTAssertEqual(countsAfter.peopleCount, 0)
+        XCTAssertEqual(countsAfter.totalNotesCount, 0)
+        XCTAssertEqual(countsAfter.openFollowUpsCount, 0)
+        XCTAssertEqual(try service.coreStore.observationCount(), 2)
+    }
 }

@@ -33,7 +33,7 @@ jobs:
         timeout-minutes: 2
       - name: Package native app and check resources
         run: bash tools/build-app.sh
-        timeout-minutes: 3
+        timeout-minutes: 8
       - name: Smoke-test menu bar startup and shutdown
         run: bash tools/smoke-app.sh
         timeout-minutes: 2

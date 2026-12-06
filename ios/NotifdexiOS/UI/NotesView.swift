@@ -70,11 +70,18 @@ struct NotesView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .swipeActions {
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
                                     viewModel.deletePersonalNote(note.id)
                                 } label: {
                                     Label("Delete", systemImage: "trash")
+                                }
+                            }
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    viewModel.deletePersonalNote(note.id)
+                                } label: {
+                                    Label("Delete Note", systemImage: "trash")
                                 }
                             }
                         }

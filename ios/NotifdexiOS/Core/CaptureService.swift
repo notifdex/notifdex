@@ -560,7 +560,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     /// Restores the Capture app list to fresh-install defaults (Mail & Messages enabled,
-    /// other built-in apps disabled, custom apps removed, dismissed skipped-app suggestions cleared)
+    /// other apps removed, dismissed skipped-app suggestions cleared)
     /// without deleting any captured notifications.
     @discardableResult
     public func resetCaptureAppsToDefaults() throws -> CaptureSettingsState {

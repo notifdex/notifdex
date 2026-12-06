@@ -1009,7 +1009,13 @@ final class NotifdexCaptureTests: XCTestCase {
         let store = try NotificationStore(databaseURL: dbURL)
         let service = CaptureService(store: store)
 
-        // WhatsApp is in defaultApps with enabled: false.
+        // Explicitly configure WhatsApp as a disabled app in settings.
+        _ = try service.updateSettings { state in
+            state.apps.append(
+                CaptureAppConfig(id: "whatsapp", name: "WhatsApp", labels: ["WhatsApp"], enabled: false, isBuiltIn: false)
+            )
+        }
+
         let message = try CaptureNotificationIntent.execute(
             app: "WhatsApp",
             title: "Alex",
@@ -1020,6 +1026,7 @@ final class NotifdexCaptureTests: XCTestCase {
         )
 
         XCTAssertTrue(message.contains("WhatsApp"), "Expected skip summary mentioning app, got: \(message)")
+        XCTAssertTrue(message.contains("turned off"), "Expected disabled-app skip message, got: \(message)")
         XCTAssertEqual(try service.coreStore.observationCount(), 0)
 
         let logs = try service.executionLogs(limit: 5)
@@ -1180,19 +1187,21 @@ final class NotifdexCaptureTests: XCTestCase {
 
         XCTAssertEqual(
             settings.apps.map(\.id),
-            ["mail", "messages", "discord", "gmail", "linkedin", "slack", "whatsapp", "x"],
-            "Fresh-install defaults should pin Mail and Messages first, followed alphabetically by disabled apps without WeChat"
+            ["mail", "messages"],
+            "Fresh-install defaults should include only Mail and Messages (#188)"
         )
-        XCTAssertNil(settings.apps.first(where: { $0.id == "wechat" }), "WeChat must not be included in fresh-install defaults (#183)")
-
-        let enabledIDs = settings.apps.filter(\.enabled).map(\.id)
-        XCTAssertEqual(enabledIDs, ["mail", "messages"])
+        XCTAssertTrue(settings.apps.allSatisfy { $0.enabled && $0.isBuiltIn })
         XCTAssertTrue(settings.isAppEnabled("Mail"))
         XCTAssertTrue(settings.isAppEnabled("Messages"))
 
-        for expectedDisabled in ["discord", "gmail", "linkedin", "slack", "whatsapp", "x"] {
-            let app = try XCTUnwrap(settings.apps.first(where: { $0.id == expectedDisabled }), "Missing catalog app \(expectedDisabled)")
-            XCTAssertFalse(app.enabled, "Catalog app \(expectedDisabled) should start disabled on fresh installs")
+        for omittedApp in ["Discord", "Gmail", "LinkedIn", "Slack", "WhatsApp", "WeChat", "X"] {
+            XCTAssertNil(settings.appConfig(for: omittedApp), "Third-party app \(omittedApp) must not be pre-populated on fresh installs (#188)")
+            XCTAssertFalse(settings.isAppEnabled(omittedApp))
+            XCTAssertNotEqual(
+                NotifdexTheme.symbol(for: omittedApp),
+                "bell.badge.fill",
+                "NotifdexTheme should keep dedicated icon mapping for \(omittedApp) when added by the user"
+            )
         }
     }
 
@@ -1224,7 +1233,15 @@ final class NotifdexCaptureTests: XCTestCase {
         let service = CaptureService(store: store)
         let baseTime: Double = 1_765_500_000
 
-        // 1. Trigger skipped alerts for a disabled catalog app (Gmail) and an unconfigured app (Telegram).
+        // Explicitly seed Gmail as a disabled configured app so we test both
+        // a disabled existing app (Gmail) and an unconfigured app (Telegram).
+        _ = try service.updateSettings { state in
+            state.apps.append(
+                CaptureAppConfig(id: "gmail", name: "Gmail", labels: ["Gmail"], enabled: false, isBuiltIn: false)
+            )
+        }
+
+        // 1. Trigger skipped alerts for a disabled configured app (Gmail) and an unconfigured app (Telegram).
         _ = try CaptureNotificationIntent.execute(
             app: "Gmail", title: "Priya", subtitle: nil, body: "Deck ready",
             receivedAt: Date(timeIntervalSince1970: baseTime), service: service
@@ -1332,12 +1349,15 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertNil(afterRemove.appConfig(for: "Telegram"))
         XCTAssertEqual(try service.coreStore.observationCount(), 1)
 
-        // Enable Gmail, add custom Signal, dismiss Slack suggestion, then reset to defaults.
+        // Add Gmail and Signal, dismiss Slack suggestion, then reset to defaults.
         _ = try service.enableOrAddApp(named: "Gmail")
         _ = try service.addCustomApp(name: "Signal")
         _ = try service.dismissSkippedAppSuggestion(appLabel: "Slack")
         let reset = try service.resetCaptureAppsToDefaults()
+        XCTAssertEqual(reset.apps.map(\.id), ["mail", "messages"])
         XCTAssertEqual(reset.apps.filter(\.enabled).map(\.name), ["Mail", "Messages"])
+        XCTAssertTrue(reset.apps.allSatisfy { $0.enabled && $0.isBuiltIn })
+        XCTAssertNil(reset.appConfig(for: "Gmail"))
         XCTAssertNil(reset.appConfig(for: "Signal"))
         XCTAssertTrue(reset.dismissedSkippedAppLabels.isEmpty)
         XCTAssertEqual(try service.coreStore.observationCount(), 1)

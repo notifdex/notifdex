@@ -60,7 +60,24 @@ base64 -i Notifdex_macOS_Developer_ID_CloudKit.provisionprofile | gh secret set 
 
 When `APPLE_MAC_CLOUDKIT_PROFILE_BASE64` is set, [`.github/workflows/release-macos.yml`](../.github/workflows/release-macos.yml) embeds the profile, signs with [`Resources/NotifdexMacRelease.entitlements`](../Resources/NotifdexMacRelease.entitlements) (`Production` CloudKit environment, plus `aps-environment` automatically when granted by the profile), verifies the entitlements and launch via `tools/smoke-app.sh`, and cleans up the temporary profile in `if: always()`.
 
-### 5. Add GitHub Actions secrets in `notifdex/notifdex`
+### 5. Export a reusable Apple Development certificate (`.p12`) for iOS TestFlight CI
+
+`ios/NotifdexiOS.xcodeproj` uses `CODE_SIGN_STYLE = Automatic`, so `xcodebuild archive -allowProvisioningUpdates` signs the archive with an **Apple Development** certificate before `-exportArchive` re-signs for TestFlight distribution. On ephemeral GitHub Actions runners with an empty keychain, Xcode would otherwise mint a brand-new `Created via API` Apple Development certificate on every run and exhaust Apple's account certificate quota after ~12 runs ([#190](https://github.com/notifdex/notifdex/issues/190)).
+
+Importing a reusable `.p12` into an ephemeral keychain in [`.github/workflows/release-ios-testflight.yml`](../.github/workflows/release-ios-testflight.yml) ensures Xcode reuses the same certificate across all CI runs:
+
+1. In **Keychain Access → My Certificates**, find **`Apple Development: …`** (under Team ID `HNH4DY9A2T`), right-click it → **Export…**, save as `ios-dev-cert.p12`, and protect it with a strong export password.
+2. Base64-encode it and store both secrets in GitHub Actions (then remove the local `.p12` file):
+
+```bash
+base64 -i ios-dev-cert.p12 | gh secret set APPLE_IOS_DEV_CERT_P12_BASE64 --repo notifdex/notifdex
+# Also set APPLE_IOS_DEV_CERT_P12_PASSWORD to the export password
+rm -f ios-dev-cert.p12
+```
+
+- **Troubleshooting quota errors:** If the account already hit Apple's certificate limit (`Your account has reached the maximum number of certificates`), open [Apple Developer → Certificates](https://developer.apple.com/account/resources/certificates/list) and revoke orphaned **`Created via API`** (`Development`, `All`) certificates while keeping your personal `Developer ID Application`, local `Apple Development`, and `Distribution Managed` certificates.
+
+### 6. Add GitHub Actions secrets in `notifdex/notifdex`
 
 In **GitHub → `notifdex/notifdex` → Settings → Secrets and variables → Actions → New repository secret**, add:
 
@@ -72,6 +89,8 @@ In **GitHub → `notifdex/notifdex` → Settings → Secrets and variables → A
 | `APPLE_NOTARY_KEY_P8_BASE64` | Base64 output of `AuthKey_<KEY_ID>.p8` |
 | `APPLE_NOTARY_KEY_ID` | The 10-character Key ID from App Store Connect |
 | `APPLE_NOTARY_ISSUER_ID` | The UUID Issuer ID from App Store Connect |
+| `APPLE_IOS_DEV_CERT_P12_BASE64` | Base64 output of reusable `ios-dev-cert.p12` (`Apple Development`) for `release-ios-testflight.yml` ([#190](https://github.com/notifdex/notifdex/issues/190)) |
+| `APPLE_IOS_DEV_CERT_P12_PASSWORD` | Export password you set for `ios-dev-cert.p12` |
 | `APPLE_MAC_CLOUDKIT_PROFILE_BASE64` *(recommended)* | Base64 output of the Developer ID `.provisionprofile` for `com.notifdex.mac` (`iCloud.com.notifdex.shared`) |
 | `HOMEBREW_TAP_DEPLOY_KEY` *(optional)* | Private ed25519 SSH key whose public half is a write-enabled Deploy Key on `notifdex/homebrew-tap` (never expires) |
 

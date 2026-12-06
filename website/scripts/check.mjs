@@ -26,6 +26,8 @@ const requiredFiles = [
   "app-icon.png",
   "apple-touch-icon.png",
   "favicon.png",
+  "ios-setup-walkthrough.mp4",
+  "ios-setup-poster.jpg",
   "og-card.svg",
   "_headers",
   "robots.txt",
@@ -98,10 +100,15 @@ if (failures.length === 0) {
   }
 
   // Local static asset links referenced from index.html exist in dist/
-  const assetRefs = [...indexHtml.matchAll(/(?:href|src)="\/([^"#?]+)(?:[?#][^"]*)?"/g)].map((m) => m[1]);
+  const assetRefs = [...indexHtml.matchAll(/(?:href|src|poster)="\/([^"#?]+)(?:[?#][^"]*)?"/g)].map((m) => m[1]);
   for (const ref of assetRefs) {
     assert(existsSync(path.join(distDir, ref)), `Broken local asset/link in index.html: /${ref}`);
   }
+
+  // iOS 27 walkthrough video embed & poster (#176)
+  assert(indexHtml.includes('id="ios-walkthrough-video"'), "index.html missing #ios-walkthrough-video element");
+  assert(indexHtml.includes('src="/ios-setup-walkthrough.mp4"'), "index.html missing /ios-setup-walkthrough.mp4 source");
+  assert(indexHtml.includes('poster="/ios-setup-poster.jpg"'), "index.html missing /ios-setup-poster.jpg poster");
 
   // Content-hash cache-busting so returning visitors never hit stale 4h-cached JS/CSS after deploys
   const stylesHash = createHash("sha256").update(stylesCss).digest("hex").slice(0, 10);

@@ -17,6 +17,7 @@ function assert(condition, message) {
 
 const requiredFiles = [
   "index.html",
+  "ios-setup.html",
   "updates.html",
   "faq.html",
   "privacy.html",
@@ -40,6 +41,7 @@ for (const rel of requiredFiles) {
 
 if (failures.length === 0) {
   const indexHtml = readFileSync(path.join(distDir, "index.html"), "utf8");
+  const iosSetupHtml = readFileSync(path.join(distDir, "ios-setup.html"), "utf8");
   const updatesHtml = readFileSync(path.join(distDir, "updates.html"), "utf8");
   const faqHtml = readFileSync(path.join(distDir, "faq.html"), "utf8");
   const privacyHtml = readFileSync(path.join(distDir, "privacy.html"), "utf8");
@@ -51,19 +53,21 @@ if (failures.length === 0) {
   const stylesCss = readFileSync(path.join(distDir, "styles.css"), "utf8");
 
   // Branding compliance (#38): avoid "Rolodex" in public website assets.
-  const publicBundle = `${indexHtml}\n${updatesHtml}\n${faqHtml}\n${privacyHtml}\n${notFoundHtml}\n${appJs}`;
+  const publicBundle = `${indexHtml}\n${iosSetupHtml}\n${updatesHtml}\n${faqHtml}\n${privacyHtml}\n${notFoundHtml}\n${appJs}`;
   assert(!/\brolodex\b/i.test(publicBundle), "Public website must not use the term 'Rolodex' (see issue #38)");
 
   // Public contact info compliance (#109): use @notifdex.com aliases and never expose @gmail.com addresses.
   assert(!/@gmail\.com\b/i.test(publicBundle), "Public website must not contain hardcoded @gmail.com addresses (see issue #109)");
   assert(indexHtml.includes('href="mailto:support@notifdex.com"'), "index.html missing mailto:support@notifdex.com link");
+  assert(iosSetupHtml.includes('href="mailto:support@notifdex.com"'), "ios-setup.html missing mailto:support@notifdex.com link");
   assert(updatesHtml.includes('href="mailto:support@notifdex.com"'), "updates.html missing mailto:support@notifdex.com link");
   assert(faqHtml.includes('href="mailto:support@notifdex.com"'), "faq.html missing mailto:support@notifdex.com link");
   assert(privacyHtml.includes('href="mailto:support@notifdex.com"'), "privacy.html missing mailto:support@notifdex.com link");
   assert(privacyHtml.includes('href="mailto:hello@notifdex.com"'), "privacy.html missing mailto:hello@notifdex.com link");
 
-  // Canonical host, bundled icon, and required links (#57)
+  // Canonical host, bundled icon, and required links (#57, #195)
   assert(indexHtml.includes('rel="canonical" href="https://notifdex.com/"'), "index.html missing canonical link for https://notifdex.com/");
+  assert(iosSetupHtml.includes('rel="canonical" href="https://notifdex.com/ios-setup"'), "ios-setup.html missing canonical link for https://notifdex.com/ios-setup");
   assert(updatesHtml.includes('rel="canonical" href="https://notifdex.com/updates.html"'), "updates.html missing canonical link");
   assert(faqHtml.includes('rel="canonical" href="https://notifdex.com/faq.html"'), "faq.html missing canonical link");
   assert(privacyHtml.includes('rel="canonical" href="https://notifdex.com/privacy.html"'), "privacy.html missing canonical link");
@@ -72,13 +76,16 @@ if (failures.length === 0) {
   assert(indexHtml.includes("https://github.com/notifdex/notifdex"), "index.html missing GitHub repository link");
   assert(indexHtml.includes("https://github.com/notifdex/notifdex#run-the-menu-bar-app"), "index.html missing install guide link");
   assert(indexHtml.includes("https://github.com/notifdex/notifdex/issues"), "index.html missing support link");
+  assert(indexHtml.includes('href="/ios-setup"'), "index.html missing link to /ios-setup");
   assert(indexHtml.includes('href="/updates.html"'), "index.html missing link to /updates.html");
   assert(indexHtml.includes('href="/faq.html"'), "index.html missing link to /faq.html");
   assert(indexHtml.includes('href="/privacy.html"'), "index.html missing link to /privacy.html");
+  assert(faqHtml.includes('href="/ios-setup"'), "faq.html missing link to /ios-setup");
 
   // Sticky header scroll offset protection & dark mode toggle
   assert(/scroll-margin-top\s*:/.test(stylesCss), "styles.css should set scroll-margin-top so anchored sections clear the sticky header");
   assert(indexHtml.includes('id="theme-toggle"'), "index.html missing visible #theme-toggle button for dark/light mode");
+  assert(iosSetupHtml.includes('id="theme-toggle"'), "ios-setup.html missing visible #theme-toggle button");
   assert(updatesHtml.includes('id="theme-toggle"'), "updates.html missing visible #theme-toggle button");
   assert(faqHtml.includes('id="theme-toggle"'), "faq.html missing visible #theme-toggle button");
   assert(privacyHtml.includes('id="theme-toggle"'), "privacy.html missing visible #theme-toggle button");
@@ -86,6 +93,7 @@ if (failures.length === 0) {
 
   const allHtmlPages = [
     ["index.html", indexHtml],
+    ["ios-setup.html", iosSetupHtml],
     ["updates.html", updatesHtml],
     ["faq.html", faqHtml],
     ["privacy.html", privacyHtml],
@@ -99,16 +107,26 @@ if (failures.length === 0) {
     assert(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), `${name} contains an inline <script> tag that violates CSP`);
   }
 
-  // Local static asset links referenced from index.html exist in dist/
-  const assetRefs = [...indexHtml.matchAll(/(?:href|src|poster)="\/([^"#?]+)(?:[?#][^"]*)?"/g)].map((m) => m[1]);
-  for (const ref of assetRefs) {
-    assert(existsSync(path.join(distDir, ref)), `Broken local asset/link in index.html: /${ref}`);
+  // Local static asset links referenced from all HTML pages exist in dist/ (supporting Cloudflare Pages clean URLs)
+  for (const [name, html] of allHtmlPages) {
+    const assetRefs = [...html.matchAll(/(?:href|src|poster)="\/([^"#?]+)(?:[?#][^"]*)?"/g)].map((m) => m[1]);
+    for (const ref of assetRefs) {
+      const exactPath = path.join(distDir, ref);
+      const cleanHtmlPath = path.join(distDir, `${ref}.html`);
+      assert(
+        existsSync(exactPath) || existsSync(cleanHtmlPath),
+        `Broken local asset/link in ${name}: /${ref}`
+      );
+    }
   }
 
-  // iOS 27 walkthrough video embed & poster (#176)
-  assert(indexHtml.includes('id="ios-walkthrough-video"'), "index.html missing #ios-walkthrough-video element");
-  assert(indexHtml.includes('src="/ios-setup-walkthrough.mp4"'), "index.html missing /ios-setup-walkthrough.mp4 source");
-  assert(indexHtml.includes('poster="/ios-setup-poster.jpg"'), "index.html missing /ios-setup-poster.jpg poster");
+  // iOS 27 walkthrough video embed & poster live on dedicated /ios-setup page (#176, #195)
+  assert(!indexHtml.includes('id="ios-walkthrough-video"'), "index.html should keep the homepage lightweight and link to /ios-setup instead of embedding #ios-walkthrough-video");
+  assert(indexHtml.includes('id="demo-ios-stage"'), "index.html missing #demo-ios-stage interactive iPhone preview");
+  assert(indexHtml.includes('data-preview-platform="ios"'), "index.html missing iPhone preview switcher button");
+  assert(iosSetupHtml.includes('id="ios-walkthrough-video"'), "ios-setup.html missing #ios-walkthrough-video element");
+  assert(iosSetupHtml.includes('src="/ios-setup-walkthrough.mp4"'), "ios-setup.html missing /ios-setup-walkthrough.mp4 source");
+  assert(iosSetupHtml.includes('poster="/ios-setup-poster.jpg"'), "ios-setup.html missing /ios-setup-poster.jpg poster");
 
   // Content-hash cache-busting so returning visitors never hit stale 4h-cached JS/CSS after deploys
   const stylesHash = createHash("sha256").update(stylesCss).digest("hex").slice(0, 10);
@@ -134,6 +152,7 @@ if (failures.length === 0) {
   // robots.txt and sitemap.xml
   assert(robots.includes("Sitemap: https://notifdex.com/sitemap.xml"), "robots.txt missing sitemap URL");
   assert(sitemap.includes("<loc>https://notifdex.com/</loc>"), "sitemap.xml missing apex URL");
+  assert(sitemap.includes("<loc>https://notifdex.com/ios-setup</loc>"), "sitemap.xml missing ios-setup URL");
   assert(sitemap.includes("<loc>https://notifdex.com/updates.html</loc>"), "sitemap.xml missing updates URL");
   assert(sitemap.includes("<loc>https://notifdex.com/faq.html</loc>"), "sitemap.xml missing faq URL");
   assert(sitemap.includes("<loc>https://notifdex.com/privacy.html</loc>"), "sitemap.xml missing privacy URL");

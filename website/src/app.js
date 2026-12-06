@@ -5,7 +5,6 @@
   const THEME_KEY = "notifdex-theme";
   const themeToggleBtn = document.getElementById("theme-toggle");
   const themeLabelEl = themeToggleBtn?.querySelector(".theme-toggle-label");
-  const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
   function getSavedTheme() {
     try {
@@ -36,7 +35,8 @@
     }
   }
 
-  applyTheme(getSavedTheme() || (darkMedia.matches ? "dark" : "light"), false);
+  // Default to Light mode (Gallery Alabaster); respect explicit saved toggle choice
+  applyTheme(getSavedTheme() || "light", false);
 
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener("click", () => {
@@ -44,12 +44,6 @@
       applyTheme(current === "dark" ? "light" : "dark", true);
     });
   }
-
-  darkMedia.addEventListener("change", (ev) => {
-    if (!getSavedTheme()) {
-      applyTheme(ev.matches ? "dark" : "light", false);
-    }
-  });
 
   /* =========================================================================
      1. Cursor-reactive kinetic glass-leaf sculpture
@@ -533,10 +527,35 @@
   renderList();
   renderInspector(sampleAlerts[0]);
 
-  // Today follow-up toggles
+  // Today follow-up toggles (synced across Mac and iPhone previews)
+  const completedFollowups = new Set();
   const toggleButtons = Array.from(document.querySelectorAll("[data-toggle-followup]"));
+
+  function syncFollowupState(id) {
+    const isDone = completedFollowups.has(id);
+    const matchingRows = Array.from(document.querySelectorAll(`.followup-row[data-followup-id="${id}"]`));
+    for (const row of matchingRows) {
+      row.classList.toggle("is-done", isDone);
+      const btn = row.querySelector("[data-toggle-followup]");
+      if (btn) {
+        btn.textContent = isDone ? "Reopen" : "Done";
+        btn.setAttribute("aria-pressed", String(isDone));
+      }
+    }
+  }
+
   for (const btn of toggleButtons) {
     btn.addEventListener("click", () => {
+      const id = btn.dataset.toggleFollowup;
+      if (id) {
+        if (completedFollowups.has(id)) {
+          completedFollowups.delete(id);
+        } else {
+          completedFollowups.add(id);
+        }
+        syncFollowupState(id);
+        return;
+      }
       const row = btn.closest(".followup-row");
       if (!row) return;
       const done = row.classList.toggle("is-done");
@@ -544,6 +563,345 @@
       btn.setAttribute("aria-pressed", String(done));
     });
   }
+
+  // Mac / iPhone interactive preview switcher
+  const previewPlatformButtons = Array.from(document.querySelectorAll("[data-preview-platform]"));
+  const iosStage = document.getElementById("demo-ios-stage");
+  const macControls = document.getElementById("preview-mac-controls");
+  const iosControls = document.getElementById("preview-ios-controls");
+
+  function setPreviewPlatform(platform) {
+    const isIos = platform === "ios";
+    if (appWindow) appWindow.hidden = isIos;
+    if (iosStage) iosStage.hidden = !isIos;
+    if (macControls) macControls.hidden = isIos;
+    if (iosControls) iosControls.hidden = !isIos;
+    for (const btn of previewPlatformButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.previewPlatform === platform));
+    }
+  }
+
+  for (const btn of previewPlatformButtons) {
+    btn.addEventListener("click", () => {
+      setPreviewPlatform(btn.dataset.previewPlatform || "macos");
+    });
+  }
+
+  // On iPhone/iPad visitors, promote the iOS App Store CTA to primary and default preview to iPhone
+  const isIOSVisitor =
+    /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOSVisitor) {
+    const heroActions = document.getElementById("hero-actions");
+    const macCta = document.getElementById("hero-cta-mac");
+    const iosCta = document.getElementById("hero-cta-ios");
+    if (heroActions && macCta && iosCta) {
+      iosCta.classList.remove("action-secondary");
+      iosCta.classList.add("action-primary");
+      macCta.classList.remove("action-primary");
+      macCta.classList.add("action-secondary");
+      heroActions.insertBefore(iosCta, macCta);
+    }
+    setPreviewPlatform("ios");
+  }
+
+  // macOS People List | Map toggle & interactive Map node selection
+  const peopleModeButtons = Array.from(document.querySelectorAll("[data-people-mode]"));
+  const peopleListView = document.getElementById("people-list-view");
+  const peopleMapView = document.getElementById("people-map-view");
+  for (const btn of peopleModeButtons) {
+    btn.addEventListener("click", () => {
+      const isMap = btn.dataset.peopleMode === "map";
+      if (peopleListView) peopleListView.hidden = isMap;
+      if (peopleMapView) peopleMapView.hidden = !isMap;
+      for (const other of peopleModeButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+    });
+  }
+
+  const mapPeople = {
+    hannah: {
+      name: "Hannah Park",
+      ring: "Inner ring · Pinned",
+      activity: "12 alerts in 30d · Friends, Running club",
+      channels: "Messages, WhatsApp, Gmail",
+      note: "Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.",
+    },
+    marco: {
+      name: "Marco Rossi",
+      ring: "Inner ring · Active",
+      activity: "7 alerts in 30d · Home",
+      channels: "WhatsApp, Messages",
+      note: "Bringing warm limestone kitchen tile samples around 4 PM today.",
+    },
+    priya: {
+      name: "Priya Nair",
+      ring: "Middle ring · Follow-up due",
+      activity: "4 alerts in 30d · Work",
+      channels: "Gmail, Slack",
+      note: "Connected her with Sam; follow up Friday at 10 AM to set up coffee next week.",
+    },
+    daniel: {
+      name: "Daniel Okafor",
+      ring: "Outer ring · Quiet",
+      activity: "1 alert in 30d · Community",
+      channels: "LinkedIn",
+      note: "Met after last week’s talk—offered coffee next time in Seattle.",
+    },
+  };
+
+  const mapPersonButtons = Array.from(document.querySelectorAll("[data-map-person]"));
+  for (const btn of mapPersonButtons) {
+    btn.addEventListener("click", () => {
+      const person = mapPeople[btn.dataset.mapPerson || "hannah"];
+      if (!person) return;
+      for (const other of mapPersonButtons) {
+        other.classList.toggle("is-selected", other === btn);
+      }
+      const fields = {
+        "map-detail-ring": person.ring,
+        "map-detail-name": person.name,
+        "map-detail-activity": person.activity,
+        "map-detail-channels": person.channels,
+        "map-detail-note": person.note,
+      };
+      for (const [id, text] of Object.entries(fields)) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+      }
+    });
+  }
+
+  // macOS compact glassmorphic UtilityModalOverlay (Apps & Recovery pop-up modals)
+  const utilityModalButtons = Array.from(document.querySelectorAll("[data-utility-modal]"));
+  const utilityModal = document.getElementById("mac-utility-modal");
+  const utilityModalClose = document.getElementById("utility-modal-close");
+  const utilityModalIcon = document.getElementById("utility-modal-icon");
+  const utilityModalTitle = document.getElementById("utility-modal-title");
+  const utilityModalBadge = document.getElementById("utility-modal-badge");
+  const utilityModalSubtitle = document.getElementById("utility-modal-subtitle");
+  const utilityModalApps = document.getElementById("utility-modal-apps");
+  const utilityModalRecovery = document.getElementById("utility-modal-recovery");
+  let activeUtilityModal = null;
+
+  function setUtilityModal(kind) {
+    activeUtilityModal = activeUtilityModal === kind ? null : kind;
+    if (utilityModal) utilityModal.hidden = !activeUtilityModal;
+    for (const btn of utilityModalButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.utilityModal === activeUtilityModal));
+    }
+    if (!activeUtilityModal) return;
+
+    const isApps = activeUtilityModal === "apps";
+    if (utilityModalIcon) utilityModalIcon.textContent = isApps ? "⊞" : "↻";
+    if (utilityModalTitle) utilityModalTitle.textContent = isApps ? "Apps" : "Recovery";
+    if (utilityModalBadge) {
+      utilityModalBadge.textContent = isApps ? "4 enabled" : "Paired";
+    }
+    if (utilityModalSubtitle) {
+      utilityModalSubtitle.textContent = isApps
+        ? "Choose which Mac and forwarded iPhone apps Notifdex captures."
+        : "Notification Center wake scans, sleep coverage gaps, and iCloud Sync.";
+    }
+    if (utilityModalApps) utilityModalApps.hidden = !isApps;
+    if (utilityModalRecovery) utilityModalRecovery.hidden = isApps;
+  }
+
+  for (const btn of utilityModalButtons) {
+    btn.addEventListener("click", () => {
+      setUtilityModal(btn.dataset.utilityModal || "apps");
+    });
+  }
+
+  for (const btn of navButtons) {
+    btn.addEventListener("click", () => {
+      if (activeUtilityModal) setUtilityModal(null);
+    });
+  }
+
+  if (utilityModalClose) {
+    utilityModalClose.addEventListener("click", () => setUtilityModal(null));
+  }
+
+  if (utilityModal) {
+    utilityModal.addEventListener("click", (ev) => {
+      if (ev.target === utilityModal) setUtilityModal(null);
+    });
+  }
+
+  // iPhone interactive preview: tabs, inbox list, scope + app filters, detail drill-in, setup subtabs
+  const iosTabButtons = Array.from(document.querySelectorAll("[data-ios-tab]"));
+  const iosPanels = Array.from(document.querySelectorAll("[data-ios-panel]"));
+  const iosAlertListEl = document.getElementById("demo-ios-alert-list");
+  const iosInboxListView = document.getElementById("ios-inbox-list-view");
+  const iosInboxDetailView = document.getElementById("ios-inbox-detail-view");
+  const iosDetailBackBtn = document.getElementById("ios-detail-back");
+  const iosFilterButtons = Array.from(document.querySelectorAll("[data-ios-filter]"));
+  const iosAppFilterButtons = Array.from(document.querySelectorAll("[data-ios-app-filter]"));
+  const iosSetupSubButtons = Array.from(document.querySelectorAll("[data-ios-setup-sub]"));
+  const iosSetupNavTitle = document.getElementById("ios-setup-nav-title");
+  const iosSetupCapturePane = document.getElementById("ios-setup-capture-pane");
+  const iosSetupSyncPane = document.getElementById("ios-setup-sync-pane");
+  let iosActiveFilter = "all";
+  let iosActiveApp = "all";
+
+  const iosAppGlyphs = {
+    Messages: "💬",
+    WhatsApp: "✆",
+    Gmail: "✉",
+    LinkedIn: "in",
+  };
+
+  function openIosDetail(alert) {
+    const fields = {
+      "ios-detail-meta": `${alert.app} · ${alert.time} · iPhone`,
+      "ios-detail-title": alert.title,
+      "ios-detail-body": alert.body,
+      "ios-detail-person": alert.person,
+      "ios-detail-workspace": alert.workspace,
+      "ios-detail-followup": alert.followup,
+    };
+    for (const [id, text] of Object.entries(fields)) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+    if (iosInboxListView) iosInboxListView.hidden = true;
+    if (iosInboxDetailView) iosInboxDetailView.hidden = false;
+  }
+
+  function closeIosDetail() {
+    if (iosInboxDetailView) iosInboxDetailView.hidden = true;
+    if (iosInboxListView) iosInboxListView.hidden = false;
+  }
+
+  function renderIosList() {
+    if (!iosAlertListEl) return;
+    const items = sampleAlerts.filter((item) => {
+      if (iosActiveFilter === "unread" && !item.unread) return false;
+      if (iosActiveFilter === "flagged" && !item.flagged) return false;
+      if (iosActiveApp !== "all" && item.app !== iosActiveApp) return false;
+      return true;
+    });
+
+    iosAlertListEl.textContent = "";
+    for (const item of items) {
+      const appSlug = item.app.toLowerCase();
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "ios-inbox-row";
+
+      const badge = document.createElement("span");
+      badge.className = `ios-app-badge ios-app-badge-${appSlug}`;
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = iosAppGlyphs[item.app] || "●";
+      if (item.unread) {
+        const dot = document.createElement("span");
+        dot.className = "ios-unread-dot";
+        badge.appendChild(dot);
+      }
+
+      const main = document.createElement("div");
+      main.className = "ios-row-main";
+
+      const top = document.createElement("div");
+      top.className = "ios-row-top";
+
+      const appName = document.createElement("span");
+      appName.className = `ios-app-name ios-app-name-${appSlug}`;
+      appName.textContent = item.app;
+
+      const prov = document.createElement("span");
+      prov.className = "ios-prov-pill";
+      prov.textContent = "iPhone";
+
+      const right = document.createElement("span");
+      right.className = "ios-row-right";
+      if (item.flagged) {
+        const flag = document.createElement("span");
+        flag.className = "ios-flag-mark";
+        flag.textContent = "⚑";
+        flag.setAttribute("aria-hidden", "true");
+        right.appendChild(flag);
+      }
+      right.appendChild(document.createTextNode(item.time));
+
+      top.appendChild(appName);
+      top.appendChild(prov);
+      top.appendChild(right);
+
+      const sender = document.createElement("div");
+      sender.className = "ios-row-sender";
+      sender.textContent = item.sender;
+
+      const body = document.createElement("div");
+      body.className = "ios-row-body";
+      body.textContent = item.body;
+
+      main.appendChild(top);
+      main.appendChild(sender);
+      main.appendChild(body);
+
+      row.appendChild(badge);
+      row.appendChild(main);
+
+      row.addEventListener("click", () => openIosDetail(item));
+      iosAlertListEl.appendChild(row);
+    }
+  }
+
+  for (const btn of iosTabButtons) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.iosTab;
+      for (const other of iosTabButtons) {
+        other.setAttribute("aria-selected", String(other === btn));
+      }
+      for (const panel of iosPanels) {
+        panel.hidden = panel.dataset.iosPanel !== target;
+      }
+      if (target === "inbox") {
+        closeIosDetail();
+      }
+    });
+  }
+
+  for (const btn of iosFilterButtons) {
+    btn.addEventListener("click", () => {
+      iosActiveFilter = btn.dataset.iosFilter || "all";
+      for (const other of iosFilterButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      renderIosList();
+    });
+  }
+
+  for (const btn of iosAppFilterButtons) {
+    btn.addEventListener("click", () => {
+      iosActiveApp = btn.dataset.iosAppFilter || "all";
+      for (const other of iosAppFilterButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      renderIosList();
+    });
+  }
+
+  for (const btn of iosSetupSubButtons) {
+    btn.addEventListener("click", () => {
+      const isSync = btn.dataset.iosSetupSub === "sync";
+      if (iosSetupCapturePane) iosSetupCapturePane.hidden = isSync;
+      if (iosSetupSyncPane) iosSetupSyncPane.hidden = !isSync;
+      if (iosSetupNavTitle) iosSetupNavTitle.textContent = isSync ? "Sync & Status" : "Capture";
+      for (const other of iosSetupSubButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+    });
+  }
+
+  if (iosDetailBackBtn) {
+    iosDetailBackBtn.addEventListener("click", closeIosDetail);
+  }
+
+  renderIosList();
 
   // Copy install command
   const copyBtn = document.getElementById("copy-install-btn");

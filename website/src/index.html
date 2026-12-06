@@ -36,6 +36,7 @@
         <a href="#preview">Preview</a>
         <a href="#index">How it works</a>
         <a href="#install">Install</a>
+        <a href="/ios-setup">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/faq.html">FAQ</a>
         <a href="/privacy.html">Privacy</a>
@@ -63,21 +64,25 @@
           <div class="hero-lead">
             <p>
               You glance at a text between meetings, swipe it away, and forget which app it came from
-              by dinner. Notifdex sits in your Mac’s menu bar and on your iPhone, catches your
-              notifications as they arrive, and keeps them searchable on your own devices—organized
-              around people, with notes and follow-ups.
+              by dinner. Notifdex catches your notifications as they arrive on your Mac and iPhone,
+              and keeps them searchable on your own devices—organized around people, with notes and
+              follow-ups.
             </p>
           </div>
-          <div class="hero-actions">
-            <a class="action-primary" href="#install">Install on macOS</a>
-            <a class="action-secondary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>
-            <a class="action-link" href="#ios-setup">iPhone setup</a>
+          <div id="hero-actions" class="hero-actions">
+            <a id="hero-cta-mac" class="action-primary" href="#install">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="3" width="12" height="8.2" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.35" /><line x1="1" y1="13" x2="15" y2="13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+              <span>Get for macOS</span>
+            </a>
+            <a id="hero-cta-ios" class="action-secondary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">
+              <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35" /><line x1="6.8" y1="12.4" x2="9.2" y2="12.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+              <span>iPhone &amp; iPad (App Store)</span>
+            </a>
+            <a class="action-link" href="/ios-setup">iOS setup guide &rarr;</a>
           </div>
-          <p class="hero-os-note">
-            <strong>iPhone &amp; iPad:</strong> Requires <strong>iOS 27 / iPadOS 27 or later</strong>
-            (Apple’s Shortcuts Notification automation trigger requires OS 27+).
+          <p class="hero-colophon">
+            Free &amp; open source &middot; Local-first &middot; Optional private iCloud sync &middot; macOS 14+ &amp; iOS 27+
           </p>
-          <p class="hero-colophon">Free &amp; open source &middot; Local-first &middot; Optional private iCloud sync</p>
         </div>
 
         <div id="hero-stage" class="hero-stage" aria-label="Interactive glass-leaf illustration">
@@ -96,12 +101,18 @@
     <section id="preview" class="plate-section" aria-label="Interactive App Center preview">
       <div class="container">
         <div class="plate-header">
-          <div>
-            <p class="plate-label">Interactive preview</p>
-            <p class="plate-note">Sample data only—nothing here touches your Mac.</p>
+          <div class="plate-title-group">
+            <div class="plate-title-row">
+              <p class="plate-label">Interactive preview</p>
+              <div class="preview-platform-group" role="group" aria-label="Preview platform">
+                <button type="button" class="preview-platform-btn" data-preview-platform="macos" aria-pressed="true">Mac</button>
+                <button type="button" class="preview-platform-btn" data-preview-platform="ios" aria-pressed="false">iPhone</button>
+              </div>
+            </div>
+            <p class="plate-note">Sample data only—nothing here touches your devices.</p>
           </div>
 
-          <div class="atelier-bar">
+          <div id="preview-mac-controls" class="atelier-bar">
             <span class="atelier-caption">Theme</span>
             <div class="swatch-group" role="group" aria-label="Window theme">
               <button type="button" class="swatch-btn" data-pigment-choice="mineral" aria-pressed="true">
@@ -130,6 +141,12 @@
               </button>
             </div>
           </div>
+
+          <div id="preview-ios-controls" class="ios-preview-meta" hidden>
+            <span class="platform-pill platform-ios">iOS 27</span>
+            <span class="ios-preview-meta-text">Active via Apple Shortcuts</span>
+            <a class="action-link" href="/ios-setup">Setup guide &rarr;</a>
+          </div>
         </div>
 
         <div id="demo-app-window" class="app-window" data-pigment="mineral">
@@ -140,35 +157,104 @@
                 <span class="tl tl-min"></span>
                 <span class="tl tl-max"></span>
               </div>
+              <span class="window-chrome-icon" aria-hidden="true" title="Toggle sidebar">
+                <svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
+              </span>
               <span class="window-name">
                 <img src="/app-icon.png" alt="" width="17" height="17" />
                 <span>Notifdex</span>
               </span>
             </div>
-            <div class="window-status">
-              <span class="status-dot" aria-hidden="true"></span>
-              <span>Collecting</span>
+            <div class="window-right">
+              <span class="window-chrome-icon" aria-hidden="true" title="Toggle inspector">
+                <svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="10.5" y1="2.5" x2="10.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
+              </span>
             </div>
           </div>
 
           <div class="window-shell">
             <aside class="window-sidebar" role="tablist" aria-label="App Center views">
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="inbox" aria-selected="true">
-                <span>Inbox</span>
-                <span class="sidebar-count">4</span>
-              </button>
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="today" aria-selected="false">
-                <span>Today</span>
-                <span class="sidebar-count">3</span>
-              </button>
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="people" aria-selected="false">
-                <span>People</span>
-                <span class="sidebar-count">4</span>
-              </button>
-              <div class="sidebar-rule" aria-hidden="true"></div>
-              <button type="button" class="sidebar-btn" role="tab" data-app-view="recovery" aria-selected="false">
-                <span>Recovery</span>
-              </button>
+              <div class="sidebar-group">
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="inbox" aria-selected="true">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M2.2 9.5 3.6 3.5h8.8l1.4 6v3H2.2v-3Zm0 0h3.5l1 1.6h2.6l1-1.6h3.5" /></svg>
+                    <span>Inbox</span>
+                  </span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="today" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.25" /><line x1="2" y1="6.5" x2="14" y2="6.5" stroke="currentColor" stroke-width="1.1" /><line x1="5.2" y1="1.6" x2="5.2" y2="4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><line x1="10.8" y1="1.6" x2="10.8" y2="4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
+                    <span>Today</span>
+                  </span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="people" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="6.2" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.25" /><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" d="M2.2 13c.5-2 2-3.2 4-3.2s3.5 1.2 4 3.2" /><circle cx="11.2" cy="6.2" r="1.6" fill="none" stroke="currentColor" stroke-width="1.15" /><path fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" d="M11 9.8c1.4.2 2.4 1.1 2.8 2.6" /></svg>
+                    <span>People</span>
+                  </span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="notes" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="3" y="2" width="10" height="12" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="5.3" y1="5.5" x2="10.7" y2="5.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /><line x1="5.3" y1="8.2" x2="10.7" y2="8.2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /><line x1="5.3" y1="10.8" x2="8.6" y2="10.8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /></svg>
+                    <span>Notes</span>
+                  </span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="docs" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" d="M3.5 2h6l3 3v9h-9V2Z" /><path fill="none" stroke="currentColor" stroke-width="1.1" d="M9.5 2v3h3" /><line x1="5.5" y1="8" x2="10.5" y2="8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /><line x1="5.5" y1="10.6" x2="9.2" y2="10.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" /></svg>
+                    <span>Docs</span>
+                  </span>
+                </button>
+              </div>
+
+              <div class="sidebar-group sidebar-library-group">
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="flagged" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M3.5 2.5v11M3.5 3h8.2l-1.6 2.8 1.6 2.8H3.5" /></svg>
+                    <span>Flagged</span>
+                  </span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="saved" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M4 2.5h8v11L8 10.7 4 13.5v-11Z" /></svg>
+                    <span>Saved</span>
+                  </span>
+                </button>
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="hidden" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" d="M2.2 8c1.4-2.5 3.6-3.8 5.8-3.8 2.2 0 4.4 1.3 5.8 3.8-1.4 2.5-3.6 3.8-5.8 3.8-2.2 0-4.4-1.3-5.8-3.8Z" /><line x1="2.8" y1="2.8" x2="13.2" y2="13.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
+                    <span>Hidden</span>
+                  </span>
+                </button>
+              </div>
+
+              <div class="sidebar-spacer" aria-hidden="true"></div>
+
+              <div class="sidebar-group sidebar-secondary-group">
+                <button type="button" class="sidebar-btn" data-utility-modal="apps" aria-pressed="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /><rect x="9" y="9" width="4.8" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
+                    <span>Apps</span>
+                  </span>
+                  <span class="sidebar-count">4</span>
+                </button>
+                <button type="button" class="sidebar-btn" data-utility-modal="recovery" aria-pressed="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" d="M3.2 8a4.8 4.8 0 1 1 1.4 3.4M3.2 5.2v2.8H6" /></svg>
+                    <span>Recovery</span>
+                  </span>
+                </button>
+              </div>
+
+              <div class="sidebar-footer" aria-label="Collection status">
+                <span class="sidebar-live">
+                  <span class="status-dot" aria-hidden="true"></span>
+                  <span>Live &middot; 4</span>
+                </span>
+                <span class="sidebar-sliders" aria-hidden="true" title="Appearance Studio">
+                  <svg viewBox="0 0 16 16" width="13" height="13"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /><circle cx="6" cy="4.5" r="1.4" fill="currentColor" /><line x1="2.5" y1="8" x2="13.5" y2="8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /><circle cx="10.5" cy="8" r="1.4" fill="currentColor" /><line x1="2.5" y1="11.5" x2="13.5" y2="11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /><circle cx="7.5" cy="11.5" r="1.4" fill="currentColor" /></svg>
+                </span>
+              </div>
             </aside>
 
             <div class="window-main">
@@ -235,61 +321,67 @@
                   <h3>Today</h3>
                   <p class="pane-sub">Reminders you attached to notifications, sorted by when they’re due.</p>
                   <ul class="hairline-list">
-                    <li class="followup-row">
+                    <li class="followup-row" data-followup-id="f1">
                       <div>
                         <div class="followup-title alert-sender">Reply to Hannah Park about Thursday and ask for the PT’s name</div>
                         <div class="field-label">Thursday, 12:00 PM &middot; Messages &middot; Friends</div>
                       </div>
-                      <button type="button" class="followup-toggle" data-toggle-followup aria-pressed="false">Done</button>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f1" aria-pressed="false">Done</button>
                     </li>
-                    <li class="followup-row">
+                    <li class="followup-row" data-followup-id="f2">
                       <div>
                         <div class="followup-title alert-sender">Confirm 4 PM tile sample drop-off with Marco Rossi</div>
                         <div class="field-label">Today, 3:00 PM &middot; WhatsApp &middot; Home</div>
                       </div>
-                      <button type="button" class="followup-toggle" data-toggle-followup aria-pressed="false">Done</button>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f2" aria-pressed="false">Done</button>
                     </li>
-                    <li class="followup-row">
+                    <li class="followup-row" data-followup-id="f3">
                       <div>
                         <div class="followup-title alert-sender">Send Priya Nair a note to set up coffee next week</div>
                         <div class="field-label">Friday, 10:00 AM &middot; Gmail &middot; Work</div>
                       </div>
-                      <button type="button" class="followup-toggle" data-toggle-followup aria-pressed="false">Done</button>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f3" aria-pressed="false">Done</button>
                     </li>
                   </ul>
                 </div>
               </div>
 
-              <!-- People -->
+              <!-- People (matches WorkflowView + PeopleMapView + PersonChannelsView) -->
               <div class="view-panel" data-view-panel="people" role="tabpanel" hidden>
-                <div class="single-pane">
-                  <div class="people-grid">
-                    <div>
-                      <h3>Hannah Park</h3>
-                      <p class="pane-sub">Friends, Running club &middot; Connected across Messages, WhatsApp, and Gmail.</p>
-                      <div class="field-label">Shared note</div>
-                      <p class="note-excerpt">
-                        Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
-                      </p>
+                <div class="people-shell">
+                  <div class="people-toolbar">
+                    <div class="people-toolbar-left">
+                      <span class="mac-pill-control">
+                        <span id="people-selected-name">Hannah Park</span>
+                        <span aria-hidden="true">&#9662;</span>
+                      </span>
+                      <span class="mac-pill-control">+ New Person</span>
                     </div>
-                    <div>
-                      <div class="field-label">Recent timeline</div>
-                      <ul class="hairline-list">
-                        <li>
+                    <div class="mac-segmented" role="group" aria-label="People view mode">
+                      <button type="button" class="mac-seg-btn" data-people-mode="list" aria-pressed="true">List</button>
+                      <button type="button" class="mac-seg-btn" data-people-mode="map" aria-pressed="false">Map</button>
+                    </div>
+                  </div>
+
+                  <div id="people-list-view" class="inbox-split people-split">
+                    <div class="inbox-list-col">
+                      <div class="people-col-header">Recent activity</div>
+                      <ul class="people-activity-list">
+                        <li class="people-activity-row">
                           <div class="alert-row-meta">
                             <span class="alert-source">Messages &middot; iPhone</span>
                             <span class="alert-time">10:14</span>
                           </div>
                           <div class="alert-excerpt">Still good for Thursday? Also found that physical therapist my sister recommended—let me know if you want her number.</div>
                         </li>
-                        <li>
+                        <li class="people-activity-row">
                           <div class="alert-row-meta">
                             <span class="alert-source">WhatsApp &middot; iPhone</span>
                             <span class="alert-time">Tue</span>
                           </div>
                           <div class="alert-excerpt">We’re meeting at Green Lake at 7:30 Saturday morning if your knee is feeling better.</div>
                         </li>
-                        <li>
+                        <li class="people-activity-row">
                           <div class="alert-row-meta">
                             <span class="alert-source">Gmail &middot; iPhone</span>
                             <span class="alert-time">Mon</span>
@@ -298,34 +390,554 @@
                         </li>
                       </ul>
                     </div>
+
+                    <div class="inspector-col">
+                      <div>
+                        <div class="inspector-meta">Inner ring &middot; Pinned</div>
+                        <h3 class="inspector-title">Hannah Park</h3>
+                        <div class="people-ws-pills">
+                          <span class="mini-btn">Friends</span>
+                          <span class="mini-btn">Running club</span>
+                        </div>
+                      </div>
+                      <div class="people-card-section">
+                        <div class="field-label">Channels</div>
+                        <ul class="channels-list">
+                          <li><strong>Messages</strong> <span>Hannah Park &middot; Auto-match</span></li>
+                          <li><strong>WhatsApp</strong> <span>Hannah Park &middot; Auto-match</span></li>
+                          <li><strong>Gmail</strong> <span>hannah@example.com</span></li>
+                        </ul>
+                      </div>
+                      <div class="people-card-section">
+                        <div class="field-label">Notes</div>
+                        <p class="note-excerpt">
+                          Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="people-map-view" class="people-map-layout" hidden>
+                    <div class="people-map-main">
+                      <div class="map-controls-bar">
+                        <div class="map-filter-group" aria-label="Activity filters">
+                          <span class="map-chip is-selected">All</span>
+                          <span class="map-chip">Active</span>
+                          <span class="map-chip">Gone quiet</span>
+                          <span class="map-chip">Pinned</span>
+                          <span class="map-chip">Follow-ups</span>
+                        </div>
+                        <span class="map-window-pill">30d</span>
+                      </div>
+                      <div class="people-map-canvas" aria-label="Concentric-ring relationship activity map">
+                        <div class="map-ring map-ring-outer" aria-hidden="true"></div>
+                        <div class="map-ring map-ring-mid" aria-hidden="true"></div>
+                        <div class="map-ring map-ring-inner" aria-hidden="true"></div>
+                        <div class="map-node map-node-you">You</div>
+                        <button type="button" class="map-node map-node-a is-selected" data-map-person="hannah">
+                          <span class="map-dot map-dot-friends" aria-hidden="true"></span>
+                          <span>Hannah Park</span>
+                        </button>
+                        <button type="button" class="map-node map-node-b" data-map-person="marco">
+                          <span class="map-dot map-dot-home" aria-hidden="true"></span>
+                          <span>Marco Rossi</span>
+                        </button>
+                        <button type="button" class="map-node map-node-c" data-map-person="priya">
+                          <span class="map-dot map-dot-work" aria-hidden="true"></span>
+                          <span>Priya Nair</span>
+                        </button>
+                        <button type="button" class="map-node map-node-d" data-map-person="daniel">
+                          <span class="map-dot map-dot-community" aria-hidden="true"></span>
+                          <span>Daniel Okafor</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="inspector-col people-map-inspector">
+                      <div class="inspector-meta" id="map-detail-ring">Inner ring &middot; Pinned</div>
+                      <h3 class="inspector-title" id="map-detail-name">Hannah Park</h3>
+                      <div class="people-card-section">
+                        <div class="field-label">Relationship activity</div>
+                        <div class="field-value" id="map-detail-activity">12 alerts in 30d &middot; Friends, Running club</div>
+                      </div>
+                      <div class="people-card-section">
+                        <div class="field-label">Channels</div>
+                        <div class="field-value" id="map-detail-channels">Messages, WhatsApp, Gmail</div>
+                      </div>
+                      <div class="people-card-section">
+                        <div class="field-label">Note</div>
+                        <p class="note-excerpt" id="map-detail-note">
+                          Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Recovery -->
-              <div class="view-panel" data-view-panel="recovery" role="tabpanel" hidden>
+              <!-- Notes -->
+              <div class="view-panel" data-view-panel="notes" role="tabpanel" hidden>
                 <div class="single-pane">
-                  <h3>Recovery</h3>
-                  <p class="pane-sub">
-                    Checks Notification Center for alerts you haven’t cleared yet, and notes when your Mac was asleep so you know what might have been missed.
-                  </p>
+                  <h3>Notes</h3>
+                  <p class="pane-sub">Personal folders and People Notes stay in sync with your iPhone.</p>
                   <ul class="hairline-list">
                     <li>
                       <div class="alert-row-meta">
-                        <span class="alert-source">Wake scan completed</span>
-                        <span class="alert-time">08:02</span>
+                        <span class="alert-source">People Notes &middot; Hannah Park</span>
+                        <span class="alert-time">Today</span>
                       </div>
-                      <div class="alert-excerpt">3 unread notifications recovered from Notification Center.</div>
+                      <div class="alert-excerpt">Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.</div>
                     </li>
                     <li>
                       <div class="alert-row-meta">
-                        <span class="alert-source">Time away</span>
-                        <span class="alert-time">00:15 – 08:01</span>
+                        <span class="alert-source">My Notes &middot; Home</span>
+                        <span class="alert-time">Today</span>
                       </div>
-                      <div class="alert-excerpt">Mac was asleep. Alerts cleared on your iPhone overnight aren’t visible to macOS.</div>
+                      <div class="alert-excerpt">Kitchen remodel: Marco dropping off warm limestone tile samples at 4 PM.</div>
                     </li>
                   </ul>
                 </div>
+              </div>
+
+              <!-- Docs -->
+              <div class="view-panel" data-view-panel="docs" role="tabpanel" hidden>
+                <div class="single-pane">
+                  <h3>Docs</h3>
+                  <p class="pane-sub">Built-in offline guide for capture, iPhone forwarding, People, and Recovery.</p>
+                  <ul class="hairline-list">
+                    <li>
+                      <div class="alert-sender">Setup Checklist</div>
+                      <div class="alert-excerpt">Accessibility grant, app toggles, iPhone Mirroring forwarding, and first-capture verification.</div>
+                    </li>
+                    <li>
+                      <div class="alert-sender">Privacy &amp; Local Storage</div>
+                      <div class="alert-excerpt">All alerts stay in local SQLite by default, with optional private iCloud sync and local-only hidden alerts.</div>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <!-- Flagged -->
+              <div class="view-panel" data-view-panel="flagged" role="tabpanel" hidden>
+                <div class="single-pane">
+                  <h3>Flagged</h3>
+                  <p class="pane-sub">Alerts marked for follow-up across your Mac and iPhone.</p>
+                  <ul class="hairline-list">
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">Messages &middot; iPhone</span>
+                        <span class="alert-time">10:14</span>
+                      </div>
+                      <div class="alert-sender">Hannah Park</div>
+                      <div class="alert-excerpt">Still good for Thursday? Also found that physical therapist my sister recommended—let me know if you want her number.</div>
+                    </li>
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">Gmail &middot; iPhone</span>
+                        <span class="alert-time">Yest</span>
+                      </div>
+                      <div class="alert-sender">Priya Nair</div>
+                      <div class="alert-excerpt">Thanks for connecting us—we’re grabbing coffee next Tuesday. Would love to catch up properly soon.</div>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <!-- Saved -->
+              <div class="view-panel" data-view-panel="saved" role="tabpanel" hidden>
+                <div class="single-pane">
+                  <h3>Saved</h3>
+                  <p class="pane-sub">Bookmarked notifications protected from automatic retention cleanup.</p>
+                  <ul class="hairline-list">
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">Gmail &middot; iPhone</span>
+                        <span class="alert-time">Mon</span>
+                      </div>
+                      <div class="alert-sender">Hannah Park</div>
+                      <div class="alert-excerpt">Forwarded the recipe for that roasted squash soup from last weekend.</div>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <!-- Hidden -->
+              <div class="view-panel" data-view-panel="hidden" role="tabpanel" hidden>
+                <div class="single-pane">
+                  <h3>Hidden</h3>
+                  <p class="pane-sub">Muted alerts stay strictly on this Mac and never sync to iCloud. Restore or edit hide rules anytime.</p>
+                  <ul class="hairline-list">
+                    <li>
+                      <div class="alert-row-meta">
+                        <span class="alert-source">Hide rule &middot; Active</span>
+                        <span class="alert-time">Gmail</span>
+                      </div>
+                      <div class="alert-excerpt">Body contains &ldquo;weekly digest&rdquo; &middot; Synced rule (hidden alert text stays local).</div>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- Compact glassmorphic UtilityModalOverlay (Apps & Recovery pop-up modals) -->
+          <div id="mac-utility-modal" class="utility-modal-backdrop" hidden>
+            <div class="utility-modal-card" role="dialog" aria-modal="true" aria-labelledby="utility-modal-title">
+              <div class="utility-modal-header">
+                <div class="utility-modal-head-left">
+                  <span id="utility-modal-icon" class="utility-modal-icon-tile" aria-hidden="true"></span>
+                  <div>
+                    <div class="utility-modal-title-row">
+                      <h3 id="utility-modal-title" class="utility-modal-title">Apps</h3>
+                      <span id="utility-modal-badge" class="utility-modal-badge">4 enabled</span>
+                    </div>
+                    <p id="utility-modal-subtitle" class="utility-modal-subtitle">Choose which Mac and forwarded iPhone apps Notifdex captures.</p>
+                  </div>
+                </div>
+                <button type="button" id="utility-modal-close" class="utility-modal-close" aria-label="Close modal">&times;</button>
+              </div>
+
+              <div id="utility-modal-apps" class="utility-modal-body">
+                <ul class="hairline-list">
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">Messages</div>
+                      <div class="field-label">Native Mac + forwarded iPhone alerts</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">WhatsApp</div>
+                      <div class="field-label">Forwarded from iPhone</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">Gmail</div>
+                      <div class="field-label">Forwarded from iPhone</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                  <li class="modal-app-row">
+                    <div>
+                      <div class="alert-sender">LinkedIn</div>
+                      <div class="field-label">Forwarded from iPhone</div>
+                    </div>
+                    <span class="ios-toggle-on" aria-hidden="true"></span>
+                  </li>
+                </ul>
+              </div>
+
+              <div id="utility-modal-recovery" class="utility-modal-body" hidden>
+                <ul class="hairline-list">
+                  <li>
+                    <div class="alert-row-meta">
+                      <span class="alert-source">Wake scan completed</span>
+                      <span class="alert-time">08:02</span>
+                    </div>
+                    <div class="alert-excerpt">3 unread notifications recovered from Notification Center.</div>
+                  </li>
+                  <li>
+                    <div class="alert-row-meta">
+                      <span class="alert-source">Time away</span>
+                      <span class="alert-time">00:15 – 08:01</span>
+                    </div>
+                    <div class="alert-excerpt">Mac was asleep. Alerts cleared on your iPhone overnight aren’t visible to macOS.</div>
+                  </li>
+                  <li>
+                    <div class="alert-row-meta">
+                      <span class="alert-source">iOS &amp; iCloud Sync</span>
+                      <span class="alert-time">Paired</span>
+                    </div>
+                    <div class="alert-excerpt">Private CloudKit sync active &middot; Hidden Mac alerts stay local.</div>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="demo-ios-stage" class="ios-stage" hidden>
+          <div class="ios-stage-grid">
+            <div class="ios-device" aria-label="Interactive Notifdex for iPhone preview">
+              <div class="ios-statusbar" aria-hidden="true">
+                <span class="ios-status-time">9:41</span>
+                <span class="ios-dynamic-island"></span>
+                <span class="ios-status-signal">5G &middot; 100%</span>
+              </div>
+
+              <div class="ios-screen">
+                <!-- iOS Inbox (matches InboxView.swift) -->
+                <div class="ios-panel" data-ios-panel="inbox" role="tabpanel">
+                  <div id="ios-inbox-list-view">
+                    <div class="ios-nav-bar">
+                      <span class="ios-large-title">Inbox</span>
+                      <span class="ios-toolbar-icon" aria-hidden="true" title="Refresh Inbox">
+                        <svg viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M13 8a5 5 0 1 1-1.3-3.4M13 3v2.6h-2.6" /></svg>
+                      </span>
+                    </div>
+
+                    <div class="ios-search-field" aria-hidden="true">
+                      <svg viewBox="0 0 16 16" width="12" height="12"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><line x1="10.4" y1="10.4" x2="13.8" y2="13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                      <span>Search app, title, or message</span>
+                    </div>
+
+                    <div class="ios-segmented" role="group" aria-label="Filter iPhone inbox scope">
+                      <button type="button" class="ios-seg-btn" data-ios-filter="all" aria-pressed="true">All</button>
+                      <button type="button" class="ios-seg-btn" data-ios-filter="unread" aria-pressed="false">Unread</button>
+                      <button type="button" class="ios-seg-btn" data-ios-filter="flagged" aria-pressed="false">Flagged</button>
+                    </div>
+
+                    <div class="ios-chip-bar" role="group" aria-label="Filter iPhone inbox by app">
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="all" aria-pressed="true">
+                        <span class="ios-chip-dot chip-prussian" aria-hidden="true"></span>
+                        <span>All</span>
+                        <span class="ios-chip-count">4</span>
+                      </button>
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="Messages" aria-pressed="false">
+                        <span class="ios-chip-dot chip-messages" aria-hidden="true"></span>
+                        <span>Messages</span>
+                        <span class="ios-chip-count">1</span>
+                      </button>
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="WhatsApp" aria-pressed="false">
+                        <span class="ios-chip-dot chip-whatsapp" aria-hidden="true"></span>
+                        <span>WhatsApp</span>
+                        <span class="ios-chip-count">1</span>
+                      </button>
+                      <button type="button" class="ios-app-chip" data-ios-app-filter="Gmail" aria-pressed="false">
+                        <span class="ios-chip-dot chip-gmail" aria-hidden="true"></span>
+                        <span>Gmail</span>
+                        <span class="ios-chip-count">1</span>
+                      </button>
+                    </div>
+
+                    <div id="demo-ios-alert-list" class="ios-plain-list"></div>
+                  </div>
+
+                  <div id="ios-inbox-detail-view" class="ios-detail-view" hidden>
+                    <button type="button" id="ios-detail-back" class="ios-back-btn">&lsaquo; Inbox</button>
+                    <div id="ios-detail-meta" class="ios-detail-meta"></div>
+                    <h3 id="ios-detail-title" class="ios-detail-title"></h3>
+                    <p id="ios-detail-body" class="ios-detail-body"></p>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Person</span>
+                        <span id="ios-detail-person" class="ios-row-val"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Workspace</span>
+                        <span id="ios-detail-workspace" class="ios-row-val"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Follow-up</span>
+                        <span id="ios-detail-followup" class="ios-row-val"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Capture</span>
+                        <span class="ios-row-val">iPhone &middot; Shortcuts</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- iOS Today -->
+                <div class="ios-panel" data-ios-panel="today" role="tabpanel" hidden>
+                  <div class="ios-nav-bar">
+                    <span class="ios-large-title">Today</span>
+                    <span class="ios-nav-sub">3 due</span>
+                  </div>
+                  <ul class="ios-grouped-list">
+                    <li class="followup-row ios-followup-row" data-followup-id="f1">
+                      <div>
+                        <div class="followup-title ios-row-title">Reply to Hannah Park about Thursday</div>
+                        <div class="ios-row-sub">Thu 12:00 PM &middot; Messages &middot; Friends</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f1" aria-pressed="false">Done</button>
+                    </li>
+                    <li class="followup-row ios-followup-row" data-followup-id="f2">
+                      <div>
+                        <div class="followup-title ios-row-title">Confirm 4 PM tile drop-off with Marco</div>
+                        <div class="ios-row-sub">Today 3:00 PM &middot; WhatsApp &middot; Home</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f2" aria-pressed="false">Done</button>
+                    </li>
+                    <li class="followup-row ios-followup-row" data-followup-id="f3">
+                      <div>
+                        <div class="followup-title ios-row-title">Send Priya Nair a note for coffee</div>
+                        <div class="ios-row-sub">Fri 10:00 AM &middot; Gmail &middot; Work</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f3" aria-pressed="false">Done</button>
+                    </li>
+                  </ul>
+                </div>
+
+                <!-- iOS People -->
+                <div class="ios-panel" data-ios-panel="people" role="tabpanel" hidden>
+                  <div class="ios-nav-bar">
+                    <span class="ios-large-title">People</span>
+                    <span class="ios-nav-sub">4</span>
+                  </div>
+                  <div class="ios-search-field" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="12" height="12"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><line x1="10.4" y1="10.4" x2="13.8" y2="13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+                    <span>Search people</span>
+                  </div>
+                  <div class="ios-grouped-card ios-profile-block">
+                    <div class="ios-profile-name">Hannah Park</div>
+                    <div class="ios-row-sub">Friends, Running club</div>
+                    <p class="ios-profile-note">
+                      Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
+                    </p>
+                  </div>
+                  <ul class="ios-grouped-list">
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Marco Rossi</div>
+                      <div class="ios-row-sub">Home &middot; WhatsApp &middot; Today 09:48</div>
+                    </li>
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Priya Nair</div>
+                      <div class="ios-row-sub">Work &middot; Gmail &middot; Yesterday</div>
+                    </li>
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Daniel Okafor</div>
+                      <div class="ios-row-sub">Community &middot; LinkedIn &middot; Yesterday</div>
+                    </li>
+                  </ul>
+                </div>
+
+                <!-- iOS Notes -->
+                <div class="ios-panel" data-ios-panel="notes" role="tabpanel" hidden>
+                  <div class="ios-nav-bar">
+                    <span class="ios-large-title">Notes</span>
+                    <span class="ios-nav-sub">Synced</span>
+                  </div>
+                  <ul class="ios-grouped-list">
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Hannah Park</div>
+                      <div class="ios-row-sub">People Note &middot; Updated today</div>
+                      <div class="ios-row-excerpt">Training for the half marathon in May. Ask for her sister’s PT in Ballard on Thursday.</div>
+                    </li>
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Kitchen remodel</div>
+                      <div class="ios-row-sub">Personal &middot; Home</div>
+                      <div class="ios-row-excerpt">Marco bringing warm limestone tile samples at 4 PM today.</div>
+                    </li>
+                  </ul>
+                </div>
+
+                <!-- iOS Setup Hub (matches SetupHubView: Capture | Sync & Status) -->
+                <div class="ios-panel" data-ios-panel="setup" role="tabpanel" hidden>
+                  <div class="ios-nav-bar">
+                    <span id="ios-setup-nav-title" class="ios-large-title">Capture</span>
+                  </div>
+                  <div class="ios-segmented" role="group" aria-label="iOS Setup section">
+                    <button type="button" class="ios-seg-btn" data-ios-setup-sub="capture" aria-pressed="true">Capture</button>
+                    <button type="button" class="ios-seg-btn" data-ios-setup-sub="sync" aria-pressed="false">Sync &amp; Status</button>
+                  </div>
+
+                  <div id="ios-setup-capture-pane">
+                    <div class="ios-grouped-card ios-capture-hero">
+                      <div class="ios-capture-title-row">
+                        <span class="ios-row-title">iOS 27 Shortcuts Capture</span>
+                        <span class="ios-toggle-on" aria-hidden="true"></span>
+                      </div>
+                      <p class="ios-row-sub">Install Notifdex’s pre-wired shortcut in one tap, then toggle apps below.</p>
+                      <span class="ios-prominent-btn" aria-hidden="true">+ Add Notifdex Shortcut</span>
+                    </div>
+                    <div class="ios-section-label">Captured Apps</div>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <div>
+                          <div class="ios-row-title">Mail</div>
+                          <div class="ios-status-text">Active via Shortcuts</div>
+                        </div>
+                        <span class="ios-toggle-on" aria-hidden="true"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <div>
+                          <div class="ios-row-title">Messages</div>
+                          <div class="ios-status-text">Active via Shortcuts</div>
+                        </div>
+                        <span class="ios-toggle-on" aria-hidden="true"></span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="ios-setup-sync-pane" hidden>
+                    <div class="ios-section-label">Storage &amp; Data Management</div>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <div>
+                          <div class="ios-row-title">Storage &amp; Cleanup</div>
+                          <div class="ios-row-sub">Per-app history &amp; selective reset</div>
+                        </div>
+                        <span class="ios-row-sub">4.2 MB</span>
+                      </div>
+                    </div>
+                    <div class="ios-section-label">Desktop &harr; iOS Sync</div>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Sync Mode</span>
+                        <span class="ios-status-text">Paired &middot; Auto-Sync On</span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Capture Status</span>
+                        <span class="ios-status-text">Listening for Shortcuts</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <nav class="ios-tabbar" role="tablist" aria-label="iPhone app tabs">
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="inbox" aria-selected="true">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" d="M2.5 10.5 4 4h10l1.5 6.5V14h-13v-3.5Zm0 0h3.8l1.2 1.8h3l1.2-1.8h3.8" /></svg>
+                  <span>Inbox</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="today" aria-selected="false">
+                  <span class="ios-tab-icon-wrap">
+                    <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.45" /><line x1="2.5" y1="7.5" x2="15.5" y2="7.5" stroke="currentColor" stroke-width="1.25" /><line x1="6" y1="2" x2="6" y2="4.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" /><line x1="12" y1="2" x2="12" y2="4.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" /></svg>
+                    <span class="ios-tab-badge" aria-hidden="true">3</span>
+                  </span>
+                  <span>Today</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="people" aria-selected="false">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><circle cx="7" cy="6.2" r="2.4" fill="none" stroke="currentColor" stroke-width="1.45" /><path fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" d="M2.6 14.4c.6-2.2 2.2-3.5 4.4-3.5s3.8 1.3 4.4 3.5" /><circle cx="12.6" cy="7" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3" /><path fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" d="M12.3 10.9c1.5.2 2.6 1.2 3 2.9" /></svg>
+                  <span>People</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="notes" aria-selected="false">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><rect x="3.5" y="2.5" width="11" height="13" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.45" /><line x1="6" y1="6.2" x2="12" y2="6.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><line x1="6" y1="9.2" x2="12" y2="9.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><line x1="6" y1="12.2" x2="9.6" y2="12.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
+                  <span>Notes</span>
+                </button>
+                <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="setup" aria-selected="false">
+                  <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" d="M10.2 2.2 4.5 10h4.2l-.9 5.8L13.5 8H9.3l.9-5.8Z" /></svg>
+                  <span>Setup</span>
+                </button>
+              </nav>
+              <div class="ios-home-indicator" aria-hidden="true"></div>
+            </div>
+
+            <div class="ios-stage-aside">
+              <p class="ios-stage-eyebrow">Notifdex for iPhone &amp; iPad</p>
+              <h3>Same inbox, synced privately in your pocket.</h3>
+              <p class="ios-stage-lead">
+                Filter by scope or app, tap any alert to inspect details, switch tabs, or check off
+                a follow-up in <strong>Today</strong> and flip back to <strong>Mac</strong>—both
+                views stay in sync.
+              </p>
+              <ul class="ios-stage-points">
+                <li><strong>Direct on-device capture:</strong> Runs through a one-time Apple Shortcuts Notification automation on iOS 27 / iPadOS 27—even while your Mac is asleep.</li>
+                <li><strong>Standalone or paired:</strong> Works completely offline in local SQLite, or pairs with macOS over your own Apple iCloud Private Database.</li>
+                <li><strong>Clean defaults &amp; cleanup:</strong> Starts with Mail and Messages enabled, with per-app history clearing and granular Storage &amp; Cleanup built in.</li>
+              </ul>
+              <div class="ios-stage-actions">
+                <a class="action-primary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">
+                  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35" /><line x1="6.8" y1="12.4" x2="9.2" y2="12.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+                  <span>Get on iOS App Store</span>
+                </a>
+                <a class="action-secondary" href="/ios-setup">Interactive iOS setup guide &rarr;</a>
               </div>
             </div>
           </div>
@@ -338,14 +950,13 @@
         <div class="section-intro">
           <h2>Notifications were built to interrupt you, not to help you remember.</h2>
           <p>
-            Most notification tools hit a wall: webhook apps can’t touch Messages or WhatsApp,
-            iOS blocks apps from reading each other’s alerts, and unified inboxes ask for passwords
-            to every account you own.
+            Most notification tools hit a wall: webhook apps can’t touch Messages or WhatsApp, and
+            unified inboxes ask for passwords to every account you own.
           </p>
           <p>
-            Your Mac already receives your desktop and forwarded iPhone notifications. Notifdex
-            reads them locally on macOS—so it works with any app that shows a banner, with no APIs,
-            no logins, and no subscription.
+            Notifdex works locally on the devices you already use—reading desktop and forwarded
+            iPhone banners on macOS, or capturing directly on iPhone and iPad through Apple
+            Shortcuts—with no APIs, no logins, and no subscription.
           </p>
         </div>
 
@@ -390,205 +1001,87 @@
     </section>
 
     <section id="install" class="editorial-section">
-      <div class="container install-grid">
-        <div class="install-notes">
-          <h2>Install on macOS</h2>
-          <p>
-            Early preview—signed and notarized for Apple Silicon and Intel Macs. Install with
-            Homebrew, or download the universal zip from
-            <a href="https://github.com/notifdex/notifdex/releases/latest" rel="noopener">GitHub Releases</a>.
-            Tested mainly on recent Apple Silicon Macs; share feedback or setup snags on
-            <a href="https://github.com/notifdex/notifdex/issues" rel="noopener">GitHub Issues</a>.
-          </p>
-          <ol class="install-steps">
-            <li><strong>Requirements:</strong> macOS 14+ for Mac alerts, or <strong>macOS 15+ &amp; iOS 18+</strong> with iPhone Mirroring paired for forwarded iPhone alerts.</li>
-            <li><strong>iPhone &amp; previews:</strong> Turn on <strong>Allow notifications from iPhone</strong> in macOS System Settings (including each app you want) and make sure <strong>Show Previews</strong> isn’t set to Never.</li>
-            <li><strong>First run:</strong> Open Notifdex, grant Accessibility access from <strong>App Center</strong>, and toggle on the apps you want under <strong>Apps</strong> (X and Messages start enabled).</li>
-            <li><strong>iPhone &amp; iPad companion (Requires iOS 27 / iPadOS 27 or later):</strong> Capture alerts directly on iPhone or iPad via Apple’s Shortcuts Notification automation trigger (requires OS 27+) and triage Inbox, Today, People, and Notes on the go with optional private Apple iCloud sync (<a href="https://github.com/notifdex/notifdex/blob/main/ios/README.md" rel="noopener">iOS setup guide</a>).</li>
-          </ol>
-          <p class="mt-24 inline-links">
-            <a href="https://github.com/notifdex/notifdex#run-the-menu-bar-app" rel="noopener">Full install guide</a>
-            &middot;
-            <a href="https://github.com/notifdex/notifdex/releases/latest" rel="noopener">Direct download</a>
-            &middot;
-            <a href="/updates.html">Changelog</a>
-            &middot;
-            <a href="/faq.html">FAQ</a>
-            &middot;
-            <a href="https://github.com/notifdex/notifdex/issues" rel="noopener">Support &amp; issues</a>
-            &middot;
-            <a href="mailto:support@notifdex.com">Email support</a>
-          </p>
-        </div>
-
-        <div class="install-stack">
-          <div class="code-frame">
-            <div class="code-bar">
-              <span>Homebrew (macOS)</span>
-              <button type="button" id="copy-install-btn" class="action-subtle">Copy</button>
-            </div>
-            <pre><code id="install-command">brew install --cask notifdex/tap/notifdex
-open /Applications/Notifdex.app</code></pre>
-          </div>
-
-          <div class="ios-cta-card">
-            <div class="ios-cta-header">
-              <span class="platform-pill platform-ios">iPhone &amp; iPad</span>
-              <span class="ios-cta-req">Requires iOS 27 / iPadOS 27 or later</span>
-            </div>
-            <p class="ios-cta-copy">
-              Capture notifications directly on iPhone or iPad with Apple Shortcuts and optionally
-              sync Inbox, Today, People, and Notes through your private Apple iCloud database.
-            </p>
-            <div class="ios-cta-actions">
-              <a class="action-primary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>
-              <a class="action-link" href="#ios-setup">Set up notification capture &darr;</a>
-            </div>
-            <p class="ios-cta-footnote">
-              Apple’s Shortcuts Notification automation trigger was introduced in OS 27.0 and is not available on iOS 26.
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="ios-setup" class="editorial-section">
       <div class="container">
-        <div class="section-intro">
-          <h2>Set up notification capture on iPhone &amp; iPad</h2>
+        <div class="section-intro install-intro">
+          <h2>Get Notifdex</h2>
           <p>
-            Installing Notifdex alone does not activate notification capture. iOS does not let apps
-            read other apps’ notifications directly, so Notifdex uses a one-time
-            <strong>Apple Shortcuts Notification automation</strong> on
-            <strong>iOS 27 / iPadOS 27 or later</strong> to save alerts locally as they arrive.
+            Free, open source, and local-first on Mac, iPhone, and iPad. Use either standalone, or
+            pair them with optional private Apple iCloud sync.
           </p>
         </div>
 
-        <div class="ios-setup-grid">
-          <div class="ios-setup-instructions">
-            <div class="shortcut-cta-box">
-              <div class="shortcut-cta-meta">1-tap Shortcuts template &middot; Requires iOS 27 / iPadOS 27 or later</div>
-              <div class="shortcut-cta-actions">
-                <a class="action-primary" href="https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666" rel="noopener">Add Notifdex Shortcut</a>
-                <a class="action-link" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">Download on the App Store</a>
-              </div>
-              <p class="shortcut-cta-note">
-                Pre-wires the <strong>Notification</strong> trigger to
-                <strong>Notifdex &rarr; Capture Notification</strong> with <code>App</code>,
-                <code>Title</code>, <code>Subtitle</code>, and <code>Body</code> already mapped.
-              </p>
+        <div class="platform-grid">
+          <div class="platform-card">
+            <div class="platform-card-header">
+              <span class="platform-pill platform-macos">macOS</span>
+              <span class="platform-card-req">macOS 14+ &middot; 15+ for iPhone forwarding</span>
             </div>
-
-            <ol class="walkthrough-steps" aria-label="iOS 27 Shortcuts setup steps">
-              <li class="walkthrough-step is-active" data-step-start="0" data-step-end="5.5" data-step-seek="1.4">
-                <button type="button" class="walkthrough-step-trigger" aria-current="step">
-                  <span class="walkthrough-step-num" aria-hidden="true">1</span>
-                  <span class="walkthrough-step-title">Install Notifdex &amp; import the shortcut</span>
-                  <span class="walkthrough-step-time">0:01</span>
-                </button>
-                <p class="walkthrough-step-body">
-                  Download Notifdex from the
-                  <a href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">App Store</a>
-                  (requires iOS 27 / iPadOS 27 or later), then tap <strong>Add Notifdex Shortcut</strong>
-                  above or on the welcome screen and confirm <strong>+ Add Shortcut</strong>. Already
-                  closed the welcome screen? Open the <strong>Setup &rarr; Capture</strong> tab in
-                  Notifdex to find <strong>Add Notifdex Shortcut</strong> anytime.
-                </p>
-              </li>
-              <li class="walkthrough-step" data-step-start="5.5" data-step-end="18.0" data-step-seek="5.8">
-                <button type="button" class="walkthrough-step-trigger">
-                  <span class="walkthrough-step-num" aria-hidden="true">2</span>
-                  <span class="walkthrough-step-title">Open the shortcut &amp; pick your apps</span>
-                  <span class="walkthrough-step-time">0:06</span>
-                </button>
-                <p class="walkthrough-step-body">
-                  In <strong>Shortcuts</strong>, open <strong>Capture To Notifdex</strong>, tap
-                  <strong>Edit</strong>, and tap <strong>+</strong> in the <strong>Notification</strong>
-                  trigger to choose one or more source apps. You can include multiple apps in one
-                  automation.
-                </p>
-              </li>
-              <li class="walkthrough-step" data-step-start="18.0" data-step-end="23.8" data-step-seek="19.5">
-                <button type="button" class="walkthrough-step-trigger">
-                  <span class="walkthrough-step-num" aria-hidden="true">3</span>
-                  <span class="walkthrough-step-title">Toggle the automation ON</span>
-                  <span class="walkthrough-step-time">0:20</span>
-                </button>
-                <p class="walkthrough-step-body">
-                  Apple delivers shared automations disabled by default. Go to
-                  <strong>Shortcuts &rarr; Library &rarr; Automation</strong> and switch the Notifdex
-                  automation <strong>ON</strong>. Keep <strong>Notify: OFF</strong> and
-                  <strong>Allow Running When Locked</strong> enabled under
-                  <strong>&#9432; &rarr; Privacy</strong> (tap <strong>Always Allow</strong> if prompted
-                  on first capture).
-                </p>
-              </li>
-              <li class="walkthrough-step" data-step-start="23.8" data-step-end="30.2" data-step-seek="24.8">
-                <button type="button" class="walkthrough-step-trigger">
-                  <span class="walkthrough-step-num" aria-hidden="true">4</span>
-                  <span class="walkthrough-step-title">Enable apps &amp; previews</span>
-                  <span class="walkthrough-step-time">0:25</span>
-                </button>
-                <p class="walkthrough-step-body">
-                  In Notifdex’s <strong>Setup &rarr; Capture</strong> tab, toggle built-in apps or tap
-                  <strong>+ Add Custom App</strong> for any extra app you added. In iOS
-                  <strong>Settings &rarr; Notifications</strong>, make sure each source app has
-                  <strong>Allow Notifications</strong> enabled and <strong>Show Previews</strong> is not
-                  set to Never.
-                </p>
-              </li>
-              <li class="walkthrough-step" data-step-start="30.2" data-step-end="43.0" data-step-seek="39.5">
-                <button type="button" class="walkthrough-step-trigger">
-                  <span class="walkthrough-step-num" aria-hidden="true">5</span>
-                  <span class="walkthrough-step-title">Verify live capture in Inbox</span>
-                  <span class="walkthrough-step-time">0:40</span>
-                </button>
-                <p class="walkthrough-step-body">
-                  Send yourself a test notification from a selected app. It will appear immediately in
-                  Notifdex’s <strong>Inbox</strong>, and that app’s row under <strong>Capture</strong>
-                  will switch to <strong>Active via Shortcuts</strong>.
-                </p>
-              </li>
+            <h3>Install on Mac</h3>
+            <p class="platform-card-copy">
+              Signed and notarized universal app for Apple Silicon and Intel Macs. Install with
+              Homebrew or grab the zip from
+              <a href="https://github.com/notifdex/notifdex/releases/latest" rel="noopener">GitHub Releases</a>.
+            </p>
+            <div class="code-frame">
+              <div class="code-bar">
+                <span>Homebrew (macOS)</span>
+                <button type="button" id="copy-install-btn" class="action-subtle">Copy</button>
+              </div>
+              <pre><code id="install-command">brew install --cask notifdex/tap/notifdex
+open /Applications/Notifdex.app</code></pre>
+            </div>
+            <ol class="install-steps">
+              <li><strong>First run:</strong> Grant Accessibility access from <strong>App Center</strong> and toggle on the apps you want under <strong>Apps</strong>.</li>
+              <li><strong>Forwarded iPhone alerts:</strong> Pair iPhone Mirroring (macOS 15+ &amp; iOS 18+), enable <strong>Allow notifications from iPhone</strong>, and keep <strong>Show Previews</strong> off Never.</li>
             </ol>
-
-            <details class="setup-fallback">
-              <summary>Prefer to build the shortcut manually?</summary>
-              <ol class="install-steps">
-                <li>Open <strong>Apple Shortcuts</strong> and go to the <strong>Automation</strong> tab.</li>
-                <li>Tap <strong>+</strong> and choose <strong>Notification</strong>.</li>
-                <li>Select the apps you want to capture, leave text filters blank, and select <strong>Run Immediately</strong>.</li>
-                <li>Tap <strong>Next &rarr; New Blank Automation</strong> and add <strong>Notifdex &rarr; Capture Notification</strong>.</li>
-                <li>Map the Notification variable fields: <code>App &rarr; App</code>, <code>Title &rarr; Title</code>, <code>Subtitle &rarr; Subtitle</code>, and <code>Body &rarr; Body</code>.</li>
-                <li>Enable <strong>Allow Running When Locked</strong> under <strong>&#9432; &rarr; Privacy</strong>, tap <strong>Done</strong>, and send a test alert.</li>
-              </ol>
-            </details>
+            <p class="platform-card-links inline-links">
+              <a href="https://github.com/notifdex/notifdex#run-the-menu-bar-app" rel="noopener">Full Mac install guide</a>
+              &middot;
+              <a href="https://github.com/notifdex/notifdex/releases/latest" rel="noopener">Direct download</a>
+            </p>
           </div>
 
-          <div id="ios-setup-video-slot" class="walkthrough-frame" aria-label="iOS 27 Shortcuts walkthrough video">
-            <div class="code-bar">
-              <span>iPhone walkthrough &middot; iOS 27</span>
-              <span id="ios-walkthrough-time">0:42</span>
+          <div id="ios-setup" class="platform-card">
+            <div class="platform-card-header">
+              <span class="platform-pill platform-ios">iPhone &amp; iPad</span>
+              <span class="platform-card-req">Requires iOS 27 / iPadOS 27 or later</span>
             </div>
-            <div class="walkthrough-video-wrap">
-              <video
-                id="ios-walkthrough-video"
-                class="walkthrough-video"
-                controls
-                playsinline
-                preload="metadata"
-                poster="/ios-setup-poster.jpg"
-                width="720"
-                height="1566"
-              >
-                <source src="/ios-setup-walkthrough.mp4" type="video/mp4" />
-                Your browser does not support HTML5 video. Follow the numbered setup steps alongside this player.
-              </video>
+            <h3>Capture on iPhone &amp; iPad</h3>
+            <p class="platform-card-copy">
+              Save incoming alerts directly on your iPhone or iPad—even when your Mac is asleep—and
+              triage Inbox, Today, People, and Notes on the go.
+            </p>
+            <ol class="install-steps">
+              <li><strong>Install</strong> Notifdex from the App Store.</li>
+              <li><strong>Import</strong> our 1-tap Apple Shortcut and pick the apps you want to capture.</li>
+              <li><strong>Toggle ON</strong> in Shortcuts Automation—setup takes about a minute with our video walkthrough.</li>
+            </ol>
+            <div class="platform-card-actions">
+              <a class="action-primary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">
+                <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35" /><line x1="6.8" y1="12.4" x2="9.2" y2="12.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+                <span>Get on iOS App Store</span>
+              </a>
+              <a class="action-secondary" href="/ios-setup">Interactive iOS setup guide &rarr;</a>
             </div>
-            <p class="walkthrough-caption">
-              Click any step to jump to that moment in the recording.
+            <p class="platform-card-footnote">
+              Uses Apple’s Shortcuts Notification automation trigger, introduced in OS 27.0.
             </p>
           </div>
         </div>
+
+        <p class="install-utility-links inline-links">
+          <a href="/ios-setup">iOS 27 walkthrough</a>
+          &middot;
+          <a href="/updates.html">Changelog</a>
+          &middot;
+          <a href="/faq.html">FAQ</a>
+          &middot;
+          <a href="/privacy.html">Privacy</a>
+          &middot;
+          <a href="https://github.com/notifdex/notifdex/issues" rel="noopener">Support &amp; issues</a>
+          &middot;
+          <a href="mailto:support@notifdex.com">Email support</a>
+        </p>
       </div>
     </section>
   </main>
@@ -600,6 +1093,7 @@ open /Applications/Notifdex.app</code></pre>
         <span>Notifdex &middot; Local memory for your Mac &amp; iPhone notifications</span>
       </div>
       <div class="footer-links">
+        <a href="/ios-setup">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/faq.html">FAQ</a>
         <a href="/privacy.html">Privacy</a>

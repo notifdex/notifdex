@@ -12,6 +12,8 @@ const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".mp4": "video/mp4",
   ".svg": "image/svg+xml",
   ".xml": "application/xml; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
@@ -41,7 +43,33 @@ const server = http.createServer((req, res) => {
   }
 
   const ext = path.extname(filePath);
-  res.writeHead(200, { "Content-Type": mimeTypes[ext] || "application/octet-stream" });
+  const contentType = mimeTypes[ext] || "application/octet-stream";
+  const fileSize = statSync(filePath).size;
+  const rangeHeader = req.headers.range;
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Math.min(Number(match[2]), fileSize - 1) : fileSize - 1;
+      if (start <= end && start < fileSize) {
+        res.writeHead(206, {
+          "Content-Type": contentType,
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+          "Content-Length": end - start + 1,
+        });
+        createReadStream(filePath, { start, end }).pipe(res);
+        return;
+      }
+    }
+  }
+
+  res.writeHead(200, {
+    "Content-Type": contentType,
+    "Accept-Ranges": "bytes",
+    "Content-Length": fileSize,
+  });
   createReadStream(filePath).pipe(res);
 });
 

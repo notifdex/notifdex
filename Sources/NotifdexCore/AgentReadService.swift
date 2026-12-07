@@ -2,7 +2,7 @@ import Foundation
 
 /// Explicit opt-in policy governing what a headless reader (e.g., CLI or MCP server)
 /// is permitted to read from `CaptureStore`.
-public struct AgentReadPolicy: Equatable, Sendable {
+public struct AgentReadPolicy: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var allowedApps: Set<String>?
     public var allowedWorkspaceIDs: Set<String>?
@@ -20,10 +20,99 @@ public struct AgentReadPolicy: Equatable, Sendable {
         self.maxLimit = max(1, min(maxLimit, 200))
     }
 
+    enum CodingKeys: String, CodingKey {
+        case enabled, allowedApps, allowedWorkspaceIDs, maxLimit
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.allowedApps = try c.decodeIfPresent(Set<String>.self, forKey: .allowedApps)
+        self.allowedWorkspaceIDs = try c.decodeIfPresent(Set<String>.self, forKey: .allowedWorkspaceIDs)
+        let rawMax = try c.decodeIfPresent(Int.self, forKey: .maxLimit) ?? 50
+        self.maxLimit = max(1, min(rawMax, 200))
+    }
+
     internal var canonicalAllowedApps: Set<String>? {
         allowedApps.map { apps in
             Set(apps.map(SyncLogicalKey.canonicalAppName).filter { !$0.isEmpty })
         }
+    }
+}
+
+/// Persists explicit opt-in Local Agent Access policy (`agent-access.json`, mode `0600`).
+/// Missing file defaults strictly to `AgentReadPolicy(enabled: false)`.
+public struct AgentAccessSettingsStore: Sendable {
+    public let url: URL
+
+    public init(url: URL) {
+        self.url = url
+    }
+
+    public static func defaultURL() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("Notifdex", isDirectory: true)
+            .appendingPathComponent("agent-access.json")
+    }
+
+    public static func defaultDatabaseURL() -> URL {
+        defaultURL()
+            .deletingLastPathComponent()
+            .appendingPathComponent("capture.db")
+    }
+
+    public func load() throws -> AgentReadPolicy {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return AgentReadPolicy(enabled: false)
+        }
+        let data = try Data(contentsOf: url)
+        return try JSONDecoder().decode(AgentReadPolicy.self, from: data)
+    }
+
+    public func save(_ policy: AgentReadPolicy) throws {
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(policy).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}
+
+/// Non-sensitive operational status snapshot containing zero private notification text.
+public struct AgentStatusSnapshot: Codable, Equatable, Sendable {
+    public let contractVersion: Int
+    public let schemaVersion: Int
+    public let agentAccessEnabled: Bool
+    public let observationCount: Int
+    public let peopleCount: Int
+    public let workspaceCount: Int
+    public let openFollowUpCount: Int
+    public let syncPaired: Bool
+    public let lastCapturedAt: Double?
+
+    public init(
+        contractVersion: Int = 1,
+        schemaVersion: Int,
+        agentAccessEnabled: Bool,
+        observationCount: Int,
+        peopleCount: Int,
+        workspaceCount: Int,
+        openFollowUpCount: Int,
+        syncPaired: Bool,
+        lastCapturedAt: Double?
+    ) {
+        self.contractVersion = contractVersion
+        self.schemaVersion = schemaVersion
+        self.agentAccessEnabled = agentAccessEnabled
+        self.observationCount = observationCount
+        self.peopleCount = peopleCount
+        self.workspaceCount = workspaceCount
+        self.openFollowUpCount = openFollowUpCount
+        self.syncPaired = syncPaired
+        self.lastCapturedAt = lastCapturedAt
     }
 }
 
@@ -40,6 +129,7 @@ public struct AgentReadQuery: Equatable, Sendable {
     public var readFilter: InboxQuery.ReadFilter
     public var search: String
     public var workspaceID: String?
+    public var since: Double?
     public var order: InboxQuery.Order
     public var limit: Int
 
@@ -48,6 +138,7 @@ public struct AgentReadQuery: Equatable, Sendable {
         readFilter: InboxQuery.ReadFilter = .all,
         search: String = "",
         workspaceID: String? = nil,
+        since: Double? = nil,
         order: InboxQuery.Order = .newestFirst,
         limit: Int = 50
     ) {
@@ -55,6 +146,7 @@ public struct AgentReadQuery: Equatable, Sendable {
         self.readFilter = readFilter
         self.search = search
         self.workspaceID = workspaceID
+        self.since = since
         self.order = order
         self.limit = limit
     }
@@ -118,8 +210,10 @@ public final class NotifdexReadService {
             inboxScope = .person(personID)
         }
 
-        // Over-fetch before post-filtering by app/workspace policy and cross-device collapse.
-        let needsPostFilter = (canonicalAllowed != nil) || (policy.allowedWorkspaceIDs != nil && request.workspaceID == nil)
+        // Over-fetch before post-filtering by app/workspace/since policy and cross-device collapse.
+        let needsPostFilter = (canonicalAllowed != nil)
+            || (policy.allowedWorkspaceIDs != nil && request.workspaceID == nil)
+            || (request.since != nil)
         let fetchLimit = needsPostFilter ? min(1000, max(boundedLimit * 4, 200)) : boundedLimit
 
         let collapsed = try store.collapsedInbox(
@@ -161,6 +255,9 @@ public final class NotifdexReadService {
                     continue
                 }
             }
+            if let since = request.since {
+                guard item.primary.capturedAt >= since else { continue }
+            }
 
             filtered.append(item)
             if filtered.count >= boundedLimit {
@@ -196,5 +293,59 @@ public final class NotifdexReadService {
             }
         }
         return try store.people()
+    }
+
+    public func workspaces() throws -> [WorkspaceRecord] {
+        guard policy.enabled else { return [] }
+        let all = try store.workspaces()
+        if let allowed = policy.allowedWorkspaceIDs {
+            return all.filter { allowed.contains($0.id) }
+        }
+        return all
+    }
+
+    /// Returns non-sensitive operational counts & sync freshness without exposing any notification text.
+    public func statusSnapshot() throws -> AgentStatusSnapshot {
+        let schemaVersion = try store.scalar("PRAGMA user_version")
+        let obsCount = try store.observationCount()
+        let peopleCount = try store.people().count
+        let workspaceCount = try store.workspaces().count
+        let openFollowUps = try store.scalar(
+            "SELECT count(*) FROM observation_work WHERE due_at IS NOT NULL AND done = 0"
+        )
+        let syncDevices = (try? store.syncDevices()) ?? []
+        let syncPaired = syncDevices.contains { $0.status == .paired }
+        let lastCaptured = try store.appSummaries().map(\.lastCapturedAt).max()
+        return AgentStatusSnapshot(
+            contractVersion: 1,
+            schemaVersion: schemaVersion,
+            agentAccessEnabled: policy.enabled,
+            observationCount: obsCount,
+            peopleCount: peopleCount,
+            workspaceCount: workspaceCount,
+            openFollowUpCount: openFollowUps,
+            syncPaired: syncPaired,
+            lastCapturedAt: lastCaptured
+        )
+    }
+
+    /// Escapes ASCII control characters (including ANSI ESC `\u{001B}`, CR, LF, NUL) for safe
+    /// human terminal output while leaving `--json` payloads untouched.
+    public static func escapeTerminalText(_ raw: String) -> String {
+        var out = ""
+        out.reserveCapacity(raw.count)
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            if v == 0x0A {
+                out.append(" ")
+            } else if v == 0x09 {
+                out.append(" ")
+            } else if v < 0x20 || v == 0x7F {
+                out.append(String(format: "\\x%02X", v))
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
     }
 }

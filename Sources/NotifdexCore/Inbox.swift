@@ -138,7 +138,7 @@ public struct PersonRecord: Identifiable, Equatable {
     }
 }
 
-public struct PersonIdentity: Identifiable, Equatable, Sendable {
+public struct PersonIdentity: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let platform: String
     public let identifier: String

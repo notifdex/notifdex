@@ -13,6 +13,8 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "NotifdexCore", targets: ["NotifdexCore"]),
+        .executable(name: "notifdex-cli", targets: ["NotifdexCLI"]),
+        .executable(name: "notifdex-mcp", targets: ["NotifdexMCP"]),
         .executable(name: "notifdex-capture", targets: ["NotifdexCapture"]),
         .executable(name: "Notifdex", targets: ["NotifdexApp"])
     ],
@@ -23,9 +25,10 @@ let package = Package(
             dependencies: ["CSQLite"],
             path: ".",
             exclude: ["AGENTS.md", "LICENSE", "README.md", "VERSION", "Resources", "Sources/CSQLite", "Sources/NotifdexMac",
-                      "Sources/NotifdexCapture", "Sources/NotifdexApp", "Tests", "contract-tests", "dist",
-                      "infra", "ios", "spec", "tools", "docs", "website"],
+                      "Sources/NotifdexCLI", "Sources/NotifdexMCP", "Sources/NotifdexCapture", "Sources/NotifdexApp",
+                      "Tests", "contract-tests", "dist", "infra", "ios", "spec", "tools", "docs", "website"],
             sources: [
+                "Sources/NotifdexCore/AgentMCPProtocol.swift",
                 "Sources/NotifdexCore/AgentReadService.swift",
                 "Sources/NotifdexCore/AppearancePreferences.swift",
                 "Sources/NotifdexCore/AppSettings.swift",
@@ -59,6 +62,8 @@ let package = Package(
             ]
         ),
         .target(name: "NotifdexMac", dependencies: ["NotifdexCore"]),
+        .executableTarget(name: "NotifdexCLI", dependencies: ["NotifdexCore"]),
+        .executableTarget(name: "NotifdexMCP", dependencies: ["NotifdexCore"]),
         .executableTarget(name: "NotifdexCapture", dependencies: ["NotifdexCore", "NotifdexMac"]),
         .executableTarget(name: "NotifdexApp", dependencies: ["NotifdexCore", "NotifdexMac"]),
         .testTarget(name: "NotifdexCoreTests", dependencies: ["NotifdexCore", "CSQLite"]),

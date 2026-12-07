@@ -83,8 +83,47 @@ public final class CaptureStore {
     private let connectionLock = NSRecursiveLock()
     private var transactionDepth: Int = 0
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    public let isReadOnly: Bool
+
+    /// Opens an existing Notifdex database strictly read-only for external headless readers
+    /// (e.g., CLI or MCP servers). Never creates files, modifies journal mode, or runs migrations.
+    public init(readOnlyPath path: String, busyTimeoutMs: Int32 = 5000) throws {
+        self.isReadOnly = true
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+        let openStatus = sqlite3_open_v2(path, &database, flags, nil)
+        guard openStatus == SQLITE_OK else {
+            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "Read-only open failed"
+            let code = database.map { sqlite3_errcode($0) } ?? openStatus
+            let extendedCode = database.map { sqlite3_extended_errcode($0) } ?? openStatus
+            sqlite3_close(database)
+            database = nil
+            throw StoreError(
+                description: message,
+                operation: "open_readonly_database",
+                sqliteCode: code,
+                sqliteExtendedCode: extendedCode
+            )
+        }
+        do {
+            sqlite3_busy_timeout(database, max(0, busyTimeoutMs))
+            try execute("PRAGMA query_only = ON")
+            try execute("PRAGMA foreign_keys = ON")
+            let version = try scalar("PRAGMA user_version")
+            guard (12...14).contains(version) else {
+                throw StoreError(
+                    description: "Unsupported or uninitialized read-only database version \(version)",
+                    operation: "open_readonly_database"
+                )
+            }
+        } catch {
+            sqlite3_close(database)
+            database = nil
+            throw error
+        }
+    }
 
     public init(path: String) throws {
+        self.isReadOnly = false
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let openStatus = sqlite3_open_v2(path, &database, flags, nil)
         guard openStatus == SQLITE_OK else {

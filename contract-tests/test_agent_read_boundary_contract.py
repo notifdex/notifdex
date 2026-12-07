@@ -163,16 +163,30 @@ class AgentReadBoundaryContractTests(unittest.TestCase):
 
         crawlbar = json.loads((ROOT / "integrations/openclaw/crawlbar-notifdex.json").read_text())
         self.assertEqual(crawlbar["id"], "notifdex")
-        self.assertTrue(crawlbar["readOnly"])
-        self.assertEqual(crawlbar["mcp"]["command"], "notifdex-mcp")
-        self.assertTrue(crawlbar["privacy"]["excludesHiddenByDefault"])
-        self.assertFalse(crawlbar["privacy"]["requiresFullDiskAccess"])
+        self.assertEqual(crawlbar["schema_version"], 1)
+        self.assertEqual(crawlbar["binary"]["name"], "notifdex")
+        self.assertEqual(crawlbar["commands"]["metadata"], ["metadata", "--json"])
+        self.assertEqual(crawlbar["commands"]["status"], ["status", "--json"])
+        self.assertFalse(crawlbar["privacy"]["exports_secrets"])
 
-        hermes = json.loads((ROOT / "integrations/hermes/plugin.json").read_text())
-        self.assertEqual(hermes["name"], "notifdex")
-        self.assertTrue(hermes["permissions"]["readOnly"])
-        self.assertFalse(hermes["permissions"]["network"])
-        self.assertEqual(hermes["mcpServers"]["notifdex"]["command"], "notifdex-mcp")
+        hermes_plugin = json.loads((ROOT / "integrations/hermes/plugin.json").read_text())
+        self.assertEqual(hermes_plugin["name"], "notifdex")
+        self.assertEqual(
+            hermes_plugin["$schema"],
+            "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        )
+        self.assertEqual(
+            hermes_plugin["extensions"]["com.nousresearch.hermes"]["servers"]["notifdex"]["trust"],
+            "untrusted",
+        )
+
+        hermes_mcp = json.loads((ROOT / "integrations/hermes/mcp.json").read_text())
+        self.assertEqual(
+            hermes_mcp["$schema"],
+            "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+        )
+        self.assertEqual(hermes_mcp["mcpServers"]["notifdex"]["type"], "stdio")
+        self.assertEqual(hermes_mcp["mcpServers"]["notifdex"]["command"], "notifdex-mcp")
 
         skill = (ROOT / "integrations/openclaw/SKILL.md").read_text()
         docs = (ROOT / "docs/agent-integrations.md").read_text()

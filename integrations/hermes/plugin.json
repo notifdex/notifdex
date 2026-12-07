@@ -1,28 +1,21 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "notifdex",
-  "version": "0.1.0",
-  "description": "Read-only local macOS + iOS notification archive, Today follow-ups, and People notebook for Hermes Agent via notifdex-mcp.",
+  "version": "0.4.0",
+  "description": "Read-only local macOS + iOS notification archive, Today follow-ups, and People notebook via Notifdex's local notifdex-mcp stdio server.",
+  "author": {
+    "name": "Notifdex",
+    "url": "https://notifdex.com"
+  },
   "homepage": "https://notifdex.com/",
   "repository": "https://github.com/notifdex/notifdex",
   "license": "MIT",
-  "platforms": ["darwin"],
-  "mcpServers": {
-    "notifdex": {
-      "command": "notifdex-mcp",
-      "args": [],
-      "transport": "stdio"
+  "keywords": ["mcp", "macos", "ios", "notifications", "inbox", "people", "local-first"],
+  "extensions": {
+    "com.nousresearch.hermes": {
+      "servers": {
+        "notifdex": { "trust": "untrusted" }
+      }
     }
-  },
-  "tools": [
-    "get_status",
-    "list_notifications",
-    "search_notifications",
-    "list_today_followups",
-    "search_people"
-  ],
-  "permissions": {
-    "readOnly": true,
-    "network": false,
-    "optInConfig": "~/Library/Application Support/Notifdex/agent-access.json"
   }
 }

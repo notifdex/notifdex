@@ -7,7 +7,7 @@ EXTENDS Naturals, FiniteSets
 
   Models:
   - Observations categorized by age ("old", "recent") and protection status
-    ("normal", "protected" = saved, flagged, active follow-up, person-linked, or workspace-routed)
+    ("normal", "protected" = saved, flagged, active follow-up, or person-linked)
   - User-created data ("people", "notes", "workspaces", "rules") that must NEVER be deleted
   - Atomic transactional deletion with possible mid-cleanup crash/interruption rollback
   - Post-commit WAL checkpoint + VACUUM maintenance + integrity verification

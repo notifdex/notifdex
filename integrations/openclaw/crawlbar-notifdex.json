@@ -1,0 +1,26 @@
+{
+  "id": "notifdex",
+  "name": "Notifdex",
+  "description": "Local-first macOS + iOS notification archive, people notebook, and follow-ups (read-only SQLite WAL).",
+  "homepage": "https://notifdex.com/",
+  "binary": "notifdex",
+  "readOnly": true,
+  "commands": {
+    "metadata": ["metadata", "--json"],
+    "status": ["status", "--json"],
+    "inbox": ["inbox", "--limit", "25", "--json"],
+    "search": ["search", "--json"],
+    "today": ["today", "--limit", "25", "--json"],
+    "people": ["people", "--json"]
+  },
+  "mcp": {
+    "transport": "stdio",
+    "command": "notifdex-mcp",
+    "args": []
+  },
+  "privacy": {
+    "optInConfigPath": "~/Library/Application Support/Notifdex/agent-access.json",
+    "excludesHiddenByDefault": true,
+    "requiresFullDiskAccess": false
+  }
+}

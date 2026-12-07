@@ -972,13 +972,6 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func clearAllNotifications() {
-        performAction(toast: "Cleared Shortcuts telemetry log.", triggersSync: false) {
-            try service.clearAllNotifications()
-            selectedAppFilter = nil
-        }
-    }
-
     func openShortcutInstallLink(afterSheetDismissal: Bool = false) {
         let url = Self.shortcutInstallURL
         UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { [weak self] opened in

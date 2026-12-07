@@ -143,6 +143,43 @@ final class FilterAndPreferenceSyncTests: XCTestCase {
         XCTAssertEqual(try macStore.inboxFilters().first?.enabled, true)
     }
 
+    func testRecreatingHideRuleAfterClockSkewedTombstoneSurvivesSync() async throws {
+        let macStore = try makeStore(named: "mac-skew")
+        let iosStore = try makeStore(named: "ios-skew")
+        let transport = InMemorySyncTransport()
+
+        let macID = "mac-mini"
+        let iosID = "iphone-17"
+        try macStore.pairDevice(deviceID: macID, displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: iosID, displayName: "iPhone", platform: .iphone, at: 100)
+
+        let rule = InboxRuleMatch(app: "Gmail", field: .title, text: "Skewed Digest")
+        _ = try macStore.addHideRule(rule, at: 110)
+
+        let macCoord = HybridSyncCoordinator(store: macStore, transport: transport)
+        let iosCoord = HybridSyncCoordinator(store: iosStore, transport: transport)
+        _ = try await macCoord.syncNow(localDeviceID: macID, at: 115)
+        _ = try await iosCoord.syncNow(localDeviceID: iosID, at: 120)
+
+        // Mac removes rule with a slightly ahead clock (t = 200); iOS pulls the tombstone.
+        try macStore.removeHideRule(rule, at: 200)
+        _ = try await macCoord.syncNow(localDeviceID: macID, at: 205)
+        _ = try await iosCoord.syncNow(localDeviceID: iosID, at: 190)
+        XCTAssertTrue(try iosStore.inboxFilters().isEmpty)
+
+        // User re-creates the rule on iOS whose wall clock is 5s behind Mac (t = 195 < 200).
+        XCTAssertTrue(try iosStore.addHideRule(rule, at: 195))
+        let localFilter = try XCTUnwrap(try iosStore.inboxFilters().first)
+        XCTAssertGreaterThan(localFilter.updatedAt, 200, "Re-creating a tombstoned rule must clamp updated_at strictly above the local tombstone.")
+
+        // Sync iOS -> Mac and Mac -> iOS: the re-created rule must survive on both devices.
+        _ = try await iosCoord.syncNow(localDeviceID: iosID, at: 196)
+        _ = try await macCoord.syncNow(localDeviceID: macID, at: 210)
+        _ = try await iosCoord.syncNow(localDeviceID: iosID, at: 215)
+        XCTAssertEqual(try macStore.inboxFilters().count, 1)
+        XCTAssertEqual(try iosStore.inboxFilters().count, 1)
+    }
+
     // MARK: - Concurrent Conflicting Edits & Duplicate Prevention
 
     func testSimultaneousRuleConflictResolvesDeterministicallyWithoutDuplicates() async throws {

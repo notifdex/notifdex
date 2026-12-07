@@ -81,6 +81,7 @@ public struct AppCaptureSummary {
 public final class CaptureStore {
     internal var database: OpaquePointer?
     private let connectionLock = NSRecursiveLock()
+    private var transactionDepth: Int = 0
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     public init(path: String) throws {
@@ -418,21 +419,38 @@ public final class CaptureStore {
 
     internal func transaction<T>(operation: String? = nil, _ body: () throws -> T) throws -> T {
         try withConnectionLock {
+            let isNested = transactionDepth > 0
+            let savepointName = "notifdex_sp_\(transactionDepth)"
             do {
-                try execute("BEGIN IMMEDIATE")
+                if isNested {
+                    try execute("SAVEPOINT \(savepointName)")
+                } else {
+                    try execute("BEGIN IMMEDIATE")
+                }
             } catch let error as StoreError {
                 throw error.withOperation(operation.map { "\($0):begin_transaction" } ?? "begin_transaction")
             }
+            transactionDepth += 1
+            defer { transactionDepth -= 1 }
             do {
                 let result = try body()
                 do {
-                    try execute("COMMIT")
+                    if isNested {
+                        try execute("RELEASE SAVEPOINT \(savepointName)")
+                    } else {
+                        try execute("COMMIT")
+                    }
                 } catch let error as StoreError {
                     throw error.withOperation(operation.map { "\($0):commit_transaction" } ?? "commit_transaction")
                 }
                 return result
             } catch {
-                try? execute("ROLLBACK")
+                if isNested {
+                    try? execute("ROLLBACK TO SAVEPOINT \(savepointName)")
+                    try? execute("RELEASE SAVEPOINT \(savepointName)")
+                } else {
+                    try? execute("ROLLBACK")
+                }
                 if let storeError = error as? StoreError, let operation {
                     throw storeError.withOperation(operation)
                 }
@@ -781,14 +799,16 @@ public extension CaptureStore {
     }
 
     func setRead(_ observation: Int64, read: Bool) throws {
-        let sql = read
-            ? "INSERT INTO read_observations VALUES (?) ON CONFLICT DO NOTHING"
-            : "DELETE FROM read_observations WHERE observation_id = ?"
-        try execute(sql, strings: [String(observation)])
-        try? bumpExistingSyncWorkflowVersion(for: observation)
-        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-            try? execute(sql, strings: [String(twinID)])
-            try? bumpExistingSyncWorkflowVersion(for: twinID)
+        try transaction(operation: "set_read") {
+            let sql = read
+                ? "INSERT INTO read_observations VALUES (?) ON CONFLICT DO NOTHING"
+                : "DELETE FROM read_observations WHERE observation_id = ?"
+            try execute(sql, strings: [String(observation)])
+            try? bumpExistingSyncWorkflowVersion(for: observation)
+            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+                try? execute(sql, strings: [String(twinID)])
+                try? bumpExistingSyncWorkflowVersion(for: twinID)
+            }
         }
     }
 
@@ -802,14 +822,16 @@ public extension CaptureStore {
     }
 
     func setFlag(_ observation: Int64, flagged: Bool) throws {
-        let sql = flagged
-            ? "INSERT INTO flagged_observations VALUES (?) ON CONFLICT DO NOTHING"
-            : "DELETE FROM flagged_observations WHERE observation_id = ?"
-        try execute(sql, strings: [String(observation)])
-        try? bumpExistingSyncWorkflowVersion(for: observation)
-        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-            try? execute(sql, strings: [String(twinID)])
-            try? bumpExistingSyncWorkflowVersion(for: twinID)
+        try transaction(operation: "set_flag") {
+            let sql = flagged
+                ? "INSERT INTO flagged_observations VALUES (?) ON CONFLICT DO NOTHING"
+                : "DELETE FROM flagged_observations WHERE observation_id = ?"
+            try execute(sql, strings: [String(observation)])
+            try? bumpExistingSyncWorkflowVersion(for: observation)
+            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+                try? execute(sql, strings: [String(twinID)])
+                try? bumpExistingSyncWorkflowVersion(for: twinID)
+            }
         }
     }
 
@@ -948,6 +970,14 @@ public extension CaptureStore {
     }
 
     private func addHideRuleInTransaction(_ match: InboxRuleMatch, at time: Double) throws -> Bool {
+        // Clamp updated_at strictly above any local tombstone for this rule so re-creating
+        // a deleted rule under minor cross-device clock skew is never suppressed on sync.
+        let tombstoneAt = (try? readRows(
+            "SELECT deleted_at FROM sync_tombstones WHERE entity_type = 'inbox_filter' AND entity_id = ? LIMIT 1",
+            strings: [match.canonicalSyncKey]
+        ) { sqlite3_column_double($0, 0) })?.first
+        let effectiveTime = tombstoneAt.map { max(time, $0 + 0.001) } ?? time
+
         let existing = try readRows("""
             SELECT enabled FROM inbox_filters WHERE app = ? AND field = ? AND value = ? LIMIT 1
             """, strings: [match.app, match.field.rawValue, match.text]) { sqlite3_column_int($0, 0) != 0 }.first
@@ -956,12 +986,12 @@ public extension CaptureStore {
             try execute("""
                 UPDATE inbox_filters SET enabled = 1, updated_at = max(updated_at, ?)
                 WHERE app = ? AND field = ? AND value = ?
-                """, numbersFirst: [time], strings: [match.app, match.field.rawValue, match.text])
+                """, numbersFirst: [effectiveTime], strings: [match.app, match.field.rawValue, match.text])
             return true
         }
         try execute("""
             INSERT INTO inbox_filters (app, field, value, enabled, updated_at) VALUES (?, ?, ?, 1, ?)
-            """, strings: [match.app, match.field.rawValue, match.text], numbers: [time])
+            """, strings: [match.app, match.field.rawValue, match.text], numbers: [effectiveTime])
         return sqlite3_changes(database) == 1
     }
 
@@ -1191,12 +1221,8 @@ public extension CaptureStore {
     }
 
     func link(_ observation: Int64, to person: String?) throws {
-        if let person {
+        try transaction(operation: "link_person") {
             try linkInTransaction(observation, to: person)
-        } else {
-            try transaction {
-                try linkInTransaction(observation, to: nil)
-            }
         }
     }
 
@@ -1410,15 +1436,17 @@ public extension CaptureStore {
     }
 
     func setSaved(_ observation: Int64, saved: Bool) throws {
-        let sql = """
-            INSERT INTO observation_work (observation_id, saved) VALUES (?, ?)
-            ON CONFLICT(observation_id) DO UPDATE SET saved = excluded.saved
-            """
-        try execute(sql, strings: [String(observation)], numbers: [saved ? 1 : 0])
-        try? bumpExistingSyncWorkflowVersion(for: observation)
-        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-            try? execute(sql, strings: [String(twinID)], numbers: [saved ? 1 : 0])
-            try? bumpExistingSyncWorkflowVersion(for: twinID)
+        try transaction(operation: "set_saved") {
+            let sql = """
+                INSERT INTO observation_work (observation_id, saved) VALUES (?, ?)
+                ON CONFLICT(observation_id) DO UPDATE SET saved = excluded.saved
+                """
+            try execute(sql, strings: [String(observation)], numbers: [saved ? 1 : 0])
+            try? bumpExistingSyncWorkflowVersion(for: observation)
+            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+                try? execute(sql, strings: [String(twinID)], numbers: [saved ? 1 : 0])
+                try? bumpExistingSyncWorkflowVersion(for: twinID)
+            }
         }
     }
 
@@ -1433,27 +1461,31 @@ public extension CaptureStore {
 
     func schedule(_ observation: Int64, dueAt: Double) throws {
         guard dueAt.isFinite else { throw StoreError(description: "Choose a valid due date.") }
-        let sql = """
-            INSERT INTO observation_work (observation_id, due_at) VALUES (?, ?)
-            ON CONFLICT(observation_id) DO UPDATE SET due_at = excluded.due_at, done = 0
-            """
-        try execute(sql, strings: [String(observation)], numbers: [dueAt])
-        try? bumpExistingSyncWorkflowVersion(for: observation)
-        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-            try? execute(sql, strings: [String(twinID)], numbers: [dueAt])
-            try? bumpExistingSyncWorkflowVersion(for: twinID)
+        try transaction(operation: "schedule_followup") {
+            let sql = """
+                INSERT INTO observation_work (observation_id, due_at) VALUES (?, ?)
+                ON CONFLICT(observation_id) DO UPDATE SET due_at = excluded.due_at, done = 0
+                """
+            try execute(sql, strings: [String(observation)], numbers: [dueAt])
+            try? bumpExistingSyncWorkflowVersion(for: observation)
+            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+                try? execute(sql, strings: [String(twinID)], numbers: [dueAt])
+                try? bumpExistingSyncWorkflowVersion(for: twinID)
+            }
         }
     }
 
     func complete(_ observation: Int64) throws {
-        try execute("UPDATE observation_work SET done = 1 WHERE observation_id = ? AND due_at IS NOT NULL",
-                    strings: [String(observation)])
-        guard sqlite3_changes(database) == 1 else { throw StoreError(description: "This alert has no scheduled follow-up.") }
-        try? bumpExistingSyncWorkflowVersion(for: observation)
-        for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
-            try? execute("UPDATE observation_work SET done = 1 WHERE observation_id = ? AND due_at IS NOT NULL",
-                         strings: [String(twinID)])
-            try? bumpExistingSyncWorkflowVersion(for: twinID)
+        try transaction(operation: "complete_followup") {
+            try execute("UPDATE observation_work SET done = 1 WHERE observation_id = ? AND due_at IS NOT NULL",
+                        strings: [String(observation)])
+            guard sqlite3_changes(database) == 1 else { throw StoreError(description: "This alert has no scheduled follow-up.") }
+            try? bumpExistingSyncWorkflowVersion(for: observation)
+            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+                try? execute("UPDATE observation_work SET done = 1 WHERE observation_id = ? AND due_at IS NOT NULL",
+                             strings: [String(twinID)])
+                try? bumpExistingSyncWorkflowVersion(for: twinID)
+            }
         }
     }
 

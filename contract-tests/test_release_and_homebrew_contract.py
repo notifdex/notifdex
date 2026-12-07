@@ -28,6 +28,8 @@ class ReleaseAndHomebrewContractTests(unittest.TestCase):
             "codesign --force --sign - --identifier com.notifdex.mac",
             'identifier "com.notifdex.mac"',
             "subject.OU] =",
+            "Contents/Helpers/notifdex",
+            "Contents/Helpers/notifdex-mcp",
         ):
             self.assertIn(required, script)
 
@@ -51,6 +53,8 @@ class ReleaseAndHomebrewContractTests(unittest.TestCase):
                 'homepage "https://notifdex.com/"',
                 'depends_on macos: :sonoma',
                 'app "Notifdex.app"',
+                'binary "#{appdir}/Notifdex.app/Contents/Helpers/notifdex"',
+                'binary "#{appdir}/Notifdex.app/Contents/Helpers/notifdex-mcp"',
                 'uninstall quit: "com.notifdex.mac"',
                 '"~/Library/Application Support/Notifdex"',
             ):

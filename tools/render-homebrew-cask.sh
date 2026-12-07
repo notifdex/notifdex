@@ -34,6 +34,8 @@ cask "notifdex" do
   depends_on macos: :sonoma
 
   app "Notifdex.app"
+  binary "#{appdir}/Notifdex.app/Contents/Helpers/notifdex"
+  binary "#{appdir}/Notifdex.app/Contents/Helpers/notifdex-mcp"
 
   uninstall quit: "com.notifdex.mac"
 

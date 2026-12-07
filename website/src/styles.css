@@ -374,8 +374,15 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   margin-left: auto;
   display: grid;
   place-items: center;
-  cursor: crosshair;
+  cursor: grab;
   touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hero-stage:active {
+  cursor: grabbing;
 }
 
 .glass-canvas {
@@ -2283,9 +2290,38 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 }
 
 .install-utility-links {
-  margin: 28px 0 0;
+  margin: 22px 0 0;
   font-size: 0.88rem;
   color: var(--ink-muted);
+}
+
+.community-strip {
+  margin-top: 28px;
+  padding: 18px 22px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+}
+
+.community-strip-copy {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink-secondary);
+}
+
+.community-strip-copy strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.slack-icon {
+  display: block;
+  flex-shrink: 0;
 }
 
 .code-frame {
@@ -2822,6 +2858,12 @@ html[data-theme="dark"] .platform-ios {
   color: var(--ink-secondary);
 }
 
+.footer-slack-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .footer-links a:hover {
   color: var(--ink);
 }
@@ -2953,6 +2995,11 @@ html[data-theme="dark"] .platform-ios {
 
   .hero {
     padding: 40px 0 52px;
+  }
+
+  .hero-stage {
+    max-width: 340px;
+    aspect-ratio: 1 / 0.94;
   }
 
   .editorial-section {

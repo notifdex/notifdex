@@ -46,38 +46,41 @@
   }
 
   /* =========================================================================
-     1. Cursor-reactive kinetic glass-leaf sculpture
+     1. Optical Glass Flipbook — True 3D hinged acrylic plates
         Inspired by Resources/Icons/AppIcon.png and "Flipping Memories":
-        translucent beveled glass leaves symmetrically fanning around a warm
-        spine, parting and twisting softly along a torsional wave as the
-        cursor glides over the hero.
+        12 chamfered glass slabs hinged along a warm spine with per-leaf
+        spring-damper physics, natural daylight caustics, subtle micro-grain
+        frost, and click/tap-to-hold interaction across desktop & mobile.
      ========================================================================= */
   const canvas = document.getElementById("glass-leaves");
   const stage = document.getElementById("hero-stage");
 
   if (canvas instanceof HTMLCanvasElement && stage) {
     const ctx = canvas.getContext("2d");
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let reducedMotion = reducedMotionQuery.matches;
 
-    // Symmetrical chromatic palette extracted from Resources/Icons/AppIcon.png
+    // Symmetrical 12-plate chromatic palette extracted from Resources/Icons/AppIcon.png
     const palette = [
-      { rgb: [22, 62, 178],  edge: [12, 36, 128],  alpha: 0.86 }, // Deep ultramarine
-      { rgb: [38, 86, 206],  edge: [24, 58, 162],  alpha: 0.78 }, // Cobalt
-      { rgb: [110, 162, 224], edge: [72, 124, 194], alpha: 0.68 }, // Glacial blue
-      { rgb: [168, 205, 240], edge: [118, 165, 214], alpha: 0.60 }, // Ice sky
-      { rgb: [224, 110, 84], edge: [204, 72, 48],  alpha: 0.74 }, // Persimmon
-      { rgb: [236, 146, 122], edge: [216, 102, 76], alpha: 0.66 }, // Coral blush
-      { rgb: [230, 194, 122], edge: [204, 158, 76], alpha: 0.62 }, // Warm champagne
-      { rgb: [248, 236, 204], edge: [228, 206, 156], alpha: 0.68 }, // Sunlit vellum (upper spine)
-      { rgb: [248, 238, 210], edge: [226, 206, 160], alpha: 0.68 }, // Sunlit vellum (lower spine)
-      { rgb: [230, 194, 122], edge: [204, 158, 76], alpha: 0.62 }, // Warm champagne
-      { rgb: [236, 146, 122], edge: [216, 102, 76], alpha: 0.66 }, // Coral blush
-      { rgb: [224, 110, 84], edge: [204, 72, 48],  alpha: 0.74 }, // Persimmon
-      { rgb: [168, 205, 240], edge: [118, 165, 214], alpha: 0.60 }, // Ice sky
-      { rgb: [110, 162, 224], edge: [72, 124, 194], alpha: 0.68 }, // Glacial blue
-      { rgb: [38, 86, 206],  edge: [24, 58, 162],  alpha: 0.78 }, // Cobalt
-      { rgb: [22, 62, 178],  edge: [12, 36, 128],  alpha: 0.86 }, // Deep ultramarine
+      { rgb: [20, 62, 184],   deep: [10, 34, 126],  rim: [130, 178, 255], alpha: 0.86 }, // Deep ultramarine
+      { rgb: [44, 98, 214],   deep: [22, 56, 160],  rim: [165, 206, 255], alpha: 0.78 }, // Cobalt
+      { rgb: [118, 170, 226], deep: [70, 124, 192], rim: [216, 236, 255], alpha: 0.68 }, // Glacial blue
+      { rgb: [224, 106, 80],  deep: [188, 58, 36],  rim: [255, 198, 180], alpha: 0.78 }, // Persimmon
+      { rgb: [234, 144, 118], deep: [198, 88, 62],  rim: [255, 216, 202], alpha: 0.70 }, // Coral blush
+      { rgb: [232, 192, 114], deep: [190, 140, 54], rim: [252, 238, 202], alpha: 0.70 }, // Warm champagne (upper spine)
+      { rgb: [242, 224, 182], deep: [202, 170, 108],rim: [255, 248, 228], alpha: 0.68 }, // Sunlit vellum (lower spine)
+      { rgb: [234, 144, 118], deep: [198, 88, 62],  rim: [255, 216, 202], alpha: 0.70 }, // Coral blush
+      { rgb: [224, 106, 80],  deep: [188, 58, 36],  rim: [255, 198, 180], alpha: 0.78 }, // Persimmon
+      { rgb: [118, 170, 226], deep: [70, 124, 192], rim: [216, 236, 255], alpha: 0.68 }, // Glacial blue
+      { rgb: [44, 98, 214],   deep: [22, 56, 160],  rim: [165, 206, 255], alpha: 0.78 }, // Cobalt
+      { rgb: [20, 62, 184],   deep: [10, 34, 126],  rim: [130, 178, 255], alpha: 0.86 }, // Deep ultramarine
     ];
+
+    const springs = palette.map(() => ({
+      angle: 0, vAngle: 0,
+      lift: 0,  vLift: 0,
+      twist: 0, vTwist: 0,
+    }));
 
     const state = {
       width: 480,
@@ -89,115 +92,101 @@
       y: 0,
       hover: 0,
       targetHover: 0,
+      pinnedIndex: -1,
       t: 0,
+      visible: true,
+      rafId: 0,
+      lastTime: performance.now(),
     };
+
+    // Subtle procedural frosted-glass micro-grain (cached once offscreen)
+    let grainPattern = null;
+    if (ctx) {
+      const grainCanvas = document.createElement("canvas");
+      grainCanvas.width = 96;
+      grainCanvas.height = 96;
+      const gctx = grainCanvas.getContext("2d");
+      if (gctx) {
+        const img = gctx.createImageData(96, 96);
+        for (let i = 0; i < img.data.length; i += 4) {
+          const v = 128 + (Math.random() - 0.5) * 84;
+          img.data[i] = v;
+          img.data[i + 1] = v;
+          img.data[i + 2] = v;
+          img.data[i + 3] = 14;
+        }
+        gctx.putImageData(img, 0, 0);
+        grainPattern = ctx.createPattern(grainCanvas, "repeat");
+      }
+    }
 
     function resize() {
       const rect = stage.getBoundingClientRect();
-      state.width = Math.max(280, Math.round(rect.width));
-      state.height = Math.max(280, Math.round(rect.height));
+      state.width = Math.max(240, Math.round(rect.width));
+      state.height = Math.max(240, Math.round(rect.height));
       state.dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(state.width * state.dpr);
       canvas.height = Math.round(state.height * state.dpr);
     }
 
-    function drawLeaf(c, geom, pigment, lightX, proximity) {
-      const { x, y, w, h, taper, tilt, thickness } = geom;
-      const halfW = w / 2;
-      const topHalfW = halfW - taper;
-      const skew = tilt * 24;
-
-      const x0 = x - topHalfW + skew;
-      const y0 = y - h / 2;
-      const x1 = x + topHalfW + skew;
-      const y1 = y - h / 2;
-      const x2 = x + halfW;
-      const y2 = y + h / 2;
-      const x3 = x - halfW;
-      const y3 = y + h / 2;
-
-      const [r, g, b] = pigment.rgb;
-      const [er, eg, eb] = pigment.edge;
-      const bodyAlpha = Math.min(0.92, pigment.alpha + proximity * 0.08);
-
-      // Soft ambient cast beneath each leaf
-      c.save();
-      c.beginPath();
-      c.moveTo(x0, y0 + 8);
-      c.lineTo(x1, y1 + 8);
-      c.lineTo(x2, y2 + 12);
-      c.lineTo(x3, y3 + 12);
-      c.closePath();
-      c.fillStyle = `rgba(${er}, ${eg}, ${eb}, ${0.055 + proximity * 0.04})`;
-      c.fill();
-      c.restore();
-
-      // Main translucent glass body
-      c.save();
-      c.beginPath();
-      c.moveTo(x0, y0);
-      c.lineTo(x1, y1);
-      c.lineTo(x2, y2);
-      c.lineTo(x3, y3);
-      c.closePath();
-
-      const grad = c.createLinearGradient(x, y0, x, y2);
-      grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${bodyAlpha * 0.94})`);
-      grad.addColorStop(0.55, `rgba(${Math.min(255, r + 24)}, ${Math.min(255, g + 24)}, ${Math.min(255, b + 24)}, ${bodyAlpha * 0.56})`);
-      grad.addColorStop(1, `rgba(255, 252, 246, ${0.42 + proximity * 0.22})`);
-      c.fillStyle = grad;
-      c.fill();
-
-      // Gliding optical sheen reacting to horizontal pointer angle
-      const sheenCenter = x + lightX * halfW * 0.95;
-      const sheen = c.createLinearGradient(sheenCenter - halfW * 0.85, y0, sheenCenter + halfW * 0.85, y2);
-      sheen.addColorStop(0, "rgba(255, 255, 255, 0)");
-      sheen.addColorStop(0.46, `rgba(255, 255, 255, ${0.18 + proximity * 0.22})`);
-      sheen.addColorStop(0.54, `rgba(255, 255, 255, ${0.26 + proximity * 0.24})`);
-      sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
-      c.fillStyle = sheen;
-      c.fill();
-
-      // Subtle architectural outline
-      c.strokeStyle = `rgba(${er}, ${eg}, ${eb}, 0.26)`;
-      c.lineWidth = 0.75;
-      c.stroke();
-
-      // Cut-glass front bevel lip (top or bottom edge depending on leaf orientation)
-      const lipY = taper >= 0 ? y0 : y2;
-      const lipLeft = taper >= 0 ? x0 : x3;
-      const lipRight = taper >= 0 ? x1 : x2;
-
-      c.beginPath();
-      c.moveTo(lipLeft, lipY);
-      c.lineTo(lipRight, lipY);
-      c.lineTo(lipRight, lipY + thickness);
-      c.lineTo(lipLeft, lipY + thickness);
-      c.closePath();
-      c.fillStyle = `rgba(${er}, ${eg}, ${eb}, ${0.72 + proximity * 0.16})`;
-      c.fill();
-
-      // Specular white highlight along the cut glass rim
-      c.beginPath();
-      c.moveTo(lipLeft + 2, lipY + 0.6);
-      c.lineTo(lipRight - 2, lipY + 0.6);
-      c.strokeStyle = `rgba(255, 255, 255, ${0.65 + proximity * 0.3})`;
-      c.lineWidth = 1.05;
-      c.stroke();
-
-      c.restore();
+    function project3D(px, py, pz, cx, cy, fov) {
+      const s = fov / (fov + pz);
+      return { x: cx + px * s, y: cy + py * s, s };
     }
 
-    function render() {
+    function traceRoundedQuad(c, pts, radius) {
+      c.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const pPrev = pts[(i + 3) % 4];
+        const pCurr = pts[i];
+        const pNext = pts[(i + 1) % 4];
+        const dx1 = pPrev.x - pCurr.x;
+        const dy1 = pPrev.y - pCurr.y;
+        const dx2 = pNext.x - pCurr.x;
+        const dy2 = pNext.y - pCurr.y;
+        const l1 = Math.hypot(dx1, dy1) || 1;
+        const l2 = Math.hypot(dx2, dy2) || 1;
+        const r = Math.min(radius, l1 * 0.28, l2 * 0.28);
+        const ax = pCurr.x + (dx1 / l1) * r;
+        const ay = pCurr.y + (dy1 / l1) * r;
+        const bx = pCurr.x + (dx2 / l2) * r;
+        const by = pCurr.y + (dy2 / l2) * r;
+        if (i === 0) c.moveTo(ax, ay);
+        else c.lineTo(ax, ay);
+        c.quadraticCurveTo(pCurr.x, pCurr.y, bx, by);
+      }
+      c.closePath();
+    }
+
+    function stepSpring(val, vel, target, stiffness, damping, dt) {
+      const force = (target - val) * stiffness;
+      const nv = (vel + force * dt) * Math.exp(-damping * dt);
+      return [val + nv * dt, nv];
+    }
+
+    function mixChannel(a, b, t) {
+      return Math.round(a + (b - a) * t);
+    }
+
+    function drawFrame(dt) {
       if (!ctx) return;
       const { width, height, dpr } = state;
+      const unit = Math.min(width, height);
+      const isDark = document.documentElement.dataset.theme === "dark";
+      const n = palette.length;
 
-      // Critically damped follow
-      state.x += (state.targetX - state.x) * 0.085;
-      state.y += (state.targetY - state.y) * 0.085;
-      state.hover += (state.targetHover - state.hover) * 0.075;
+      // Smooth pointer tracking (frame-rate independent)
       if (!reducedMotion) {
-        state.t += 0.011;
+        const ptrDecay = 1 - Math.exp(-8.5 * dt);
+        const hovDecay = 1 - Math.exp(-6.5 * dt);
+        state.x += (state.targetX - state.x) * ptrDecay;
+        state.y += (state.targetY - state.y) * ptrDecay;
+        state.hover += (state.targetHover - state.hover) * hovDecay;
+        state.t += dt;
+      } else {
+        state.x = state.targetX;
+        state.y = state.targetY;
+        state.hover = state.targetHover;
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -205,125 +194,396 @@
 
       const cx = width * 0.5;
       const cy = height * 0.5;
-      const stackHeight = height * 0.72;
-      const baseWidth = Math.min(width * 0.64, 300);
-      const n = palette.length;
+      const fov = unit * 1.68;
 
-      // Active focal point along [-1, 1] vertical axis
-      const idleWave = reducedMotion ? 0 : Math.sin(state.t * 0.7) * 0.14;
-      const focusY = state.y * 0.85 * state.hover + idleWave * (1 - state.hover * 0.7);
-      const twistX = state.x * state.hover + (reducedMotion ? 0 : Math.cos(state.t * 0.55) * 0.12 * (1 - state.hover));
+      const idleWave = reducedMotion ? 0 : Math.sin(state.t * 0.52) * 0.18;
+      const pinnedU = state.pinnedIndex >= 0 ? (state.pinnedIndex / (n - 1)) * 2 - 1 : null;
+      const focusU = pinnedU !== null
+        ? pinnedU
+        : state.y * 0.88 * state.hover + idleWave * (1 - state.hover * 0.85);
+      const lightX = state.x * state.hover + (reducedMotion ? 0 : Math.cos(state.t * 0.42) * 0.14 * (1 - state.hover));
 
-      const isDark = document.documentElement.dataset.theme === "dark";
+      // Grounding studio shadow + gentle caustic pool (natural daylight on Alabaster, luminous on Obsidian)
+      if (!isDark) {
+        const contactShadow = ctx.createRadialGradient(
+          cx - lightX * unit * 0.025,
+          cy + unit * 0.04,
+          unit * 0.06,
+          cx,
+          cy + unit * 0.03,
+          unit * 0.46
+        );
+        contactShadow.addColorStop(0, "rgba(28, 36, 58, 0.055)");
+        contactShadow.addColorStop(0.58, "rgba(28, 36, 58, 0.024)");
+        contactShadow.addColorStop(1, "rgba(28, 36, 58, 0)");
+        ctx.fillStyle = contactShadow;
+        ctx.fillRect(0, 0, width, height);
 
-      // Chromatic bounce light onto gallery ground (alabaster in day, obsidian in night)
-      const focusIdx = Math.max(0, Math.min(n - 1, Math.round(((focusY + 1) / 2) * (n - 1))));
-      const activeRgb = palette[focusIdx].rgb;
-      const ambientGlow = ctx.createRadialGradient(
-        cx + twistX * 36,
-        cy + focusY * (stackHeight * 0.34),
-        12,
-        cx,
-        cy,
-        Math.max(width, height) * 0.48
-      );
-      ambientGlow.addColorStop(
-        0,
-        `rgba(${activeRgb[0]}, ${activeRgb[1]}, ${activeRgb[2]}, ${(isDark ? 0.24 : 0.14) + state.hover * 0.10})`
-      );
-      ambientGlow.addColorStop(0.45, isDark ? "rgba(255, 224, 170, 0.14)" : "rgba(255, 245, 224, 0.24)");
-      ambientGlow.addColorStop(1, isDark ? "rgba(17, 18, 22, 0)" : "rgba(245, 244, 240, 0)");
-      ctx.fillStyle = ambientGlow;
-      ctx.fillRect(0, 0, width, height);
+        const causticPool = ctx.createRadialGradient(
+          cx + lightX * unit * 0.045,
+          cy + focusU * unit * 0.18,
+          unit * 0.02,
+          cx,
+          cy,
+          unit * 0.44
+        );
+        causticPool.addColorStop(0, "rgba(232, 198, 138, 0.14)");
+        causticPool.addColorStop(0.45, "rgba(222, 134, 106, 0.055)");
+        causticPool.addColorStop(0.78, "rgba(38, 86, 206, 0.045)");
+        causticPool.addColorStop(1, "rgba(245, 244, 240, 0)");
+        ctx.fillStyle = causticPool;
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        const darkPool = ctx.createRadialGradient(
+          cx + lightX * unit * 0.05,
+          cy + focusU * unit * 0.18,
+          unit * 0.03,
+          cx,
+          cy,
+          unit * 0.48
+        );
+        darkPool.addColorStop(0, "rgba(255, 224, 164, 0.15)");
+        darkPool.addColorStop(0.44, "rgba(224, 118, 90, 0.075)");
+        darkPool.addColorStop(0.76, "rgba(38, 86, 206, 0.09)");
+        darkPool.addColorStop(1, "rgba(14, 15, 20, 0)");
+        ctx.fillStyle = darkPool;
+        ctx.fillRect(0, 0, width, height);
+      }
 
-      // Compute leaf positions with torsional wave + parting gap around focusY
-      const leaves = [];
+      const plateW = Math.min(width * 0.62, unit * 0.64);
+      const plateDepth = unit * 0.205;
+      const stackSpan = height * 0.56;
+      const slabThick = Math.max(3.1, unit * 0.0092);
+      const cornerR = Math.max(4.5, unit * 0.0135);
+      const halfW = plateW * 0.5;
+
+      const items = [];
       for (let i = 0; i < n; i++) {
         const u = (i / (n - 1)) * 2 - 1; // -1 (top) .. +1 (bottom)
-        const dist = u - focusY;
-        const absDist = Math.abs(dist);
-        const proximity = Math.exp(-absDist * absDist * 4.8);
+        const d = u - focusU;
+        const absD = Math.abs(d);
+        const prox = Math.exp(-absD * absD * 5.0);
 
-        // Parting push: leaves gently separate around the focal plane
-        const partOffset = Math.sign(dist || 1) * (1 - Math.exp(-absDist * 2.4)) * (16 + state.hover * 16);
-        const y = cy + u * (stackHeight * 0.46) + partOffset * 0.55;
+        // Smooth continuous parting via tanh (zero discontinuity at d = 0)
+        const openStrength = state.pinnedIndex >= 0 ? 1.12 : (0.38 + state.hover * 0.68);
+        const targetAngle = Math.tanh(d * 2.15) * 0.68 * openStrength + u * 0.32;
+        const targetLift = Math.tanh(d * 2.5) * (unit * 0.036 * openStrength);
+        const targetTwist = Math.sin(d * 2.1) * lightX * 0.21;
 
-        // Torsional S-wave horizontal displacement (echoing Flipping Memories)
-        const sWave = Math.sin(u * 2.2 - state.t * 0.65) * 7 * (1 - state.hover * 0.35);
-        const pointerWave = Math.sin((u - focusY) * 2.6) * twistX * 34;
-        const x = cx + sWave + pointerWave;
+        const sp = springs[i];
+        if (reducedMotion) {
+          sp.angle = targetAngle;
+          sp.lift = targetLift;
+          sp.twist = targetTwist;
+        } else {
+          const k = 122 - absD * 18;
+          [sp.angle, sp.vAngle] = stepSpring(sp.angle, sp.vAngle, targetAngle, k, 11.5, dt);
+          [sp.lift, sp.vLift] = stepSpring(sp.lift, sp.vLift, targetLift, 110, 11.0, dt);
+          [sp.twist, sp.vTwist] = stepSpring(sp.twist, sp.vTwist, targetTwist, 95, 10.2, dt);
+        }
 
-        // Perspective width & foreshortening toward the glowing center hinge
-        const depthFactor = Math.abs(u);
-        const w = baseWidth * (0.88 + 0.14 * (1 - depthFactor * 0.65) + proximity * 0.05);
-        const h = 21 + proximity * 13 * (0.45 + state.hover * 0.55);
+        const spineY = u * (stackSpan * 0.5) + sp.lift;
+        const spineZ = unit * 0.11 + Math.abs(u) * (unit * 0.055);
 
-        // Upper leaves angle downward toward the hinge; lower leaves angle upward
-        const sign = dist < 0 ? 1 : -1;
-        const taper = sign * (10 + (1 - proximity) * 5);
-        const tilt = twistX * (0.35 + proximity * 0.85) * (dist < 0 ? 1 : -1);
+        const cosA = Math.cos(sp.angle);
+        const sinA = Math.sin(sp.angle);
+        const cosT = Math.cos(sp.twist);
+        const sinT = Math.sin(sp.twist);
 
-        leaves.push({
-          index: i,
+        function makeCorner(lx, depth, thickOff) {
+          const ry = depth * sinA + thickOff * cosA;
+          const rz = -depth * cosA + thickOff * sinA;
+          const tx = lx * cosT + rz * sinT;
+          const tz = -lx * sinT + rz * cosT;
+          return { x: tx, y: spineY + ry, z: spineZ + tz };
+        }
+
+        const topPts3 = [
+          makeCorner(-halfW, 0, 0),
+          makeCorner( halfW, 0, 0),
+          makeCorner( halfW, plateDepth, 0),
+          makeCorner(-halfW, plateDepth, 0),
+        ];
+        const edgeSign = sp.angle >= 0 ? -1 : 1;
+        const botPts3 = [
+          makeCorner(-halfW, 0, edgeSign * slabThick),
+          makeCorner( halfW, 0, edgeSign * slabThick),
+          makeCorner( halfW, plateDepth, edgeSign * slabThick),
+          makeCorner(-halfW, plateDepth, edgeSign * slabThick),
+        ];
+
+        const top2 = topPts3.map((pt) => project3D(pt.x, pt.y, pt.z, cx, cy, fov));
+        const bot2 = botPts3.map((pt) => project3D(pt.x, pt.y, pt.z, cx, cy, fov));
+
+        items.push({
+          i,
+          absD,
+          prox,
           pigment: palette[i],
-          proximity,
-          distFromCenter: absDist,
-          geom: { x, y, w, h, taper, tilt, thickness: 2.3 },
+          top2,
+          bot2,
+          twist: sp.twist,
+          isPinned: state.pinnedIndex === i,
         });
       }
 
-      // Warm backlit horizontal spine glow at the parting plane
-      const spineY = cy + focusY * (stackHeight * 0.44);
+      // Warm backlit spine radiance (restrained sunlit honey on Alabaster, warm amber on Obsidian)
+      const glowY = cy + focusU * (stackSpan * 0.44);
       const spineGlow = ctx.createRadialGradient(
-        cx + twistX * 18,
-        spineY,
-        4,
+        cx + lightX * unit * 0.03,
+        glowY,
+        unit * 0.015,
         cx,
-        spineY,
-        baseWidth * 0.62
+        glowY,
+        plateW * 0.68
       );
-      spineGlow.addColorStop(0, isDark ? "rgba(255, 248, 228, 0.72)" : "rgba(255, 253, 245, 0.96)");
-      spineGlow.addColorStop(0.55, isDark ? "rgba(240, 198, 128, 0.24)" : "rgba(246, 224, 178, 0.34)");
-      spineGlow.addColorStop(1, "rgba(246, 224, 178, 0)");
-      ctx.fillStyle = spineGlow;
-      ctx.fillRect(0, spineY - 64, width, 128);
-
-      // Draw from outer leaves inward toward the sunlit parting plane for crisp overlapping depth
-      const ordered = [...leaves].sort((a, b) => b.distFromCenter - a.distFromCenter);
-      for (const leaf of ordered) {
-        drawLeaf(ctx, leaf.geom, leaf.pigment, twistX, leaf.proximity);
+      if (isDark) {
+        spineGlow.addColorStop(0, "rgba(255, 242, 212, 0.50)");
+        spineGlow.addColorStop(0.45, "rgba(240, 194, 118, 0.18)");
+        spineGlow.addColorStop(1, "rgba(240, 194, 118, 0)");
+      } else {
+        spineGlow.addColorStop(0, "rgba(250, 236, 202, 0.46)");
+        spineGlow.addColorStop(0.48, "rgba(236, 202, 144, 0.16)");
+        spineGlow.addColorStop(1, "rgba(236, 202, 144, 0)");
       }
+      ctx.fillStyle = spineGlow;
+      ctx.fillRect(0, glowY - unit * 0.20, width, unit * 0.40);
 
+      // Draw outer plates first, parting focal plates last for crisp layered depth
+      items.sort((a, b) => b.absD - a.absD);
+
+      for (const item of items) {
+        const { top2, bot2, pigment, prox, twist, isPinned } = item;
+        const [r, g, b] = pigment.rgb;
+        const [dr, dg, db] = pigment.deep;
+        const [rr, rg, rb] = pigment.rim;
+
+        // 1. Soft colored caustic cast shadow beneath each glass slab
+        ctx.save();
+        const shadowOffY = unit * 0.019;
+        const shadowPts = top2.map((pt) => ({ x: pt.x - lightX * 5.5, y: pt.y + shadowOffY }));
+        traceRoundedQuad(ctx, shadowPts, cornerR);
+        ctx.fillStyle = `rgba(${dr}, ${dg}, ${db}, ${isDark ? 0.18 : 0.06 + prox * 0.03})`;
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Main translucent glass body with Beer-Lambert-inspired gradient
+        ctx.save();
+        traceRoundedQuad(ctx, top2, cornerR);
+        const bodyGrad = ctx.createLinearGradient(top2[0].x, top2[0].y, top2[3].x, top2[3].y);
+        const aBoost = isPinned ? 0.09 : prox * 0.05;
+
+        if (isDark) {
+          bodyGrad.addColorStop(0, `rgba(255, 248, 232, ${0.18 + prox * 0.14})`);
+          bodyGrad.addColorStop(0.38, `rgba(${r}, ${g}, ${b}, ${pigment.alpha * 0.60 + aBoost})`);
+          bodyGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, ${Math.min(0.94, pigment.alpha * 0.92 + aBoost)})`);
+        } else {
+          // Natural daylight transmission: warm-tinted vellum hinge -> rich translucent pigment
+          const hr = mixChannel(r, 250, 0.68);
+          const hg = mixChannel(g, 244, 0.68);
+          const hb = mixChannel(b, 228, 0.68);
+          bodyGrad.addColorStop(0, `rgba(${hr}, ${hg}, ${hb}, ${0.36 + prox * 0.12})`);
+          bodyGrad.addColorStop(0.40, `rgba(${r}, ${g}, ${b}, ${pigment.alpha * 0.64 + aBoost})`);
+          bodyGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, ${Math.min(0.92, pigment.alpha * 0.90 + aBoost)})`);
+        }
+        ctx.fillStyle = bodyGrad;
+        ctx.fill();
+
+        // Subtle frosted-glass micro-grain inside the slab
+        if (grainPattern) {
+          ctx.clip();
+          ctx.fillStyle = grainPattern;
+          ctx.fillRect(0, 0, width, height);
+        }
+
+        // Gliding optical window sheen (gentler in daylight Alabaster so it never blinds)
+        const sheenX = cx + lightX * plateW * 0.62;
+        const sheenSpan = plateW * 0.42;
+        const sheen = ctx.createLinearGradient(sheenX - sheenSpan, top2[0].y, sheenX + sheenSpan, top2[3].y);
+        const sheenLow = isDark ? 0.11 + prox * 0.14 : 0.06 + prox * 0.08;
+        const sheenPeak = isDark ? 0.24 + prox * 0.18 : 0.14 + prox * 0.11;
+        sheen.addColorStop(0, "rgba(255, 255, 255, 0)");
+        sheen.addColorStop(0.45, `rgba(255, 255, 255, ${sheenLow})`);
+        sheen.addColorStop(0.52, `rgba(255, 255, 255, ${sheenPeak})`);
+        sheen.addColorStop(0.60, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = sheen;
+        ctx.fill();
+
+        // Crisp architectural glass edge
+        ctx.strokeStyle = `rgba(${dr}, ${dg}, ${db}, ${isDark ? 0.44 : 0.24})`;
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Subtle side thickness bevels when twisted horizontally
+        if (Math.abs(twist) > 0.02) {
+          ctx.save();
+          const sideQuad = twist > 0
+            ? [top2[0], top2[3], bot2[3], bot2[0]]
+            : [top2[1], top2[2], bot2[2], bot2[1]];
+          traceRoundedQuad(ctx, sideQuad, 1.5);
+          ctx.fillStyle = `rgba(${dr}, ${dg}, ${db}, ${Math.min(0.65, Math.abs(twist) * 2.4)})`;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 4. Extruded cut-glass front bevel (saturated internal reflection + Fresnel wire)
+        ctx.save();
+        const frontQuad = [top2[3], top2[2], bot2[2], bot2[3]];
+        traceRoundedQuad(ctx, frontQuad, 2);
+        const edgeGrad = ctx.createLinearGradient(top2[3].x, top2[3].y, top2[2].x, top2[2].y);
+        edgeGrad.addColorStop(0, `rgba(${dr}, ${dg}, ${db}, 0.88)`);
+        edgeGrad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, 0.92)`);
+        edgeGrad.addColorStop(1, `rgba(${dr}, ${dg}, ${db}, 0.88)`);
+        ctx.fillStyle = edgeGrad;
+        ctx.fill();
+
+        // Fresnel specular rim along the cut glass edge
+        ctx.beginPath();
+        ctx.moveTo(top2[3].x + 3, top2[3].y);
+        ctx.lineTo(top2[2].x - 3, top2[2].y);
+        const rimGrad = ctx.createLinearGradient(top2[3].x, 0, top2[2].x, 0);
+        const specPos = Math.max(0.15, Math.min(0.85, 0.5 + lightX * 0.34));
+        const specAlpha = isDark ? 0.78 + prox * 0.18 : 0.56 + prox * 0.20;
+        rimGrad.addColorStop(0, `rgba(${rr}, ${rg}, ${rb}, ${isDark ? 0.34 : 0.28})`);
+        rimGrad.addColorStop(specPos, `rgba(255, 255, 255, ${specAlpha})`);
+        rimGrad.addColorStop(1, `rgba(${rr}, ${rg}, ${rb}, ${isDark ? 0.34 : 0.28})`);
+        ctx.strokeStyle = rimGrad;
+        ctx.lineWidth = isPinned ? 1.7 : 1.15;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function loop(now) {
+      state.rafId = 0;
+      if (!state.visible || document.visibilityState === "hidden") return;
+      const dt = Math.min(0.04, Math.max(0.001, (now - state.lastTime) / 1000));
+      state.lastTime = now;
+      drawFrame(dt);
       if (!reducedMotion) {
-        window.requestAnimationFrame(render);
+        state.rafId = window.requestAnimationFrame(loop);
+      }
+    }
+
+    function startLoop() {
+      if (reducedMotion) {
+        drawFrame(0.016);
+        return;
+      }
+      if (!state.rafId && state.visible && document.visibilityState !== "hidden") {
+        state.lastTime = performance.now();
+        state.rafId = window.requestAnimationFrame(loop);
       }
     }
 
     const heroEl = document.querySelector(".hero");
     const pointerTarget = heroEl || stage;
+    let downPos = null;
 
-    pointerTarget.addEventListener("pointermove", (ev) => {
+    function updatePointerFromEvent(ev) {
       const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
       const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
       const ny = ((ev.clientY - rect.top) / rect.height) * 2 - 1;
       state.targetX = Math.max(-1, Math.min(1, nx));
       state.targetY = Math.max(-1, Math.min(1, ny));
       state.targetHover = 1;
+    }
+
+    pointerTarget.addEventListener("pointermove", (ev) => {
+      if (ev.pointerType === "touch") return;
+      updatePointerFromEvent(ev);
+      if (reducedMotion) drawFrame(0.016);
     });
 
-    pointerTarget.addEventListener("pointerleave", () => {
+    pointerTarget.addEventListener("pointerleave", (ev) => {
+      if (ev.pointerType === "touch") return;
       state.targetX = 0;
       state.targetY = 0;
       state.targetHover = 0;
+      if (reducedMotion) drawFrame(0.016);
     });
 
-    window.addEventListener("resize", () => {
-      resize();
-      if (reducedMotion) render();
+    stage.addEventListener("pointerdown", (ev) => {
+      downPos = { x: ev.clientX, y: ev.clientY };
+      if (ev.pointerType === "touch") {
+        updatePointerFromEvent(ev);
+      }
     });
 
-    if (themeToggleBtn && reducedMotion) {
-      themeToggleBtn.addEventListener("click", () => render());
+    stage.addEventListener("pointermove", (ev) => {
+      if (ev.pointerType !== "touch" || !downPos) return;
+      // Allow horizontal light sweep on touch without fighting native vertical scroll
+      const dx = Math.abs(ev.clientX - downPos.x);
+      const dy = Math.abs(ev.clientY - downPos.y);
+      if (dx > dy) {
+        updatePointerFromEvent(ev);
+      }
+    });
+
+    stage.addEventListener("pointerup", (ev) => {
+      if (!downPos) return;
+      const moved = Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y);
+      downPos = null;
+      if (moved < 12) {
+        const rect = stage.getBoundingClientRect();
+        const ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
+        const idx = Math.max(0, Math.min(palette.length - 1, Math.round(((ny + 0.82) / 1.64) * (palette.length - 1))));
+        state.pinnedIndex = state.pinnedIndex === idx ? -1 : idx;
+        if (ev.pointerType === "touch" && state.pinnedIndex === -1) {
+          state.targetX = 0;
+          state.targetY = 0;
+          state.targetHover = 0;
+        }
+        if (reducedMotion) drawFrame(0.016);
+      }
+    });
+
+    stage.addEventListener("pointercancel", () => {
+      downPos = null;
+    });
+
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => {
+        resize();
+        if (reducedMotion) drawFrame(0.016);
+      });
+      ro.observe(stage);
+    } else {
+      window.addEventListener("resize", () => {
+        resize();
+        if (reducedMotion) drawFrame(0.016);
+      });
+    }
+
+    if (typeof IntersectionObserver === "function") {
+      const io = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          state.visible = !entry || entry.isIntersecting;
+          if (state.visible) startLoop();
+        },
+        { threshold: 0.01 }
+      );
+      io.observe(stage);
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") startLoop();
+    });
+
+    if (typeof reducedMotionQuery.addEventListener === "function") {
+      reducedMotionQuery.addEventListener("change", (ev) => {
+        reducedMotion = ev.matches;
+        startLoop();
+      });
+    }
+
+    if (themeToggleBtn) {
+      themeToggleBtn.addEventListener("click", () => {
+        if (reducedMotion) drawFrame(0.016);
+      });
     }
 
     // Replace fallback image once canvas is ready
@@ -332,7 +592,7 @@
     canvas.hidden = false;
 
     resize();
-    render();
+    startLoop();
   }
 
   /* =========================================================================

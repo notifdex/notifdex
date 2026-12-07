@@ -79,6 +79,11 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn("https://*.notifdex.pages.dev/*", headers)
         self.assertIn("X-Robots-Tag: noindex, nofollow", headers)
 
+        redirects = (src_dir / "_redirects").read_text(encoding="utf-8")
+        self.assertIn("/slack https://join.slack.com/t/notifdex/shared_invite/", redirects)
+        for page_html in (index_html, ios_setup_html):
+            self.assertIn('href="/slack"', page_html)
+
         privacy_html = (src_dir / "privacy.html").read_text(encoding="utf-8")
         for required in (
             "iCloud.com.notifdex.shared",

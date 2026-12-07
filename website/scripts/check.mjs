@@ -31,6 +31,7 @@ const requiredFiles = [
   "ios-setup-poster.jpg",
   "og-card.svg",
   "_headers",
+  "_redirects",
   "robots.txt",
   "sitemap.xml",
 ];
@@ -47,6 +48,7 @@ if (failures.length === 0) {
   const privacyHtml = readFileSync(path.join(distDir, "privacy.html"), "utf8");
   const notFoundHtml = readFileSync(path.join(distDir, "404.html"), "utf8");
   const headers = readFileSync(path.join(distDir, "_headers"), "utf8");
+  const redirects = readFileSync(path.join(distDir, "_redirects"), "utf8");
   const robots = readFileSync(path.join(distDir, "robots.txt"), "utf8");
   const sitemap = readFileSync(path.join(distDir, "sitemap.xml"), "utf8");
   const appJs = readFileSync(path.join(distDir, "app.js"), "utf8");
@@ -107,14 +109,37 @@ if (failures.length === 0) {
     assert(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), `${name} contains an inline <script> tag that violates CSP`);
   }
 
-  // Local static asset links referenced from all HTML pages exist in dist/ (supporting Cloudflare Pages clean URLs)
+  // Centralized /slack community redirect (#198)
+  assert(
+    redirects.includes("/slack https://join.slack.com/t/notifdex/shared_invite/"),
+    "_redirects missing /slack community invite redirect"
+  );
+  const redirectSources = new Set(
+    redirects
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#"))
+      .map((line) => line.split(/\s+/)[0].replace(/^\//, ""))
+      .filter(Boolean)
+  );
+  for (const [name, html] of [
+    ["index.html", indexHtml],
+    ["ios-setup.html", iosSetupHtml],
+    ["updates.html", updatesHtml],
+    ["faq.html", faqHtml],
+    ["privacy.html", privacyHtml],
+  ]) {
+    assert(html.includes('href="/slack"'), `${name} missing /slack community link`);
+  }
+
+  // Local static asset links referenced from all HTML pages exist in dist/ (supporting Cloudflare Pages clean URLs & _redirects)
   for (const [name, html] of allHtmlPages) {
     const assetRefs = [...html.matchAll(/(?:href|src|poster)="\/([^"#?]+)(?:[?#][^"]*)?"/g)].map((m) => m[1]);
     for (const ref of assetRefs) {
       const exactPath = path.join(distDir, ref);
       const cleanHtmlPath = path.join(distDir, `${ref}.html`);
       assert(
-        existsSync(exactPath) || existsSync(cleanHtmlPath),
+        existsSync(exactPath) || existsSync(cleanHtmlPath) || redirectSources.has(ref),
         `Broken local asset/link in ${name}: /${ref}`
       );
     }

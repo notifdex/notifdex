@@ -54,6 +54,10 @@ final class AppModel: ObservableObject {
     @Published var storageBusy = false
     @Published var storageResultMessage: String?
     @Published var storageError: String?
+    @Published var agentAccessPolicy: AgentReadPolicy = AgentReadPolicy(enabled: false)
+    @Published var agentAccessWorkspaces: [WorkspaceRecord] = []
+    @Published var agentAccessStatusMessage: String?
+    @Published var agentAccessError: String?
     private let loginQueue = DispatchQueue(label: "com.notifdex.login", qos: .utility)
     let worker: CaptureWorker
     let appearance: AppearanceSettings
@@ -522,6 +526,75 @@ final class AppModel: ObservableObject {
 
     private var storageMediaURLs: [URL] {
         [appearance.backdropURL]
+    }
+
+    // MARK: - Local Agent Access (Issues #200 / #193)
+
+    private var agentAccessSettingsURL: URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent("agent-access.json")
+    }
+
+    func refreshAgentAccess() {
+        let store = AgentAccessSettingsStore(url: agentAccessSettingsURL)
+        do {
+            agentAccessPolicy = try store.load()
+            agentAccessError = nil
+        } catch {
+            agentAccessError = "Could not load agent-access.json: \(error.localizedDescription)"
+        }
+        worker.withStore({ db in
+            try db.workspaces()
+        }, completion: { [weak self] result in
+            if case .success(let workspaces) = result {
+                self?.agentAccessWorkspaces = workspaces
+            }
+        })
+    }
+
+    func updateAgentAccess(_ policy: AgentReadPolicy) {
+        let store = AgentAccessSettingsStore(url: agentAccessSettingsURL)
+        do {
+            try store.save(policy)
+            agentAccessPolicy = policy
+            agentAccessError = nil
+            agentAccessStatusMessage = policy.enabled
+                ? "Read-only agent access enabled (saved to agent-access.json)."
+                : "Local agent access disabled."
+        } catch {
+            agentAccessError = "Could not save agent-access.json: \(error.localizedDescription)"
+        }
+    }
+
+    func copyAgentMCPConfig() {
+        let bundledHelper = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/notifdex-mcp").path
+        let command = FileManager.default.isExecutableFile(atPath: bundledHelper)
+            ? bundledHelper
+            : "notifdex-mcp"
+        let snippet = """
+        {
+          "mcpServers": {
+            "notifdex": {
+              "command": "\(command)",
+              "args": []
+            }
+          }
+        }
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(snippet, forType: .string)
+        agentAccessStatusMessage = "Copied MCP config snippet to clipboard."
+    }
+
+    func copyAgentCLICommand() {
+        let bundledHelper = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/notifdex").path
+        let command = FileManager.default.isExecutableFile(atPath: bundledHelper)
+            ? "\"\(bundledHelper)\" status --json"
+            : "notifdex status --json"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        agentAccessStatusMessage = "Copied CLI test command to clipboard."
     }
 
     func refreshStorageUsage() {
@@ -1268,6 +1341,10 @@ struct AppCenter: View {
 
             Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
 
+            LocalAgentAccessView(model: model)
+
+            Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
+
             VStack(alignment: .leading, spacing: 10) {
                 Text("System")
                     .font(.system(size: 16, weight: .regular, design: .serif))
@@ -1294,6 +1371,7 @@ struct AppCenter: View {
             model.refreshLoginState()
             model.refreshSyncState()
             model.refreshStorageUsage()
+            model.refreshAgentAccess()
         }
     }
 }

@@ -22,21 +22,31 @@ fi
 
 if [[ "${NOTIFDEX_UNIVERSAL:-0}" == "1" ]]; then
     swift build -c release --arch arm64 --product Notifdex
+    swift build -c release --arch arm64 --product notifdex-cli
+    swift build -c release --arch arm64 --product notifdex-mcp
     notifdex_arm_dir="$(swift build -c release --arch arm64 --show-bin-path)"
     swift build -c release --arch x86_64 --product Notifdex
+    swift build -c release --arch x86_64 --product notifdex-cli
+    swift build -c release --arch x86_64 --product notifdex-mcp
     notifdex_intel_dir="$(swift build -c release --arch x86_64 --show-bin-path)"
     notifdex_bin_dir="$PWD/.build/notifdex-universal"
     mkdir -p "$notifdex_bin_dir"
     lipo -create "$notifdex_arm_dir/Notifdex" "$notifdex_intel_dir/Notifdex" -output "$notifdex_bin_dir/Notifdex"
+    lipo -create "$notifdex_arm_dir/notifdex-cli" "$notifdex_intel_dir/notifdex-cli" -output "$notifdex_bin_dir/notifdex-cli"
+    lipo -create "$notifdex_arm_dir/notifdex-mcp" "$notifdex_intel_dir/notifdex-mcp" -output "$notifdex_bin_dir/notifdex-mcp"
 else
     swift build -c release --product Notifdex
+    swift build -c release --product notifdex-cli
+    swift build -c release --product notifdex-mcp
     notifdex_bin_dir="$(swift build -c release --show-bin-path)"
 fi
 
 notifdex_app_dir="$PWD/dist/Notifdex.app"
 rm -rf "$notifdex_app_dir"
-mkdir -p "$notifdex_app_dir/Contents/MacOS" "$notifdex_app_dir/Contents/Resources"
+mkdir -p "$notifdex_app_dir/Contents/MacOS" "$notifdex_app_dir/Contents/Helpers" "$notifdex_app_dir/Contents/Resources"
 install -m 755 "$notifdex_bin_dir/Notifdex" "$notifdex_app_dir/Contents/MacOS/Notifdex"
+install -m 755 "$notifdex_bin_dir/notifdex-cli" "$notifdex_app_dir/Contents/Helpers/notifdex"
+install -m 755 "$notifdex_bin_dir/notifdex-mcp" "$notifdex_app_dir/Contents/Helpers/notifdex-mcp"
 cp Sources/NotifdexCore/*.sql "$notifdex_app_dir/Contents/Resources/"
 cp -R templates "$notifdex_app_dir/Contents/Resources/"
 
@@ -152,6 +162,15 @@ PY
     else
         echo "Signing $notifdex_app_dir with Developer ID identity (hardened runtime + timestamp)"
     fi
+    # Sign bundled CLI / MCP helpers inside-out before signing the outer .app bundle.
+    for helper in "$notifdex_app_dir/Contents/Helpers/notifdex" "$notifdex_app_dir/Contents/Helpers/notifdex-mcp"; do
+        codesign \
+            --force \
+            --options runtime \
+            --timestamp \
+            --sign "$notifdex_signing_identity" \
+            "$helper"
+    done
     codesign \
         --force \
         --options runtime \
@@ -176,10 +195,14 @@ PY
         fi
     fi
 else
+    for helper in "$notifdex_app_dir/Contents/Helpers/notifdex" "$notifdex_app_dir/Contents/Helpers/notifdex-mcp"; do
+        codesign --force --sign - "$helper"
+    done
     codesign --force --sign - --identifier com.notifdex.mac "$notifdex_app_dir"
     codesign --verify --deep --strict "$notifdex_app_dir"
 fi
 
 echo "Checking packaged SQLite resources and replay behavior"
 "$notifdex_app_dir/Contents/MacOS/Notifdex" --self-check
+"$notifdex_app_dir/Contents/Helpers/notifdex" metadata --json >/dev/null
 echo "Built $notifdex_app_dir (version $notifdex_version, build $notifdex_build_number)"

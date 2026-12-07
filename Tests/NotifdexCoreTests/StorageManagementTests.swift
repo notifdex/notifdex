@@ -412,4 +412,32 @@ final class StorageManagementTests: XCTestCase {
         XCTAssertEqual(try store.inbox(InboxQuery()).map(\.title), ["Keep Me"])
         XCTAssertEqual(try store.people().map(\.name), ["Sam"])
     }
+
+    func testClearFollowUpsWithOriginDeviceIDBumpsWorkflowVersionAtomically() throws {
+        let (store, dbURL) = try makeStore(named: "clear-followups-version")
+        let now: Double = 1_760_000_000
+        let (obsID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Alex", subtitle: "", body: "Ping",
+            capturedAt: now - 50, origin: .iphone, channel: .iosShortcuts
+        )
+        try store.schedule(obsID, dueAt: now + 3600)
+        let versionBefore = try XCTUnwrap(try store.provenanceByObservationID(for: [obsID])[obsID]?.workflowVersion)
+
+        let result = try store.clearUserData(
+            category: .followUps,
+            originDeviceID: "ios-1",
+            databaseURL: dbURL,
+            now: now + 10
+        )
+        XCTAssertEqual(result.removedCount, 1)
+        XCTAssertTrue(result.integrityOK)
+
+        let versionAfter = try XCTUnwrap(try store.provenanceByObservationID(for: [obsID])[obsID]?.workflowVersion)
+        XCTAssertGreaterThan(
+            versionAfter,
+            versionBefore,
+            "clearUserData(.followUps, originDeviceID:) must bump workflow_version inside its transaction so follow-up clearing syncs to paired devices."
+        )
+    }
 }

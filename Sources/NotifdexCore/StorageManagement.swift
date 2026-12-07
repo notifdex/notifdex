@@ -897,13 +897,13 @@ public extension CaptureStore {
                 try execute("DELETE FROM observation_work WHERE saved = 0 AND due_at IS NULL")
                 for observationID in affectedIDs {
                     if let originDeviceID, !originDeviceID.isEmpty {
-                        try? bumpWorkflowVersion(for: observationID, originDeviceID: originDeviceID, at: now)
+                        try bumpWorkflowVersion(for: observationID, originDeviceID: originDeviceID, at: now)
                     } else {
-                        try? execute("""
+                        try execute("""
                             UPDATE sync_observation_links
                             SET workflow_version = workflow_version + 1, updated_at = max(updated_at, ?)
                             WHERE observation_id = ?
-                            """, numbers: [now, Double(observationID)])
+                            """, numbersFirst: [now], strings: [String(observationID)])
                     }
                 }
                 return affectedIDs.count

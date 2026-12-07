@@ -146,6 +146,18 @@ class AgentReadBoundaryContractTests(unittest.TestCase):
         mutated_violation, _, _ = run_agent_read_boundary_bfs(allow_hidden_leak=True)
         self.assertEqual(mutated_violation, "HiddenNeverLeaksToAgent")
 
+    def test_cli_and_mcp_executables_are_declared_and_strictly_readonly(self):
+        pkg = (ROOT / "Package.swift").read_text()
+        self.assertIn('.executable(name: "notifdex-cli", targets: ["NotifdexCLI"])', pkg)
+        self.assertIn('.executable(name: "notifdex-mcp", targets: ["NotifdexMCP"])', pkg)
+
+        cli_src = (ROOT / "Sources/NotifdexCLI/main.swift").read_text()
+        mcp_src = (ROOT / "Sources/NotifdexMCP/main.swift").read_text()
+        self.assertIn("CaptureStore(readOnlyPath:", cli_src)
+        self.assertIn("CaptureStore(readOnlyPath:", mcp_src)
+        self.assertNotIn("CaptureStore(path:", cli_src)
+        self.assertNotIn("CaptureStore(path:", mcp_src)
+
 
 if __name__ == "__main__":
     unittest.main()

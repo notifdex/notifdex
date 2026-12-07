@@ -1437,4 +1437,49 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(countsAfter.openFollowUpsCount, 0)
         XCTAssertEqual(try service.coreStore.observationCount(), 2)
     }
+
+    func testTriageActionsBumpWorkflowVersionExactlyOnce() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        let outcome = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Alex",
+            body: "Ping",
+            receivedAt: now,
+            channel: .iosShortcuts
+        ))
+        guard case .captured(let record) = outcome else {
+            return XCTFail("Expected captured record")
+        }
+
+        func version() throws -> Int {
+            try XCTUnwrap(try service.coreStore.provenanceByObservationID(for: [record.id])[record.id]?.workflowVersion)
+        }
+
+        let v0 = try version()
+        try service.setRead(record.id, read: true)
+        XCTAssertEqual(try version(), v0 + 1)
+
+        try service.setFlag(record.id, flagged: true)
+        XCTAssertEqual(try version(), v0 + 2)
+
+        try service.setSaved(record.id, saved: true)
+        XCTAssertEqual(try version(), v0 + 3)
+
+        try service.scheduleFollowUp(record.id, dueAt: now.timeIntervalSince1970 + 3600)
+        XCTAssertEqual(try version(), v0 + 4)
+
+        try service.completeFollowUp(record.id)
+        XCTAssertEqual(try version(), v0 + 5)
+
+        let personID = try service.createPerson(name: "Alex", linking: record.id)
+        XCTAssertEqual(try version(), v0 + 6)
+
+        try service.link(record.id, to: nil)
+        XCTAssertEqual(try version(), v0 + 7)
+        try service.link(record.id, to: personID)
+        XCTAssertEqual(try version(), v0 + 8)
+    }
 }

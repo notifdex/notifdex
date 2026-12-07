@@ -208,15 +208,11 @@ public final class CaptureService: @unchecked Sendable {
         search: String = ""
     ) throws -> [HybridInboxItem] {
         let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: .newestFirst)
-        let entries = try coreStore.inbox(query)
-        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
-        return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+        return try coreStore.collapsedInbox(query)
     }
 
     public func hybridFollowUps() throws -> [HybridInboxItem] {
-        let entries = try coreStore.inbox(InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst))
-        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
-        return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+        try coreStore.collapsedInbox(InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst))
     }
 
     public func followUps() throws -> [InboxEntry] {
@@ -224,9 +220,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func coreAppCounts() throws -> [String: Int] {
-        let entries = try coreStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
-        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
-        let collapsed = HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+        let collapsed = try coreStore.collapsedInbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
         var counts: [String: Int] = [:]
         for item in collapsed {
             counts[item.primary.app, default: 0] += 1
@@ -243,45 +237,35 @@ public final class CaptureService: @unchecked Sendable {
 
     public func setRead(_ id: Int64, read: Bool) throws {
         try ingestQueue.sync {
-            let deviceID = try store.loadOrCreateSettings().deviceID
             try coreStore.setRead(id, read: read)
-            try coreStore.bumpWorkflowVersion(for: id, originDeviceID: deviceID)
             notifyChanged()
         }
     }
 
     public func setFlag(_ id: Int64, flagged: Bool) throws {
         try ingestQueue.sync {
-            let deviceID = try store.loadOrCreateSettings().deviceID
             try coreStore.setFlag(id, flagged: flagged)
-            try coreStore.bumpWorkflowVersion(for: id, originDeviceID: deviceID)
             notifyChanged()
         }
     }
 
     public func setSaved(_ id: Int64, saved: Bool) throws {
         try ingestQueue.sync {
-            let deviceID = try store.loadOrCreateSettings().deviceID
             try coreStore.setSaved(id, saved: saved)
-            try coreStore.bumpWorkflowVersion(for: id, originDeviceID: deviceID)
             notifyChanged()
         }
     }
 
     public func scheduleFollowUp(_ id: Int64, dueAt: Double) throws {
         try ingestQueue.sync {
-            let deviceID = try store.loadOrCreateSettings().deviceID
             try coreStore.schedule(id, dueAt: dueAt)
-            try coreStore.bumpWorkflowVersion(for: id, originDeviceID: deviceID)
             notifyChanged()
         }
     }
 
     public func completeFollowUp(_ id: Int64) throws {
         try ingestQueue.sync {
-            let deviceID = try store.loadOrCreateSettings().deviceID
             try coreStore.complete(id)
-            try coreStore.bumpWorkflowVersion(for: id, originDeviceID: deviceID)
             notifyChanged()
         }
     }
@@ -335,10 +319,6 @@ public final class CaptureService: @unchecked Sendable {
     public func createPerson(name: String, linking observationID: Int64? = nil) throws -> String {
         try ingestQueue.sync {
             let id = try coreStore.createPerson(name: name, linking: observationID)
-            if let observationID {
-                let deviceID = try store.loadOrCreateSettings().deviceID
-                try coreStore.bumpWorkflowVersion(for: observationID, originDeviceID: deviceID)
-            }
             notifyChanged()
             return id
         }
@@ -362,17 +342,13 @@ public final class CaptureService: @unchecked Sendable {
 
     public func link(_ observationID: Int64, to personID: String?) throws {
         try ingestQueue.sync {
-            let deviceID = try store.loadOrCreateSettings().deviceID
             try coreStore.link(observationID, to: personID)
-            try coreStore.bumpWorkflowVersion(for: observationID, originDeviceID: deviceID)
             notifyChanged()
         }
     }
 
     public func hybridAlerts(for personID: String) throws -> [HybridInboxItem] {
-        let entries = try coreStore.inbox(InboxQuery(scope: .person(personID), limit: 400))
-        let provenance = try coreStore.provenanceByObservationID(for: entries.map(\.id))
-        return HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+        try coreStore.collapsedInbox(InboxQuery(scope: .person(personID), limit: 400))
     }
 
     public func alerts(for personID: String) throws -> [InboxEntry] {
@@ -592,7 +568,9 @@ public final class CaptureService: @unchecked Sendable {
             limit: 200,
             order: .newestFirst
         ))
-        let provenance = try coreStore.provenanceByObservationID()
+        let provenance = entries.isEmpty
+            ? [:]
+            : try coreStore.provenanceByObservationID(for: entries.map(\.id))
         return entries.map { entry in
             let meta = provenance[entry.id]
             let channel: CaptureChannel = meta?.channel == .manualTest ? .manualTest : .iosShortcuts
@@ -689,13 +667,6 @@ public final class CaptureService: @unchecked Sendable {
             }
         }
         return insertedCount
-    }
-
-    public func clearAllNotifications() throws {
-        try ingestQueue.sync {
-            try store.clearAllNotifications()
-            notifyChanged()
-        }
     }
 
     public func clearExecutionLogs() throws {

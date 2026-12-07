@@ -356,51 +356,6 @@ public final class NotificationStore: @unchecked Sendable {
         }
     }
 
-    public func stats() throws -> CaptureStats {
-        try queue.sync {
-            let totalStmt = try prepare("SELECT count(*), max(captured_at) FROM captured_notifications")
-            defer { sqlite3_finalize(totalStmt) }
-            var total = 0
-            var lastAt: Double?
-            if sqlite3_step(totalStmt) == SQLITE_ROW {
-                total = Int(sqlite3_column_int64(totalStmt, 0))
-                if sqlite3_column_type(totalStmt, 1) != SQLITE_NULL {
-                    lastAt = sqlite3_column_double(totalStmt, 1)
-                }
-            }
-
-            let appStmt = try prepare("""
-                SELECT app_label, count(*), max(captured_at)
-                FROM captured_notifications
-                GROUP BY app_label
-                """)
-            defer { sqlite3_finalize(appStmt) }
-            var counts: [String: Int] = [:]
-            var lasts: [String: Double] = [:]
-            while sqlite3_step(appStmt) == SQLITE_ROW {
-                let app = columnText(appStmt, index: 0)
-                counts[app] = Int(sqlite3_column_int64(appStmt, 1))
-                lasts[app] = sqlite3_column_double(appStmt, 2)
-            }
-
-            return CaptureStats(
-                totalCount: total,
-                lastCapturedAt: lastAt,
-                countByApp: counts,
-                lastCapturedByApp: lasts
-            )
-        }
-    }
-
-    public func clearAllNotifications() throws {
-        try queue.sync {
-            try transaction {
-                try execute("DELETE FROM captured_notifications")
-                try execute("DELETE FROM intent_execution_logs")
-            }
-        }
-    }
-
     public func clearExecutionLogs() throws {
         try queue.sync {
             try transaction {

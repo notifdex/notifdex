@@ -356,7 +356,7 @@ final class WorkflowModel: ObservableObject {
                 workspaceID: query.workspaceID
             )
             let rawEntries = try store.inbox(fetchQuery)
-            let provenance = try store.provenanceByObservationID()
+            let provenance = try store.provenanceByObservationID(for: rawEntries.map(\.id))
             let collapsed = HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance)
             let entries = Array(collapsed.prefix(query.limit)).map(\.primary)
             let badgesByID = Dictionary(uniqueKeysWithValues: collapsed.map { ($0.primary.id, $0.provenanceBadges) })
@@ -373,7 +373,10 @@ final class WorkflowModel: ObservableObject {
             let rawTimeline = try (isPeople ? nil : card).map {
                 try store.inbox(InboxQuery(scope: .person($0), limit: 24))
             } ?? []
-            let timeline = Array(HybridInboxProjection.collapse(rawTimeline, provenanceByID: provenance).prefix(12)).map(\.primary)
+            let timelineProvenance = rawTimeline.isEmpty
+                ? [:]
+                : try store.provenanceByObservationID(for: rawTimeline.map(\.id))
+            let timeline = Array(HybridInboxProjection.collapse(rawTimeline, provenanceByID: timelineProvenance).prefix(12)).map(\.primary)
             let identities = try card.map { try store.identities(for: $0) } ?? []
             let matches = try card.map { try store.personMatchRules(for: $0) } ?? []
             let notes = try card.map { try store.personNotes(for: $0) } ?? []

@@ -26,6 +26,7 @@ let package = Package(
                       "Sources/NotifdexCapture", "Sources/NotifdexApp", "Tests", "contract-tests", "dist",
                       "infra", "ios", "spec", "tools", "docs", "website"],
             sources: [
+                "Sources/NotifdexCore/AgentReadService.swift",
                 "Sources/NotifdexCore/AppearancePreferences.swift",
                 "Sources/NotifdexCore/AppSettings.swift",
                 "Sources/NotifdexCore/CaptureStore.swift",

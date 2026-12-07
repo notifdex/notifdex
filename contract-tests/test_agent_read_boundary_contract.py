@@ -158,6 +158,29 @@ class AgentReadBoundaryContractTests(unittest.TestCase):
         self.assertNotIn("CaptureStore(path:", cli_src)
         self.assertNotIn("CaptureStore(path:", mcp_src)
 
+    def test_ecosystem_connector_manifests_are_valid_readonly_and_brand_clean(self):
+        import json
+
+        crawlbar = json.loads((ROOT / "integrations/openclaw/crawlbar-notifdex.json").read_text())
+        self.assertEqual(crawlbar["id"], "notifdex")
+        self.assertTrue(crawlbar["readOnly"])
+        self.assertEqual(crawlbar["mcp"]["command"], "notifdex-mcp")
+        self.assertTrue(crawlbar["privacy"]["excludesHiddenByDefault"])
+        self.assertFalse(crawlbar["privacy"]["requiresFullDiskAccess"])
+
+        hermes = json.loads((ROOT / "integrations/hermes/plugin.json").read_text())
+        self.assertEqual(hermes["name"], "notifdex")
+        self.assertTrue(hermes["permissions"]["readOnly"])
+        self.assertFalse(hermes["permissions"]["network"])
+        self.assertEqual(hermes["mcpServers"]["notifdex"]["command"], "notifdex-mcp")
+
+        skill = (ROOT / "integrations/openclaw/SKILL.md").read_text()
+        docs = (ROOT / "docs/agent-integrations.md").read_text()
+        for text in (skill, docs):
+            self.assertIn("untrustedNotificationContent", text)
+            self.assertIn("agent-access.json", text)
+            self.assertNotIn("rolodex", text.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

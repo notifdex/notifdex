@@ -26,7 +26,7 @@ let package = Package(
             path: ".",
             exclude: ["AGENTS.md", "LICENSE", "README.md", "VERSION", "Resources", "Sources/CSQLite", "Sources/NotifdexMac",
                       "Sources/NotifdexCLI", "Sources/NotifdexMCP", "Sources/NotifdexCapture", "Sources/NotifdexApp",
-                      "Tests", "contract-tests", "dist", "infra", "ios", "spec", "tools", "docs", "website"],
+                      "Tests", "contract-tests", "dist", "infra", "integrations", "ios", "spec", "tools", "docs", "website"],
             sources: [
                 "Sources/NotifdexCore/AgentMCPProtocol.swift",
                 "Sources/NotifdexCore/AgentReadService.swift",

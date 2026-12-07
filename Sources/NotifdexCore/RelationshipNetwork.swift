@@ -427,8 +427,16 @@ public extension CaptureStore {
         let allPeople = try people()
 
         // Deduplicate banner revisions by (person_id, source_id, source_event_id),
-        // then collapse cross-device twins (different source_id, same canonical logical key
-        // within 300s) so dual Mac + iPhone captures are counted once.
+        // exclude hidden / hide-rule-matched observations, then collapse cross-device twins
+        // (different source_id, same canonical logical key within 300s) so dual Mac + iPhone
+        // captures are counted once.
+        let appExpr = Self.appCategory
+        let hiddenClause = """
+            (EXISTS (SELECT 1 FROM hidden_observations h WHERE h.observation_id = o.id)
+             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'title' AND f.value = o.title)
+             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'body' AND f.value = o.body)
+             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'app'))
+            """
         struct DeduplicatedEvent {
             let personID: String
             let sourceID: String
@@ -447,6 +455,7 @@ public extension CaptureStore {
                    MAX(o.captured_at) AS event_time
             FROM person_observations po
             JOIN observations o ON o.id = po.observation_id
+            WHERE NOT \(hiddenClause)
             GROUP BY po.person_id, o.source_id, o.source_event_id
             ORDER BY event_time DESC
             """) { row in
@@ -512,15 +521,55 @@ public extension CaptureStore {
             workspacesByPerson[pair.personID, default: []].append(pair.workspaceID)
         }
 
-        // Open follow-ups by person
-        let followUpRows = try readRows("""
-            SELECT po.person_id, COUNT(DISTINCT po.observation_id)
+        // Open follow-ups by person (excluding hidden observations and collapsing cross-device twins)
+        let rawFollowUps = try readRows("""
+            SELECT po.person_id,
+                   o.source_id,
+                   coalesce(nullif(o.app_label, ''), 'Unknown'),
+                   o.title,
+                   o.subtitle,
+                   o.body,
+                   o.captured_at
             FROM person_observations po
+            JOIN observations o ON o.id = po.observation_id
             JOIN observation_work ow ON ow.observation_id = po.observation_id
-            WHERE ow.due_at IS NOT NULL AND ow.done = 0
-            GROUP BY po.person_id
-            """) { (personID: columnString($0, 0), count: Int(sqlite3_column_int64($0, 1))) }
-        let followUpsByPerson = Dictionary(uniqueKeysWithValues: followUpRows.map { ($0.personID, $0.count) })
+            WHERE ow.due_at IS NOT NULL AND ow.done = 0 AND NOT \(hiddenClause)
+            ORDER BY o.captured_at DESC
+            """) { row -> DeduplicatedEvent in
+            let rawApp = columnString(row, 2)
+            let app = rawApp == "Twitter" ? "X" : rawApp
+            return DeduplicatedEvent(
+                personID: columnString(row, 0),
+                sourceID: columnString(row, 1),
+                app: app,
+                logicalKey: SyncLogicalKey.make(
+                    appLabel: app,
+                    title: columnString(row, 3),
+                    subtitle: columnString(row, 4),
+                    body: columnString(row, 5)
+                ),
+                capturedAt: sqlite3_column_double(row, 6)
+            )
+        }
+        var collapsedFollowUps: [DeduplicatedEvent] = []
+        var followUpSourcesByIndex: [Set<String>] = []
+        for item in rawFollowUps {
+            if let idx = collapsedFollowUps.indices.first(where: { i in
+                collapsedFollowUps[i].personID == item.personID
+                    && collapsedFollowUps[i].logicalKey == item.logicalKey
+                    && !followUpSourcesByIndex[i].contains(item.sourceID)
+                    && abs(collapsedFollowUps[i].capturedAt - item.capturedAt) <= 300.0
+            }) {
+                followUpSourcesByIndex[idx].insert(item.sourceID)
+            } else {
+                collapsedFollowUps.append(item)
+                followUpSourcesByIndex.append([item.sourceID])
+            }
+        }
+        var followUpsByPerson: [String: Int] = [:]
+        for item in collapsedFollowUps {
+            followUpsByPerson[item.personID, default: 0] += 1
+        }
 
         // Manual relationship profiles
         let profileRows = try readRows("""

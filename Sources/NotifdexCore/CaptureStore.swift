@@ -645,7 +645,22 @@ public extension CaptureStore {
     }
 
     func inbox(_ query: InboxQuery) throws -> [InboxEntry] {
-        try inboxRows(query, selectedID: nil)
+        try inboxRows(query, selectedID: nil, forceExcludeHidden: false)
+    }
+
+    /// Bounded, cross-device-collapsed inbox query using scoped provenance lookup.
+    /// When `excludeHidden` is `true`, individually hidden and rule-hidden alerts are excluded
+    /// across ALL scopes (including `.inbox(_, saved: true)`, `.followUps`, and `.person`).
+    func collapsedInbox(_ query: InboxQuery, excludeHidden: Bool = false) throws -> [HybridInboxItem] {
+        let clampedLimit = max(1, min(query.limit, 1000))
+        let fetchLimit = min(1001, clampedLimit * 2)
+        var fetchQuery = query
+        fetchQuery.limit = fetchLimit
+        let rawEntries = try inboxRows(fetchQuery, selectedID: nil, forceExcludeHidden: excludeHidden)
+        guard !rawEntries.isEmpty else { return [] }
+        let provenance = try provenanceByObservationID(for: rawEntries.map(\.id))
+        let collapsed = HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance)
+        return Array(collapsed.prefix(clampedLimit))
     }
 
     /// Keep an open alert available when reading or unflagging removes it from the filtered list.
@@ -656,10 +671,10 @@ public extension CaptureStore {
             lookup.scope = .inbox(app: app, saved: false)
         }
         lookup.limit = 1
-        return try inboxRows(lookup, selectedID: id).first
+        return try inboxRows(lookup, selectedID: id, forceExcludeHidden: false).first
     }
 
-    private func inboxRows(_ query: InboxQuery, selectedID: Int64?) throws -> [InboxEntry] {
+    private func inboxRows(_ query: InboxQuery, selectedID: Int64?, forceExcludeHidden: Bool) throws -> [InboxEntry] {
         var filters: [String] = []
         var arguments: [String?] = []
         let app = Self.appCategory
@@ -713,6 +728,9 @@ public extension CaptureStore {
             arguments.append(id)
         case .followUps:
             filters.append("w.due_at IS NOT NULL AND w.done = 0")
+        }
+        if forceExcludeHidden {
+            filters.append("NOT \(hidden)")
         }
         if let workspace = query.workspaceID {
             filters.append("""

@@ -9,11 +9,11 @@ public struct InboxQuery: Equatable {
         case followUps
     }
 
-    public enum ReadFilter: Hashable {
+    public enum ReadFilter: Hashable, Sendable {
         case all, unread, read
     }
 
-    public enum Order: Hashable {
+    public enum Order: Hashable, Sendable {
         case newestFirst, oldestFirst
     }
 

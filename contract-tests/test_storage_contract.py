@@ -22,6 +22,29 @@ def crash_during_write(path, ready):
     ready.recv()  # Parent terminates this process before COMMIT.
 
 
+def readonly_wal_reader_worker(path, result_pipe):
+    uri = f"file:{path}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    try:
+        conn.execute("PRAGMA query_only = ON")
+        write_rejected = False
+        try:
+            conn.execute(INSERT, ("ro-illegal", "Nope", "X, Alex, Nope, from iPhone"))
+        except sqlite3.OperationalError:
+            write_rejected = True
+
+        max_count = 0
+        for _ in range(25):
+            count = conn.execute("SELECT count(*) FROM observations").fetchone()[0]
+            if count < max_count:
+                result_pipe.send(("non_monotonic", count, max_count))
+                return
+            max_count = count
+        result_pipe.send(("ok", write_rejected, max_count))
+    finally:
+        conn.close()
+
+
 class StorageContract(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -109,6 +132,26 @@ class StorageContract(unittest.TestCase):
         self.db.execute("UPDATE coverage_gaps SET ended_at=4, recovery_scanned_at=4")
         self.assertEqual(self.db.execute("SELECT reason, started_at, ended_at FROM coverage_gaps").fetchone(),
                          ("sleep", 2, 4))
+
+    def test_multiprocess_readonly_wal_reader_under_active_writes(self):
+        parent, child = multiprocessing.Pipe()
+        process = multiprocessing.Process(target=readonly_wal_reader_worker, args=(self.path, child))
+        process.start()
+        try:
+            for i in range(20):
+                self.record(event_id=f"mp-{i}", body=f"Body {i}")
+                self.db.commit()
+            self.assertTrue(parent.poll(10), "Read-only WAL worker did not finish in time")
+            status, write_rejected, max_count = parent.recv()
+            self.assertEqual(status, "ok")
+            self.assertTrue(write_rejected, "Read-only WAL connection must reject writes")
+            self.assertGreaterEqual(max_count, 0)
+        finally:
+            process.join(10)
+            parent.close()
+            child.close()
+        self.assertEqual(self.count(), 20)
+        self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
 
 if __name__ == "__main__":

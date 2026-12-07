@@ -402,6 +402,9 @@ public struct SyncedWorkflowRecord: Codable, Equatable, Sendable {
     public let dueAt: Double?
     public let done: Bool
     public let personID: String?
+    /// Legacy optional wire field retired in #160 (per-alert workspace routing was replaced by
+    /// person-scoped `person_workspaces`). Always exported as `nil` and retained solely for
+    /// backward-compatible decoding of v1/pre-#160 CloudKit payloads.
     public let workspaceID: String?
     public let workflowVersion: Int
     public let updatedAt: Double

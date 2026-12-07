@@ -1,12 +1,12 @@
 ------------------------------ MODULE InboxWorkflow ------------------------------
 EXTENDS TLC
-CONSTANTS Alerts, People, DueDates, TitleMatches, BodyMatches
+CONSTANTS Alerts, People, DueDates, TitleMatches, BodyMatches, AppMatches
 VARIABLES saved, links, tasks, done, enabledRules, hiddenEntries, readEntries, flags
 
 vars == <<saved, links, tasks, done, enabledRules, hiddenEntries, readEntries, flags>>
 NoLink == "unassigned"
 NoTask == "unscheduled"
-RuleFields == {"title", "body"}
+RuleFields == {"title", "body", "app"}
 
 Init ==
     /\ saved = {}
@@ -54,7 +54,8 @@ SetFlag(a, enabled) ==
 
 TitleHidden == IF "title" \in enabledRules THEN TitleMatches ELSE {}
 BodyHidden == IF "body" \in enabledRules THEN BodyMatches ELSE {}
-Hidden == hiddenEntries \cup TitleHidden \cup BodyHidden
+AppHidden == IF "app" \in enabledRules THEN AppMatches ELSE {}
+Hidden == hiddenEntries \cup TitleHidden \cup BodyHidden \cup AppHidden
 Visible == Alerts \ Hidden
 Flagged == flags \cap Visible
 Read(items) == items \cap readEntries
@@ -83,13 +84,15 @@ CompleteRequiresSchedule == \A a \in done : tasks[a] # NoTask
 InboxPartition ==
     /\ Hidden \union Visible = Alerts
     /\ Hidden \intersect Visible = {}
-    /\ Hidden \subseteq (TitleMatches \cup BodyMatches \cup hiddenEntries)
+    /\ Hidden \subseteq (TitleMatches \cup BodyMatches \cup AppMatches \cup hiddenEntries)
 IndependentHideReasons ==
     [][
         /\ ("title" \in enabledRules /\ "title" \notin enabledRules'
-            => hiddenEntries \cup BodyHidden \subseteq Hidden')
+            => hiddenEntries \cup BodyHidden \cup AppHidden \subseteq Hidden')
         /\ ("body" \in enabledRules /\ "body" \notin enabledRules'
-            => hiddenEntries \cup TitleHidden \subseteq Hidden')
+            => hiddenEntries \cup TitleHidden \cup AppHidden \subseteq Hidden')
+        /\ ("app" \in enabledRules /\ "app" \notin enabledRules'
+            => hiddenEntries \cup TitleHidden \cup BodyHidden \subseteq Hidden')
         ]_vars
 
 FlaggedVisibility ==

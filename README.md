@@ -54,6 +54,20 @@ open /Applications/Notifdex.app
 [GitHub Releases](https://github.com/notifdex/notifdex/releases/latest), unzip it,
 and drag `Notifdex.app` into `/Applications`.)*
 
+### Local AI Agents (`notifdex` CLI & `notifdex-mcp`)
+
+Installing via Homebrew also places the strictly read-only **`notifdex`** CLI and **`notifdex-mcp`** stdio MCP server on your `PATH` (for **OpenClaw**, **Hermes Agent**, **Claude Code**, **Cursor**, and any MCP client):
+
+1. Open **Notifdex → App Center → Recovery → Local Agent Access** and toggle **Enable read-only local agent access** on (disabled by default; hidden alerts and Hide Rules are always excluded).
+2. Click **Copy MCP Config** and paste it into your agent's MCP configuration, or query directly via CLI:
+   ```bash
+   notifdex status --json
+   notifdex inbox --unread --limit 25 --json
+   notifdex today --json
+   ```
+
+See [docs/agent-integrations.md](docs/agent-integrations.md) for app/workspace scoping and ready-to-use **OpenClaw** (`integrations/openclaw/`) and **Hermes Agent** (`integrations/hermes/`) connectors.
+
 ### First-time setup checklist
 
 1. **System requirements:** macOS 14+ for Mac alerts. For forwarded **iPhone** alerts,

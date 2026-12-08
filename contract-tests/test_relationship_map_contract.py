@@ -9,7 +9,11 @@ CORE_NETWORK = ROOT / "Sources" / "NotifdexCore" / "RelationshipNetwork.swift"
 
 class RelationshipMapContractTests(unittest.TestCase):
     def test_people_mode_supports_list_and_map_toggle(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        app_dir = ROOT / "Sources" / "NotifdexApp"
+        workflow = "\n".join(
+            (app_dir / name).read_text(encoding="utf-8")
+            for name in ("WorkflowView.swift", "InboxListView.swift")
+        )
         self.assertIn('Picker("People view", selection: $model.peopleDisplayMode)', workflow)
         self.assertIn("PeopleMapView(model: model, tokens: themeTokens, ready: ready)", workflow)
 

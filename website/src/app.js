@@ -39,10 +39,137 @@
   applyTheme(getSavedTheme() || "light", false);
 
   if (themeToggleBtn) {
-    themeToggleBtn.addEventListener("click", () => {
+    themeToggleBtn.addEventListener("click", (ev) => {
       const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
       applyTheme(current === "dark" ? "light" : "dark", true);
+      // Release focus after pointer/touch clicks so scrolling down can still auto-hide the header;
+      // preserve focus for keyboard activation (ev.detail === 0).
+      if (ev.detail > 0) {
+        themeToggleBtn.blur();
+      }
     });
+  }
+
+  /* =========================================================================
+     0b. Auto-hide top navigation bar on scroll down, reveal on scroll up
+         Maximizes reading space (especially on mobile) while keeping quick
+         nav access on upward scroll, top-of-page, or keyboard focus.
+     ========================================================================= */
+  const siteHeader = document.querySelector(".site-header");
+  if (siteHeader instanceof HTMLElement) {
+    const DOWN_THRESHOLD = 10;
+    const UP_THRESHOLD = 8;
+    const TOP_REVEAL_Y = 24;
+
+    let lastScrollY = Math.max(0, window.scrollY || 0);
+    let isHeaderHidden = false;
+    let rafPending = false;
+    let lastInputWasKeyboard = false;
+
+    window.addEventListener(
+      "keydown",
+      (ev) => {
+        if (ev.key === "Tab" || ev.key.startsWith("Arrow") || ev.key === "Enter" || ev.key === " ") {
+          lastInputWasKeyboard = true;
+        }
+      },
+      { passive: true }
+    );
+
+    window.addEventListener(
+      "pointerdown",
+      () => {
+        lastInputWasKeyboard = false;
+      },
+      { passive: true }
+    );
+
+    function hasKeyboardFocusInHeader() {
+      if (!lastInputWasKeyboard) return false;
+      const active = document.activeElement;
+      if (!active || !siteHeader.contains(active)) return false;
+      try {
+        return active.matches(":focus-visible");
+      } catch {
+        return true;
+      }
+    }
+
+    function isNearPageBottom(scrollY) {
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      return maxScroll > 0 && scrollY >= maxScroll - 4;
+    }
+
+    function setHeaderHidden(nextHidden) {
+      if (nextHidden === isHeaderHidden) return;
+      isHeaderHidden = nextHidden;
+      siteHeader.classList.toggle("is-hidden", isHeaderHidden);
+    }
+
+    function updateHeaderOnScroll() {
+      const rawY = window.scrollY || 0;
+      const currentY = Math.max(0, rawY);
+      const headerHeight = siteHeader.offsetHeight || 64;
+
+      // Always reveal near the top (guards iOS Safari top rubber-band overscroll)
+      // or when keyboard focus is inside the header.
+      if (rawY <= TOP_REVEAL_Y || hasKeyboardFocusInHeader()) {
+        setHeaderHidden(false);
+        lastScrollY = currentY;
+        return;
+      }
+
+      const delta = currentY - lastScrollY;
+      if (delta > 0) {
+        if (isHeaderHidden || currentY <= headerHeight) {
+          lastScrollY = currentY;
+        } else if (delta >= DOWN_THRESHOLD) {
+          setHeaderHidden(true);
+          lastScrollY = currentY;
+        }
+      } else if (delta < 0) {
+        if (!isHeaderHidden) {
+          lastScrollY = currentY;
+        } else if (isNearPageBottom(currentY)) {
+          // Guard against iOS Safari bottom rubber-band overscroll bounce
+          lastScrollY = currentY;
+        } else if (-delta >= UP_THRESHOLD) {
+          setHeaderHidden(false);
+          lastScrollY = currentY;
+        }
+      }
+    }
+
+    window.addEventListener(
+      "scroll",
+      () => {
+        if (rafPending) return;
+        rafPending = true;
+        window.requestAnimationFrame(() => {
+          rafPending = false;
+          updateHeaderOnScroll();
+        });
+      },
+      { passive: true }
+    );
+
+    siteHeader.addEventListener("focusin", () => {
+      if (hasKeyboardFocusInHeader()) {
+        setHeaderHidden(false);
+      }
+    });
+
+    window.addEventListener(
+      "resize",
+      () => {
+        const currentY = Math.max(0, window.scrollY || 0);
+        if (currentY <= TOP_REVEAL_Y) {
+          setHeaderHidden(false);
+        }
+        lastScrollY = currentY;
+      },
+      { passive: true }
+    );
   }
 
   /* =========================================================================

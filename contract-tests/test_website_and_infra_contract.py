@@ -71,7 +71,11 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
 
         styles_css = (src_dir / "styles.css").read_text(encoding="utf-8")
         self.assertIn("scroll-margin-top:", styles_css)
+        self.assertIn(".site-header.is-hidden", styles_css)
+        self.assertIn(".site-header.is-hidden:has(:focus-visible)", styles_css)
         self.assertIn('html[data-theme="dark"]', styles_css)
+        app_js = (src_dir / "app.js").read_text(encoding="utf-8")
+        self.assertIn('classList.toggle("is-hidden"', app_js)
         self.assertIn('id="theme-toggle"', index_html)
         community_copy_rule = re.search(r"\.community-strip-copy\s*\{([^}]*)\}", styles_css)
         self.assertIsNotNone(community_copy_rule, "styles.css missing .community-strip-copy rule")

@@ -84,8 +84,11 @@ if (failures.length === 0) {
   assert(indexHtml.includes('href="/privacy.html"'), "index.html missing link to /privacy.html");
   assert(faqHtml.includes('href="/ios-setup"'), "faq.html missing link to /ios-setup");
 
-  // Sticky header scroll offset protection & dark mode toggle
+  // Sticky header scroll offset protection, auto-hide on scroll, & dark mode toggle
   assert(/scroll-margin-top\s*:/.test(stylesCss), "styles.css should set scroll-margin-top so anchored sections clear the sticky header");
+  assert(/\.site-header\.is-hidden\b/.test(stylesCss), "styles.css missing .site-header.is-hidden auto-hide rule");
+  assert(/\.site-header\.is-hidden:has\(:focus-visible\)/.test(stylesCss), "styles.css missing keyboard :focus-visible reveal rule for hidden header");
+  assert(appJs.includes('classList.toggle("is-hidden"'), "app.js missing scroll-direction auto-hide header controller");
   assert(indexHtml.includes('id="theme-toggle"'), "index.html missing visible #theme-toggle button for dark/light mode");
   assert(iosSetupHtml.includes('id="theme-toggle"'), "ios-setup.html missing visible #theme-toggle button");
   assert(updatesHtml.includes('id="theme-toggle"'), "updates.html missing visible #theme-toggle button");

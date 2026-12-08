@@ -2319,7 +2319,15 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   font-weight: 500;
 }
 
-.slack-icon {
+.community-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.slack-icon,
+.x-icon {
   display: block;
   flex-shrink: 0;
 }
@@ -2858,7 +2866,8 @@ html[data-theme="dark"] .platform-ios {
   color: var(--ink-secondary);
 }
 
-.footer-slack-link {
+.footer-slack-link,
+.footer-x-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;

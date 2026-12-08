@@ -81,8 +81,10 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
 
         redirects = (src_dir / "_redirects").read_text(encoding="utf-8")
         self.assertIn("/slack https://join.slack.com/t/notifdex/shared_invite/", redirects)
+        self.assertIn("/x https://x.com/notifdex", redirects)
         for page_html in (index_html, ios_setup_html):
             self.assertIn('href="/slack"', page_html)
+            self.assertIn('href="/x"', page_html)
 
         privacy_html = (src_dir / "privacy.html").read_text(encoding="utf-8")
         for required in (

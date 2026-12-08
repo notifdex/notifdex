@@ -4,7 +4,7 @@ Notifdex is a local **notification index** for macOS. It indexes alerts that
 macOS exposes so you can find them later, connect them to people, and schedule
 follow-ups.
 
-[Website](https://notifdex.com) · [Join Slack](https://notifdex.com/slack) · [GitHub Issues](https://github.com/notifdex/notifdex/issues)
+[Website](https://notifdex.com) · [Join Slack](https://notifdex.com/slack) · [X (@notifdex)](https://x.com/notifdex) · [GitHub Issues](https://github.com/notifdex/notifdex/issues)
 
 The first milestone is durable notification collection. The repository starts
 fresh here. The earlier Python/web implementation is preserved on

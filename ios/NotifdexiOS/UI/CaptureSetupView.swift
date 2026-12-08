@@ -57,6 +57,14 @@ struct CaptureSetupView: View {
                             .buttonStyle(.borderedProminent)
 
                             Button {
+                                viewModel.openSetupWalkthrough()
+                            } label: {
+                                Label("Watch Video Walkthrough", systemImage: "play.rectangle.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+
+                            Button {
                                 viewModel.openShortcutsAutomations()
                             } label: {
                                 Label("Open Shortcuts", systemImage: "arrow.up.forward.app.fill")
@@ -183,6 +191,7 @@ struct CaptureSetupView: View {
             .sheet(isPresented: $showingGuideSheet) {
                 ShortcutsGuideSheet(
                     onInstallShortcut: { viewModel.openShortcutInstallLink(afterSheetDismissal: true) },
+                    onWatchWalkthrough: { viewModel.openSetupWalkthrough(afterSheetDismissal: true) },
                     onOpenShortcuts: { viewModel.openShortcutsAutomations() }
                 )
             }
@@ -405,6 +414,7 @@ private struct CaptureAppRow: View {
 
 private struct ShortcutsGuideSheet: View {
     let onInstallShortcut: () -> Void
+    let onWatchWalkthrough: () -> Void
     let onOpenShortcuts: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var showManualSetup = false
@@ -423,6 +433,16 @@ private struct ShortcutsGuideSheet: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+
+                    Button {
+                        dismiss()
+                        onWatchWalkthrough()
+                    } label: {
+                        Label("Watch Video Walkthrough", systemImage: "play.rectangle.fill")
+                            .labelStyle(.titleAndIcon)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
 
                     stepRow(1, "Toggle the imported automation ON in Shortcuts (shared automations arrive disabled by default).")
                     stepRow(2, "Tap the Notification trigger and select the apps you want to capture.")

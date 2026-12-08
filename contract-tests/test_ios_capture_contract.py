@@ -259,10 +259,13 @@ class IOSCaptureContractTests(unittest.TestCase):
 
         setup_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "CaptureSetupView.swift").read_text(encoding="utf-8")
         add_shortcut_idx = setup_view.index('Label("Add Notifdex Shortcut"')
-        # Ensure "Add Notifdex Shortcut", "Open Shortcuts", and "Setup Guide" are stacked in a VStack rather than squeezed in an HStack.
-        snippet = setup_view[max(0, add_shortcut_idx - 220):add_shortcut_idx + 1000]
+        # Ensure "Add Notifdex Shortcut", "Watch Video Walkthrough", "Open Shortcuts", and "Setup Guide"
+        # are stacked in a VStack rather than squeezed in an HStack.
+        snippet_end = setup_view.index(".labelStyle(.titleAndIcon)", add_shortcut_idx)
+        snippet = setup_view[max(0, add_shortcut_idx - 220):snippet_end]
         self.assertIn("VStack(spacing:", snippet)
         self.assertNotIn("HStack(spacing:", snippet)
+        self.assertIn('Label("Watch Video Walkthrough"', snippet)
         self.assertIn('Label("Open Shortcuts"', snippet)
         self.assertIn('Label("Setup Guide"', snippet)
         self.assertIn('DisclosureGroup("Manual Setup (Fallback)"', setup_view)
@@ -270,8 +273,17 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("viewModel.enableSkippedApp(", setup_view)
         self.assertIn("viewModel.dismissSkippedApp(", setup_view)
 
+        # ShortcutsGuideSheet also exposes the walkthrough video action inside the 1-Tap section.
+        guide_idx = setup_view.index('Section("1-Tap Shortcut Install (Recommended)")')
+        guide_snippet = setup_view[guide_idx:guide_idx + 900]
+        self.assertIn('Label("Watch Video Walkthrough"', guide_snippet)
+        self.assertIn("onWatchWalkthrough()", guide_snippet)
+
         app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
         self.assertIn("https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666", app_view_model)
+        self.assertIn("https://notifdex.com/ios-setup", app_view_model)
+        self.assertIn("func openSetupWalkthrough(", app_view_model)
         self.assertIn(".universalLinksOnly: true", app_view_model)
         self.assertIn("SFSafariViewController", root_tab_view)
         self.assertIn('Label("Add Notifdex Shortcut"', root_tab_view)
+        self.assertIn('Label("Watch 1-min Setup Video"', root_tab_view)

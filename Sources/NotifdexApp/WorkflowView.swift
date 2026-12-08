@@ -347,18 +347,8 @@ final class WorkflowModel: ObservableObject {
         let keepsOpenDetail = mode.hasTriageControls
         let relationshipWindow = self.relationshipWindow
         worker.withStore({ store in
-            let fetchQuery = InboxQuery(
-                scope: query.scope,
-                search: query.search,
-                limit: min(2000, query.limit * 2),
-                readFilter: query.readFilter,
-                order: query.order,
-                workspaceID: query.workspaceID
-            )
-            let rawEntries = try store.inbox(fetchQuery)
-            let provenance = try store.provenanceByObservationID(for: rawEntries.map(\.id))
-            let collapsed = HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance)
-            let entries = Array(collapsed.prefix(query.limit)).map(\.primary)
+            let collapsed = try store.collapsedInbox(query)
+            let entries = collapsed.map(\.primary)
             let badgesByID = Dictionary(uniqueKeysWithValues: collapsed.map { ($0.primary.id, $0.provenanceBadges) })
             var alert = entries.first { $0.id == selected }
                 ?? collapsed.first { item in selected.map { item.observationIDs.contains($0) } ?? false }?.primary
@@ -370,13 +360,9 @@ final class WorkflowModel: ObservableObject {
             let scopedPeople = try query.workspaceID.map { try store.people(in: $0) } ?? allPeople
             let visiblePerson = scopedPeople.first { $0.id == person }?.id
             let card = isPeople ? visiblePerson : alert?.personID
-            let rawTimeline = try (isPeople ? nil : card).map {
-                try store.inbox(InboxQuery(scope: .person($0), limit: 24))
+            let timeline = try (isPeople ? nil : card).map {
+                try store.collapsedInbox(InboxQuery(scope: .person($0), limit: 12)).map(\.primary)
             } ?? []
-            let timelineProvenance = rawTimeline.isEmpty
-                ? [:]
-                : try store.provenanceByObservationID(for: rawTimeline.map(\.id))
-            let timeline = Array(HybridInboxProjection.collapse(rawTimeline, provenanceByID: timelineProvenance).prefix(12)).map(\.primary)
             let identities = try card.map { try store.identities(for: $0) } ?? []
             let matches = try card.map { try store.personMatchRules(for: $0) } ?? []
             let notes = try card.map { try store.personNotes(for: $0) } ?? []

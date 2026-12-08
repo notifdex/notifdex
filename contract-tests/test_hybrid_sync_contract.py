@@ -614,4 +614,15 @@ class HybridSyncContractTests(unittest.TestCase):
         self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.tla").is_file())
         self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.cfg").is_file())
 
+    def test_macos_app_uses_shared_collapsed_inbox_pipeline(self):
+        app_dir = ROOT / "Sources" / "NotifdexApp"
+        app_sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted(app_dir.rglob("*.swift"))
+        )
+        self.assertIn("store.collapsedInbox(", app_sources)
+        self.assertNotIn("HybridInboxProjection.collapse(", app_sources)
+        self.assertNotIn("store.provenanceByObservationID(", app_sources)
+        self.assertIn("store.selectedInboxEntry(", app_sources)
+
 

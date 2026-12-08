@@ -2312,6 +2312,8 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   margin: 0;
   font-size: 0.92rem;
   color: var(--ink-secondary);
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .community-strip-copy strong {

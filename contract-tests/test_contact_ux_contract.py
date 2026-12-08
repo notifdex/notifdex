@@ -2,14 +2,26 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / "Sources" / "NotifdexApp" / "WorkflowView.swift"
-POPOVERS = ROOT / "Sources" / "NotifdexApp" / "ContactPopoverViews.swift"
+APP_DIR = ROOT / "Sources" / "NotifdexApp"
+WORKFLOW_FILES = (
+    "WorkflowView.swift",
+    "InboxModel.swift",
+    "InboxListView.swift",
+    "AlertDetailView.swift",
+    "PeopleSectionView.swift",
+    "NotesSectionView.swift",
+)
+POPOVERS = APP_DIR / "ContactPopoverViews.swift"
 SUGGESTIONS = ROOT / "Sources" / "NotifdexCore" / "ContactSuggestions.swift"
+
+
+def _read_workflow() -> str:
+    return "\n".join((APP_DIR / name).read_text(encoding="utf-8") for name in WORKFLOW_FILES)
 
 
 class ContactUXContractTests(unittest.TestCase):
     def test_alert_detail_uses_contextual_contact_banners_and_popovers(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        workflow = _read_workflow()
         popovers = POPOVERS.read_text(encoding="utf-8")
         self.assertIn("alertContactBanners(alert, tokens: tokens)", workflow)
         self.assertIn("linkedContactPill(personID: personID", workflow)
@@ -22,7 +34,7 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertIn("Create “\\(trimmedQuery)” and link", popovers)
 
     def test_people_bar_has_searchable_switcher_and_persistent_new_person_button(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        workflow = _read_workflow()
         self.assertIn("model.openPeopleSwitcherPopover()", workflow)
         self.assertIn('Label("New Person", systemImage: "person.badge.plus")', workflow)
         self.assertIn("model.openNewPersonPopover(for: nil, inPeopleBar: true)", workflow)
@@ -37,14 +49,14 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertNotIn("CaptureStore", source)
 
     def test_handle_platform_pickers_include_custom_configured_apps(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        workflow = _read_workflow()
         self.assertIn("ContactSuggestions.availablePlatforms(", workflow)
         self.assertIn("configuredApps: appModel.state.settings?.apps ?? []", workflow)
         self.assertIn("observedApps: apps", workflow)
         self.assertNotIn("ForEach(ContactSuggestions.supportedPlatforms", workflow)
 
     def test_shared_contact_workspaces_control_is_used_across_inbox_and_people(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        workflow = _read_workflow()
         popovers = POPOVERS.read_text(encoding="utf-8")
         self.assertIn("struct WrappingChipLayout: Layout", popovers)
         self.assertIn("struct ContactWorkspacesControl: View", popovers)
@@ -62,7 +74,7 @@ class ContactUXContractTests(unittest.TestCase):
     def test_person_channels_unifies_handles_and_matching_rules_with_opt_in_bridges(self):
         channels_core = (ROOT / "Sources" / "NotifdexCore" / "PersonChannels.swift").read_text(encoding="utf-8")
         channels_view = (ROOT / "Sources" / "NotifdexApp" / "PersonChannelsView.swift").read_text(encoding="utf-8")
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        workflow = _read_workflow()
         popovers = POPOVERS.read_text(encoding="utf-8")
 
         self.assertIn("enum PersonChannels", channels_core)

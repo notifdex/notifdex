@@ -29,9 +29,13 @@ class NotificationHideRuleContractTests(unittest.TestCase):
             ])
 
     def test_alert_hide_menu_omits_hide_all_from_app_while_preserving_existing_app_rule_management(self):
-        source = WORKFLOW_VIEW.read_text(encoding="utf-8")
-        start = source.index("private func hideMenu(_ entry: InboxEntry)")
-        end = source.index("private var hideRules:", start)
+        app_dir = ROOT / "Sources" / "NotifdexApp"
+        source = "\n".join(
+            (app_dir / name).read_text(encoding="utf-8")
+            for name in ("InboxListView.swift", "AlertDetailView.swift")
+        )
+        start = source.index("func hideMenu(_ entry: InboxEntry)")
+        end = source.index("var hideRules:", start)
         hide_menu = source[start:end]
 
         self.assertIn('Button("Hide this alert")', hide_menu)

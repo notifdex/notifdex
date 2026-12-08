@@ -20,7 +20,7 @@ enum MenuBarIconStyle: String, CaseIterable, Identifiable {
 @MainActor
 enum AppIconCatalog {
     private static var cachedAppIcon: NSImage?
-    private static var cachedMenuBarImages: [MenuBarIconStyle: NSImage] = [:]
+    private static var cachedMenuBarImages: [String: NSImage] = [:]
 
     static var appIconImage: NSImage? {
         if let cached = cachedAppIcon {
@@ -39,12 +39,13 @@ enum AppIconCatalog {
         NSApp.applicationIconImage = image
     }
 
-    static func menuBarImage(style: MenuBarIconStyle) -> NSImage {
-        if let cached = cachedMenuBarImages[style] {
+    static func menuBarImage(style: MenuBarIconStyle, dotColor: NSColor? = nil, dotKey: String = "none") -> NSImage {
+        let cacheKey = "\(style.rawValue):\(dotKey)"
+        if let cached = cachedMenuBarImages[cacheKey] {
             return cached
         }
 
-        // Render into a concrete 36x36 (@2x Retina) CGContext so MenuBarExtra always
+        // Render into a concrete 36x36 (@2x Retina) CGContext so NSStatusBarButton always
         // receives a real raster CGImage rather than an NSCustomImageRep drawing handler.
         let pixelSize = 36
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -71,12 +72,21 @@ enum AppIconCatalog {
             drawMonoRolodex(in: ctx)
         }
 
+        if let dotColor {
+            let dotRect = CGRect(x: 12.2, y: 12.2, width: 5.2, height: 5.2)
+            ctx.setFillColor(dotColor.cgColor)
+            ctx.fillEllipse(in: dotRect)
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.75))
+            ctx.setLineWidth(0.7)
+            ctx.strokeEllipse(in: dotRect.insetBy(dx: 0.35, dy: 0.35))
+        }
+
         guard let cgImage = ctx.makeImage() else {
             return NSImage(systemSymbolName: "tray.full", accessibilityDescription: "Notifdex") ?? NSImage()
         }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: 18, height: 18))
-        image.isTemplate = (style == .monochrome)
-        cachedMenuBarImages[style] = image
+        image.isTemplate = (style == .monochrome && dotColor == nil)
+        cachedMenuBarImages[cacheKey] = image
         return image
     }
 

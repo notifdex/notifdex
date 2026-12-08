@@ -7,6 +7,7 @@ CORE_LINKS = ROOT / "Sources" / "NotifdexCore" / "CommunitySupportLinks.swift"
 IOS_SETTINGS = ROOT / "ios" / "NotifdexiOS" / "UI" / "SettingsView.swift"
 MAC_GUIDE = ROOT / "Sources" / "NotifdexApp" / "UserGuideView.swift"
 MAC_APP = ROOT / "Sources" / "NotifdexApp" / "NotifdexApp.swift"
+MAC_MENUBAR = ROOT / "Sources" / "NotifdexApp" / "MenuBarController.swift"
 
 
 class CommunitySupportLinksContractTests(unittest.TestCase):
@@ -50,7 +51,10 @@ class CommunitySupportLinksContractTests(unittest.TestCase):
         self.assertIn("Link(destination:", guide)
 
         app = MAC_APP.read_text(encoding="utf-8")
-        self.assertIn('Menu("Community & Support")', app)
+        menubar = MAC_MENUBAR.read_text(encoding="utf-8")
+        self.assertIn("Community & Support", menubar)
+        self.assertIn("NotifdexCommunityLinks.all", menubar)
+        self.assertIn("NSWorkspace.shared.open(", menubar)
         self.assertIn("NotifdexCommunityLinks.all", app)
         self.assertIn("NSWorkspace.shared.open(", app)
         self.assertIn("ensureHelpMenuSupportLinks()", app)

@@ -46,6 +46,41 @@ extension WorkflowView {
 
             Divider()
 
+            if model.mode == .today, summary.canMarkDone {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Follow-ups")
+                        .font(.headline)
+                    Button {
+                        model.completeFollowUps(summary.openFollowUpIDs)
+                    } label: {
+                        Label(summary.markDoneTitle, systemImage: "checkmark.circle")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+
+                    HStack(spacing: 8) {
+                        ForEach(FollowUpSnoozePreset.allCases) { preset in
+                            Button {
+                                model.snoozeFollowUps(summary.openFollowUpIDs, preset: preset)
+                            } label: {
+                                Label(preset.title, systemImage: "clock.arrow.circlepath")
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                            .help("\(summary.snoozeTitle) to \(preset.title)")
+                        }
+                    }
+
+                    DatePicker("Due", selection: $model.due)
+                    Button {
+                        model.scheduleFollowUps(summary.openFollowUpIDs, dueAt: model.due.timeIntervalSince1970)
+                    } label: {
+                        Label(summary.rescheduleTitle, systemImage: "calendar.badge.clock")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+
+                Divider()
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 if summary.canMarkRead {
                     Button {

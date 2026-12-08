@@ -245,4 +245,157 @@ final class InboxMultiSelectTests: XCTestCase {
         try store.removeHideRules(added)
         XCTAssertEqual(try store.inbox(InboxQuery()).count, 4)
     }
+
+    func testBulkFollowUpSummaryAndSnoozePresets() throws {
+        let (store, initial) = try makeStoreWithFixtureAlerts()
+        XCTAssertEqual(initial.count, 4)
+
+        // No open follow-ups initially.
+        let noneSummary = InboxBulkActionSummary(entries: initial)
+        XCTAssertFalse(noneSummary.canMarkDone)
+        XCTAssertFalse(noneSummary.canSnooze)
+        XCTAssertEqual(noneSummary.openFollowUpCount, 0)
+        XCTAssertTrue(noneSummary.openFollowUpIDs.isEmpty)
+
+        // Schedule 3 follow-ups and complete 1 so we have 2 open, 1 completed, 1 unscheduled.
+        try store.schedule(initial[0].id, dueAt: 1_700_000_000)
+        try store.schedule(initial[1].id, dueAt: 1_700_010_000)
+        try store.schedule(initial[2].id, dueAt: 1_700_020_000)
+        try store.complete(initial[2].id)
+
+        let refreshed = try store.inbox(InboxQuery())
+        let byID = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0) })
+        let open1 = try XCTUnwrap(byID[initial[0].id])
+        let open2 = try XCTUnwrap(byID[initial[1].id])
+        let completed = try XCTUnwrap(byID[initial[2].id])
+        let unscheduled = try XCTUnwrap(byID[initial[3].id])
+
+        // Single open follow-up
+        let single = InboxBulkActionSummary(entries: [open1])
+        XCTAssertTrue(single.canMarkDone)
+        XCTAssertTrue(single.canSnooze)
+        XCTAssertEqual(single.openFollowUpCount, 1)
+        XCTAssertEqual(single.openFollowUpIDs, [open1.id])
+        XCTAssertEqual(single.markDoneTitle, "Mark Done")
+        XCTAssertEqual(single.snoozeTitle, "Snooze")
+        XCTAssertEqual(single.rescheduleTitle, "Reschedule")
+
+        // Mixed selection: only open follow-ups are eligible targets.
+        let mixed = InboxBulkActionSummary(entries: [open1, completed, open2, unscheduled])
+        XCTAssertTrue(mixed.canMarkDone)
+        XCTAssertTrue(mixed.canSnooze)
+        XCTAssertEqual(mixed.openFollowUpCount, 2)
+        XCTAssertEqual(mixed.openFollowUpIDs, [open1.id, open2.id])
+        XCTAssertEqual(mixed.markDoneTitle, "Mark 2 Done")
+        XCTAssertEqual(mixed.snoozeTitle, "Snooze 2 Follow-ups")
+        XCTAssertEqual(mixed.rescheduleTitle, "Reschedule 2 Follow-ups")
+
+        // Deterministic snooze preset calculation (9:00 AM +1 day / +7 days).
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let baseDate = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 8, hour: 15, minute: 30
+        )))
+        let tomorrowDue = FollowUpSnoozePreset.tomorrow.targetDueAt(from: baseDate, calendar: calendar)
+        let expectedTomorrow = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 9, hour: 9, minute: 0
+        )))
+        XCTAssertEqual(tomorrowDue, expectedTomorrow.timeIntervalSince1970, accuracy: 0.001)
+
+        let nextWeekDue = FollowUpSnoozePreset.nextWeek.targetDueAt(from: baseDate, calendar: calendar)
+        let expectedNextWeek = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 15, hour: 9, minute: 0
+        )))
+        XCTAssertEqual(nextWeekDue, expectedNextWeek.timeIntervalSince1970, accuracy: 0.001)
+    }
+
+    func testAtomicBulkFollowUpScheduleCompleteRollbackAndSyncPropagation() throws {
+        let (store, entries) = try makeStoreWithFixtureAlerts()
+        let ids = entries.map(\.id)
+        let firstTwo = Array(ids.prefix(2))
+
+        // Empty batch is a safe no-op.
+        try store.schedule([], dueAt: 1_700_000_000)
+        try store.complete([])
+
+        // Invalid non-finite dueAt throws.
+        XCTAssertThrowsError(try store.schedule(firstTwo, dueAt: .nan))
+
+        // Bulk schedule atomically creates open follow-ups.
+        try store.schedule(firstTwo, dueAt: 1_700_000_000)
+        let openAfterSchedule = try store.inbox(InboxQuery(scope: .followUps))
+        XCTAssertEqual(Set(openAfterSchedule.map(\.id)), Set(firstTwo))
+        XCTAssertTrue(openAfterSchedule.allSatisfy { $0.dueAt == 1_700_000_000 && !$0.done })
+
+        // Atomicity: bulk schedule containing a non-existent ID must roll back completely.
+        XCTAssertThrowsError(try store.schedule([ids[0], 999_999], dueAt: 1_700_500_000))
+        let afterFailedSchedule = try store.inbox(InboxQuery(scope: .followUps))
+        XCTAssertEqual(try XCTUnwrap(afterFailedSchedule.first { $0.id == ids[0] }).dueAt, 1_700_000_000)
+
+        // Bulk reschedule updates both items atomically.
+        try store.schedule(firstTwo, dueAt: 1_700_200_000)
+        let afterReschedule = try store.inbox(InboxQuery(scope: .followUps))
+        XCTAssertTrue(afterReschedule.allSatisfy { $0.dueAt == 1_700_200_000 && !$0.done })
+
+        // Atomicity: bulk complete containing an alert without a scheduled follow-up must roll back completely.
+        XCTAssertThrowsError(try store.complete([ids[0], ids[2]]))
+        let afterFailedComplete = try store.inbox(InboxQuery(scope: .followUps))
+        XCTAssertEqual(Set(afterFailedComplete.map(\.id)), Set(firstTwo))
+
+        // Sync workflow version & cross-device twin propagation on bulk schedule and bulk complete.
+        let macDirect = try store.recordDirectObservation(
+            sourceID: "mac-local",
+            originDeviceID: "mac-1",
+            appLabel: "Messages",
+            title: "Eve",
+            body: "Sync twin follow-up",
+            capturedAt: 100,
+            origin: .mac,
+            channel: .macosAX
+        )
+        let iosDirect = try store.recordDirectObservation(
+            sourceID: "ios-shortcuts",
+            originDeviceID: "ios-1",
+            appLabel: "Messages",
+            title: "Eve",
+            body: "Sync twin follow-up",
+            capturedAt: 101,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+        let syncBatch = [macDirect.observationID, ids[0]]
+        let versionBefore = try XCTUnwrap(try store.provenanceByObservationID(for: [macDirect.observationID, iosDirect.observationID])[macDirect.observationID]?.workflowVersion)
+        let twinVersionBefore = try XCTUnwrap(try store.provenanceByObservationID(for: [macDirect.observationID, iosDirect.observationID])[iosDirect.observationID]?.workflowVersion)
+
+        try store.schedule(syncBatch, dueAt: 1_700_300_000)
+        let provAfterSnooze = try store.provenanceByObservationID(for: [macDirect.observationID, iosDirect.observationID])
+        XCTAssertEqual(provAfterSnooze[macDirect.observationID]?.workflowVersion, versionBefore + 1)
+        XCTAssertEqual(provAfterSnooze[iosDirect.observationID]?.workflowVersion, twinVersionBefore + 1)
+        let twinAfterSnooze = try XCTUnwrap(try store.inbox(InboxQuery()).first { $0.id == iosDirect.observationID })
+        XCTAssertEqual(twinAfterSnooze.dueAt, 1_700_300_000)
+        XCTAssertFalse(twinAfterSnooze.done)
+
+        // Bulk complete marks follow-ups done and propagates to the cross-device twin.
+        try store.complete([macDirect.observationID, ids[0], ids[1]])
+        let openAfterComplete = try store.inbox(InboxQuery(scope: .followUps))
+        XCTAssertTrue(openAfterComplete.isEmpty)
+        let provAfterComplete = try store.provenanceByObservationID(for: [macDirect.observationID, iosDirect.observationID])
+        XCTAssertEqual(provAfterComplete[macDirect.observationID]?.workflowVersion, versionBefore + 2)
+        XCTAssertEqual(provAfterComplete[iosDirect.observationID]?.workflowVersion, twinVersionBefore + 2)
+        let twinAfterComplete = try XCTUnwrap(try store.inbox(InboxQuery()).first { $0.id == iosDirect.observationID })
+        XCTAssertTrue(twinAfterComplete.done)
+    }
+
+    func testSelectionPruningRemovesFollowUpsLeavingToday() throws {
+        let selection: Set<Int64> = [10, 20, 30]
+        // Items 10 and 20 left Today (completed or snoozed out); only 30 and 40 remain visible.
+        let pruned = InboxSelectionState.pruningUnavailable(
+            selection: selection,
+            visibleIDs: [30, 40]
+        )
+        XCTAssertEqual(pruned, [30])
+
+        // Empty selection remains empty.
+        XCTAssertTrue(InboxSelectionState.pruningUnavailable(selection: [], visibleIDs: [30]).isEmpty)
+    }
 }

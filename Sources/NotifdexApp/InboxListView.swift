@@ -215,6 +215,21 @@ extension WorkflowView {
         let targets = InboxSelectionState.resolveTargets(ids: ids, visibleEntries: rows)
         let summary = InboxBulkActionSummary(entries: targets)
         if summary.isSingle, let entry = targets.first {
+            if model.mode == .today, summary.canMarkDone {
+                Button(summary.markDoneTitle) {
+                    model.completeFollowUps(summary.openFollowUpIDs)
+                }
+                .disabled(!ready || model.busy)
+                Menu(summary.snoozeTitle) {
+                    ForEach(FollowUpSnoozePreset.allCases) { preset in
+                        Button(preset.title) {
+                            model.snoozeFollowUps(summary.openFollowUpIDs, preset: preset)
+                        }
+                    }
+                }
+                .disabled(!ready || model.busy)
+                Divider()
+            }
             if model.mode != .hidden && InboxDestination.canOpen(entry.app) {
                 Button("Open in \(entry.app)") { model.open(entry) }
                 Divider()
@@ -269,6 +284,21 @@ extension WorkflowView {
             }
         } else if summary.isMultiple {
             Section("\(summary.count) Alerts Selected") {
+                if model.mode == .today, summary.canMarkDone {
+                    Button(summary.markDoneTitle) {
+                        model.completeFollowUps(summary.openFollowUpIDs)
+                    }
+                    .disabled(!ready || model.busy)
+                    Menu(summary.snoozeTitle) {
+                        ForEach(FollowUpSnoozePreset.allCases) { preset in
+                            Button(preset.title) {
+                                model.snoozeFollowUps(summary.openFollowUpIDs, preset: preset)
+                            }
+                        }
+                    }
+                    .disabled(!ready || model.busy)
+                    Divider()
+                }
                 if summary.canMarkRead {
                     Button(summary.markReadTitle) { model.setRead(summary.ids, read: true) }
                         .disabled(!ready || model.busy)
@@ -326,6 +356,35 @@ extension WorkflowView {
                 .padding(.leading, 4)
 
             Divider().frame(height: 14)
+
+            if model.mode == .today, summary.canMarkDone {
+                Button {
+                    model.completeFollowUps(summary.openFollowUpIDs)
+                } label: {
+                    Label("Done", systemImage: "checkmark.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                .help(summary.markDoneTitle)
+                .disabled(!ready || model.busy)
+
+                Menu {
+                    ForEach(FollowUpSnoozePreset.allCases) { preset in
+                        Button(preset.title) {
+                            model.snoozeFollowUps(summary.openFollowUpIDs, preset: preset)
+                        }
+                    }
+                } label: {
+                    Label("Snooze", systemImage: "clock.arrow.circlepath")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help(summary.snoozeTitle)
+                .disabled(!ready || model.busy)
+
+                Divider().frame(height: 14)
+            }
 
             Button {
                 model.setRead(summary.ids, read: summary.bulkReadTarget)

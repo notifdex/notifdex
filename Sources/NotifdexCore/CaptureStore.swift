@@ -1532,6 +1532,16 @@ public extension CaptureStore {
         }
     }
 
+    func schedule(_ observations: [Int64], dueAt: Double) throws {
+        guard !observations.isEmpty else { return }
+        guard dueAt.isFinite else { throw StoreError(description: "Choose a valid due date.") }
+        try transaction(operation: "bulk_schedule_followup") {
+            for observation in observations {
+                try schedule(observation, dueAt: dueAt)
+            }
+        }
+    }
+
     func complete(_ observation: Int64) throws {
         try transaction(operation: "complete_followup") {
             try execute("UPDATE observation_work SET done = 1 WHERE observation_id = ? AND due_at IS NOT NULL",
@@ -1542,6 +1552,15 @@ public extension CaptureStore {
                 try? execute("UPDATE observation_work SET done = 1 WHERE observation_id = ? AND due_at IS NOT NULL",
                              strings: [String(twinID)])
                 try? bumpExistingSyncWorkflowVersion(for: twinID)
+            }
+        }
+    }
+
+    func complete(_ observations: [Int64]) throws {
+        guard !observations.isEmpty else { return }
+        try transaction(operation: "bulk_complete_followup") {
+            for observation in observations {
+                try complete(observation)
             }
         }
     }

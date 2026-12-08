@@ -33,6 +33,16 @@ class CIAndSpecContractTests(unittest.TestCase):
         self.assertIn("discover -s contract-tests", workflow)
         self.assertIn("-warnings-as-errors", workflow)
 
+    def test_foundation_checks_deduplicates_feature_branch_pushes(self):
+        workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
+        self.assertNotRegex(workflow, r"(?m)^on:\s*\[.*push.*\]")
+        self.assertRegex(
+            workflow,
+            r"(?ms)^on:\s*\n.*?^\s{2}push:\s*\n\s{4}branches:\s*(?:\[\s*main\s*\]|\n\s{6}-\s*main\b)",
+        )
+        self.assertRegex(workflow, r"(?m)^\s{2}pull_request:\s*$")
+        self.assertRegex(workflow, r"(?m)^\s{2}workflow_dispatch:\s*$")
+
     def test_no_python_tests_in_swift_tests_directory(self):
         stray_python = sorted(p.name for p in (ROOT / "Tests").glob("*.py"))
         self.assertEqual(stray_python, [], f"Move Python contract tests to contract-tests/: {stray_python}")

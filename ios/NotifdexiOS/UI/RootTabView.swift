@@ -146,14 +146,20 @@ struct RootTabView: View {
                     tabCoordinator.select(.inbox)
                     viewModel.loadSampleAlerts()
                 },
+                onWatchWalkthrough: {
+                    hasSeenWelcome = true
+                    showingWelcome = false
+                    tabCoordinator.select(.setup)
+                    viewModel.openSetupWalkthrough(afterSheetDismissal: true)
+                },
                 onDismiss: {
                     hasSeenWelcome = true
                     showingWelcome = false
                 }
             )
         }
-        .sheet(item: $viewModel.shortcutSafariItem) { item in
-            ShortcutSafariSheet(url: item.url)
+        .sheet(item: $viewModel.safariSheetItem) { item in
+            InAppSafariSheet(url: item.url)
                 .ignoresSafeArea()
         }
     }
@@ -202,24 +208,25 @@ private struct WelcomeOnboardingSheet: View {
     let onInstallShortcut: () -> Void
     let onSetupCapture: () -> Void
     let onTrySamples: () -> Void
+    let onWatchWalkthrough: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Image(systemName: "tray.full.fill")
-                            .font(.system(size: 36))
+                            .font(.system(size: 32))
                             .foregroundStyle(NotifdexTheme.prussian)
                         Text("Welcome to Notifdex")
-                            .font(.largeTitle.bold())
+                            .font(.title.bold())
                         Text("A local-first notification inbox, follow-up list, and relationship notebook for your iPhone, iPad, and Mac.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
 
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 12) {
                         OnboardingFeatureRow(
                             icon: "lock.shield.fill",
                             tint: NotifdexTheme.prussian,
@@ -240,37 +247,45 @@ private struct WelcomeOnboardingSheet: View {
                         )
                     }
 
-                    VStack(spacing: 10) {
+                    VStack(spacing: 8) {
                         Button(action: onInstallShortcut) {
                             Label("Add Notifdex Shortcut", systemImage: "plus.app.fill")
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
+                        .controlSize(.regular)
+
+                        Button(action: onWatchWalkthrough) {
+                            Label("Watch 1-min Setup Video", systemImage: "play.rectangle.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
 
                         Button(action: onSetupCapture) {
                             Label("Set Up Shortcuts & iCloud Sync", systemImage: "bolt.badge.automatic.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .controlSize(.regular)
 
                         Button(action: onTrySamples) {
                             Label("Try Sample Alerts", systemImage: "sparkles")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.large)
+                        .controlSize(.regular)
 
                         Button("Explore on My Own", action: onDismiss)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .padding(.top, 4)
+                            .padding(.top, 2)
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 2)
                 }
-                .padding(24)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -281,7 +296,7 @@ private struct WelcomeOnboardingSheet: View {
     }
 }
 
-private struct ShortcutSafariSheet: UIViewControllerRepresentable {
+private struct InAppSafariSheet: UIViewControllerRepresentable {
     let url: URL
 
     func makeUIViewController(context: Context) -> SFSafariViewController {

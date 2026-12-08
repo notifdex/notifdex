@@ -33,6 +33,7 @@ struct SafariSheetURL: Identifiable, Equatable {
 @MainActor
 final class AppViewModel: ObservableObject {
     static let shortcutInstallURL = URL(string: "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666")!
+    static let setupWalkthroughURL = URL(string: "https://notifdex.com/ios-setup")!
 
     @Published var hybridItems: [HybridInboxItem] = []
     @Published var followUps: [HybridInboxItem] = []
@@ -69,7 +70,7 @@ final class AppViewModel: ObservableObject {
 
     @Published var errorMessage: String? = nil
     @Published var toastMessage: String? = nil
-    @Published var shortcutSafariItem: SafariSheetURL? = nil
+    @Published var safariSheetItem: SafariSheetURL? = nil
     @Published var dataRevision: Int = 0
 
     @Published var storageReport: StorageUsageReport? = nil
@@ -980,8 +981,20 @@ final class AppViewModel: ObservableObject {
                 if afterSheetDismissal {
                     try? await Task.sleep(nanoseconds: 350_000_000)
                 }
-                self?.shortcutSafariItem = SafariSheetURL(url: url)
+                self?.safariSheetItem = SafariSheetURL(url: url)
             }
+        }
+    }
+
+    func openSetupWalkthrough(afterSheetDismissal: Bool = false) {
+        let url = Self.setupWalkthroughURL
+        if afterSheetDismissal {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self?.safariSheetItem = SafariSheetURL(url: url)
+            }
+        } else {
+            safariSheetItem = SafariSheetURL(url: url)
         }
     }
 

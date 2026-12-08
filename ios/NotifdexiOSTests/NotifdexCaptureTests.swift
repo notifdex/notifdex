@@ -1323,6 +1323,25 @@ final class NotifdexCaptureTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testSetupWalkthroughURLAndSafariSheetPresentation() throws {
+        XCTAssertEqual(
+            AppViewModel.setupWalkthroughURL.absoluteString,
+            "https://notifdex.com/ios-setup"
+        )
+
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        XCTAssertNil(viewModel.safariSheetItem)
+
+        viewModel.openSetupWalkthrough()
+        XCTAssertEqual(
+            viewModel.safariSheetItem,
+            SafariSheetURL(url: AppViewModel.setupWalkthroughURL)
+        )
+    }
+
     func testRemoveCustomAppAndResetCaptureDefaultsPreservesCapturedAlerts() throws {
         let dbURL = tempDir.appendingPathComponent("custom-app-reset.db")
         let store = try NotificationStore(databaseURL: dbURL)

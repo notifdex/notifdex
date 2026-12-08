@@ -170,6 +170,36 @@ struct SettingsView: View {
             }
 
             Section {
+                ForEach(NotifdexCommunityLinks.all) { item in
+                    Link(destination: item.url) {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.systemImage)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(NotifdexTheme.prussian)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Text(item.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            } header: {
+                Text("Community & Support")
+            } footer: {
+                Text("Optional external channels for questions, bug reports, and product updates.")
+            }
+
+            Section {
                 Button {
                     viewModel.simulateTestCapture(
                         app: "Messages",

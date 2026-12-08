@@ -1,4 +1,5 @@
 #if os(macOS)
+import NotifdexCore
 import SwiftUI
 
 @MainActor
@@ -57,6 +58,8 @@ struct UserGuideView: View {
                     "If native Mac alerts (like Messages or desktop WeChat) still work while forwarded iPhone-only apps (like Gmail or X) stop appearing in macOS Notification Center, open System Settings → Notifications → Allow notifications from iPhone and check whether those apps are missing from the list. After a Mac disk-full event or iPhone Mirroring reset, macOS can lose its synced iPhone app placeholders. Updating the missing app in the iPhone App Store—or using iPhone Settings → General → iPhone Storage → [App] → Offload App → Reinstall App (which keeps your data)—forces iOS to re-sync that app to macOS within seconds.",
                     "In Recovery, use Recover now to scan alerts still visible in Notification Center. Check the recovery status for results and blockers. Cleared or unavailable alerts may remain missing after a scan. The collection status control shows recent scan details and lets you pause or resume."
                 ])
+
+                communityAndSupportSection
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(24)
@@ -80,6 +83,44 @@ struct UserGuideView: View {
             }
         }
         .textSelection(.enabled)
+    }
+
+    private var communityAndSupportSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            Text("Community & Support")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Optional external channels for questions, bug reports, and product updates.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(NotifdexCommunityLinks.all) { item in
+                    Link(destination: item.url) {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.systemImage)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.title)
+                                    .fontWeight(.medium)
+                                Text(item.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+            }
+        }
     }
 }
 #endif

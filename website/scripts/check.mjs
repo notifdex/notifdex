@@ -109,10 +109,14 @@ if (failures.length === 0) {
     assert(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), `${name} contains an inline <script> tag that violates CSP`);
   }
 
-  // Centralized /slack community redirect (#198)
+  // Centralized /slack and /x community redirects (#198, #222)
   assert(
     redirects.includes("/slack https://join.slack.com/t/notifdex/shared_invite/"),
     "_redirects missing /slack community invite redirect"
+  );
+  assert(
+    redirects.includes("/x https://x.com/notifdex"),
+    "_redirects missing /x redirect"
   );
   const redirectSources = new Set(
     redirects
@@ -130,6 +134,7 @@ if (failures.length === 0) {
     ["privacy.html", privacyHtml],
   ]) {
     assert(html.includes('href="/slack"'), `${name} missing /slack community link`);
+    assert(html.includes('href="/x"'), `${name} missing /x link`);
   }
 
   // Local static asset links referenced from all HTML pages exist in dist/ (supporting Cloudflare Pages clean URLs & _redirects)

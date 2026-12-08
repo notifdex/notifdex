@@ -539,22 +539,31 @@ class HybridSyncContractTests(unittest.TestCase):
         """Exhaustive finite-state check mirroring spec/CrossDeviceCollapse.tla (plus mutation proofs)."""
         devices = ("mac", "iphone")
         phone_variants = ("compact_e164", "formatted_nanp", "bidi_formatted")
-        raw_titles = phone_variants + ("other_number", "display_name")
-        bodies = ("body_a", "body_b")
+        discord_title_variants = ("discord_mac_category", "discord_ios_server")
+        raw_titles = phone_variants + discord_title_variants + ("other_number", "discord_other_channel")
+        discord_body_variants = ("discord_mac_full_emoji", "discord_ios_trunc_shortcode")
+        bodies = discord_body_variants + ("body_a",)
         buckets = (0, 1)
         key_modes = ("stale_legacy", "canonical")
 
-        def run_check(normalize_phone: bool, ignore_stale_stored_key: bool) -> bool:
+        def run_check(normalize_phone: bool, normalize_discord: bool, ignore_stale_stored_key: bool) -> bool:
             def canonical_title(t: str) -> str:
                 if normalize_phone and t in phone_variants:
                     return "canonical_phone"
+                if normalize_discord and t in discord_title_variants:
+                    return "canonical_discord_channel"
                 return t
+
+            def canonical_body(b: str) -> str:
+                if normalize_discord and b in discord_body_variants:
+                    return "canonical_discord_body"
+                return b
 
             def effective_key(o):
                 _, _, raw_t, body, bucket, mode = o
                 if not ignore_stale_stored_key and mode == "stale_legacy":
                     return (raw_t, body, bucket)
-                return (canonical_title(raw_t), body, bucket)
+                return (canonical_title(raw_t), canonical_body(body), bucket)
 
             def are_twins(a, b) -> bool:
                 return a[1] != b[1] and effective_key(a) == effective_key(b)
@@ -572,12 +581,34 @@ class HybridSyncContractTests(unittest.TestCase):
                 for b_raw in all_single:
                     b = (2,) + b_raw[1:]
                     twins = are_twins(a, b)
+                    a_canon_t = (
+                        "canonical_phone" if a[2] in phone_variants
+                        else ("canonical_discord_channel" if a[2] in discord_title_variants else a[2])
+                    )
+                    b_canon_t = (
+                        "canonical_phone" if b[2] in phone_variants
+                        else ("canonical_discord_channel" if b[2] in discord_title_variants else b[2])
+                    )
+                    a_canon_b = "canonical_discord_body" if a[3] in discord_body_variants else a[3]
+                    b_canon_b = "canonical_discord_body" if b[3] in discord_body_variants else b[3]
+
                     # CrossDevicePhoneVariantsAlwaysCollapse
                     if (
                         a[1] != b[1]
                         and a[2] in phone_variants
                         and b[2] in phone_variants
-                        and a[3] == b[3]
+                        and a_canon_b == b_canon_b
+                        and a[4] == b[4]
+                    ):
+                        if not twins:
+                            return False
+                    # CrossDeviceDiscordVariantsAlwaysCollapse
+                    if (
+                        a[1] != b[1]
+                        and a[2] in discord_title_variants
+                        and b[2] in discord_title_variants
+                        and a[3] in discord_body_variants
+                        and b[3] in discord_body_variants
                         and a[4] == b[4]
                     ):
                         if not twins:
@@ -586,9 +617,7 @@ class HybridSyncContractTests(unittest.TestCase):
                     if a[1] == b[1] and twins:
                         return False
                     # DistinctAlertsNeverCollapse
-                    a_canon = "canonical_phone" if a[2] in phone_variants else a[2]
-                    b_canon = "canonical_phone" if b[2] in phone_variants else b[2]
-                    if (a_canon != b_canon or a[3] != b[3] or a[4] != b[4]) and twins:
+                    if (a_canon_t != b_canon_t or a_canon_b != b_canon_b or a[4] != b[4]) and twins:
                         return False
                     # FollowUpCollapsedNeverDuplicates & CollapsedFollowUpBoundedByInbox
                     if twins:
@@ -599,18 +628,29 @@ class HybridSyncContractTests(unittest.TestCase):
             return True
 
         # 1. Fixed model passes all invariants across every pair.
-        self.assertTrue(run_check(normalize_phone=True, ignore_stale_stored_key=True))
-        # 2. Negative mutation proofs: either skipping phone normalization OR trusting stale keys fails!
-        self.assertFalse(run_check(normalize_phone=False, ignore_stale_stored_key=True))
+        self.assertTrue(run_check(normalize_phone=True, normalize_discord=True, ignore_stale_stored_key=True))
+        # 2. Negative mutation proofs: skipping phone normalization, Discord normalization, or trusting stale keys fails!
+        self.assertFalse(run_check(normalize_phone=False, normalize_discord=True, ignore_stale_stored_key=True))
+        self.assertFalse(run_check(normalize_phone=True, normalize_discord=False, ignore_stale_stored_key=True))
+        self.assertFalse(run_check(normalize_phone=True, normalize_discord=True, ignore_stale_stored_key=False))
 
-        # 3. Verify TLA+ spec & cfg declare follow-up collapse invariants (Issue #170).
+        # 3. Verify TLA+ spec & cfg declare follow-up & Discord collapse invariants (Issues #170, #225).
         spec_text = (ROOT / "spec/CrossDeviceCollapse.tla").read_text()
         cfg_text = (ROOT / "spec/CrossDeviceCollapse.cfg").read_text()
-        for symbol in ("ScheduleFollowUp", "CompleteFollowUp", "FollowUpCollapsedNeverDuplicates", "CollapsedFollowUpBoundedByInbox"):
+        for symbol in (
+            "ScheduleFollowUp",
+            "CompleteFollowUp",
+            "FollowUpCollapsedNeverDuplicates",
+            "CollapsedFollowUpBoundedByInbox",
+            "CrossDeviceDiscordVariantsAlwaysCollapse",
+        ):
             self.assertIn(symbol, spec_text)
-        for inv in ("FollowUpCollapsedNeverDuplicates", "CollapsedFollowUpBoundedByInbox"):
+        for inv in (
+            "FollowUpCollapsedNeverDuplicates",
+            "CollapsedFollowUpBoundedByInbox",
+            "CrossDeviceDiscordVariantsAlwaysCollapse",
+        ):
             self.assertIn(inv, cfg_text)
-        self.assertFalse(run_check(normalize_phone=True, ignore_stale_stored_key=False))
         self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.tla").is_file())
         self.assertTrue((ROOT / "spec" / "CrossDeviceCollapse.cfg").is_file())
 

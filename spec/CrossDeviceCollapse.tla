@@ -2,8 +2,10 @@
 (*
  * Models cross-device notification collapsing across macOS Accessibility and
  * iPhone Shortcuts when the same logical alert arrives with differently
- * formatted phone-number titles (e.g., compact E.164 "+15555550192" vs
- * formatted NANP "+1 (555) 555-0192" vs bidi-wrapped "+1 (555) 555-0192")
+ * formatted titles or bodies — e.g., compact E.164 "+15555550192" vs
+ * formatted NANP "+1 (555) 555-0192" (#121), or native macOS Discord
+ * "Sender (#channel, Category)" + U+FFFC emoji + full body vs iOS APNs Discord
+ * "Sender (#channel, Server)" + :Shortcode: emoji + truncated body (#225) —
  * and when pre-upgrade rows carry stale un-normalized stored logical keys.
  *)
 EXTENDS Naturals, FiniteSets
@@ -12,17 +14,25 @@ CONSTANTS MaxObs
 
 Devices == {"mac", "iphone"}
 PhoneVariants == {"compact_e164", "formatted_nanp", "bidi_formatted"}
-RawTitles == PhoneVariants \cup {"other_number", "display_name"}
-Bodies == {"body_a", "body_b"}
+DiscordTitleVariants == {"discord_mac_category", "discord_ios_server"}
+RawTitles == PhoneVariants \cup DiscordTitleVariants \cup {"other_number", "discord_other_channel"}
+DiscordBodyVariants == {"discord_mac_full_emoji", "discord_ios_trunc_shortcode"}
+Bodies == DiscordBodyVariants \cup {"body_a"}
 TimeBuckets == {0, 1}
 KeyModes == {"stale_legacy", "canonical"}
 
 CanonicalTitle(t) ==
-    IF t \in PhoneVariants THEN "canonical_phone" ELSE t
+    IF t \in PhoneVariants THEN "canonical_phone"
+    ELSE IF t \in DiscordTitleVariants THEN "canonical_discord_channel"
+    ELSE t
+
+CanonicalBody(b) ==
+    IF b \in DiscordBodyVariants THEN "canonical_discord_body"
+    ELSE b
 
 \* Projection key is ALWAYS recomputed from immutable alert fields rather than
 \* trusting a potentially stale pre-upgrade stored logical_key.
-EffectiveKey(o) == <<CanonicalTitle(o.rawTitle), o.body, o.timeBucket>>
+EffectiveKey(o) == <<CanonicalTitle(o.rawTitle), CanonicalBody(o.body), o.timeBucket>>
 
 VARIABLES obs, nextId, followUp
 
@@ -121,7 +131,7 @@ TypeOK ==
         /\ o.timeBucket \in TimeBuckets
         /\ o.storedKeyMode \in KeyModes
 
-\* Invariant 1: Whenever Mac and iPhone capture the same phone-number sender
+\* Invariant 1a: Whenever Mac and iPhone capture the same phone-number sender
 \* in different formats (e.g. compact E.164 vs formatted NANP) with the same body
 \* and window, they MUST be recognized as cross-device twins even if one or both
 \* carry a stale pre-upgrade stored logical_key.
@@ -130,7 +140,20 @@ CrossDevicePhoneVariantsAlwaysCollapse ==
         (/\ a.device # b.device
          /\ a.rawTitle \in PhoneVariants
          /\ b.rawTitle \in PhoneVariants
-         /\ a.body = b.body
+         /\ CanonicalBody(a.body) = CanonicalBody(b.body)
+         /\ a.timeBucket = b.timeBucket)
+            => AreCrossDeviceTwins(a, b)
+
+\* Invariant 1b: Whenever native Mac Discord and iOS Shortcuts Discord capture
+\* the same channel alert with category/server title divergence and emoji/truncation
+\* body divergence in the same window, they MUST be recognized as cross-device twins.
+CrossDeviceDiscordVariantsAlwaysCollapse ==
+    \A a \in obs, b \in obs :
+        (/\ a.device # b.device
+         /\ a.rawTitle \in DiscordTitleVariants
+         /\ b.rawTitle \in DiscordTitleVariants
+         /\ a.body \in DiscordBodyVariants
+         /\ b.body \in DiscordBodyVariants
          /\ a.timeBucket = b.timeBucket)
             => AreCrossDeviceTwins(a, b)
 
@@ -139,12 +162,12 @@ SameDeviceMessagesNeverCollapse ==
     \A a \in obs, b \in obs :
         (a.device = b.device) => ~AreCrossDeviceTwins(a, b)
 
-\* Invariant 3: Different senders (e.g., other_number or display_name vs phone),
-\* different bodies, or different time windows NEVER collapse together.
+\* Invariant 3: Different senders/channels (e.g., other_number or discord_other_channel),
+\* different canonical bodies, or different time windows NEVER collapse together.
 DistinctAlertsNeverCollapse ==
     \A a \in obs, b \in obs :
         (CanonicalTitle(a.rawTitle) # CanonicalTitle(b.rawTitle)
-         \/ a.body # b.body
+         \/ CanonicalBody(a.body) # CanonicalBody(b.body)
          \/ a.timeBucket # b.timeBucket)
             => ~AreCrossDeviceTwins(a, b)
 

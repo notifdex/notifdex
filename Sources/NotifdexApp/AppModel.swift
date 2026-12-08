@@ -8,6 +8,14 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum MenuBarDeepLink: Equatable {
+    case inbox(unreadOnly: Bool, app: String?)
+    case today
+    case flagged
+    case alert(Int64)
+    case appearanceStudio
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
@@ -51,6 +59,10 @@ final class AppModel: ObservableObject {
     @Published var agentAccessWorkspaces: [WorkspaceRecord] = []
     @Published var agentAccessStatusMessage: String?
     @Published var agentAccessError: String?
+    @Published var pendingDeepLink: MenuBarDeepLink?
+    @Published var menuBarCounts = MenuBarCounts()
+    @Published var menuBarSnapshot = MenuBarSnapshot()
+    @Published var menuBarPopoverOpen = false
     private let loginQueue = DispatchQueue(label: "com.notifdex.login", qos: .utility)
     let worker: CaptureWorker
     let appearance: AppearanceSettings
@@ -137,11 +149,16 @@ final class AppModel: ObservableObject {
     func start() {
         worker.start { [weak self] value in
             guard let self else { return }
+            let becameReady = value.ready && !self.state.ready
+            let totalChanged = value.total != self.state.total
             self.state = value
             if value.ready { smokeTrace("real worker ready") }
             if let savedAt = value.lastSavedAt, savedAt != self.lastObservedCaptureAt {
                 self.lastObservedCaptureAt = savedAt
                 self.triggerAutoSync(.localCapture)
+                self.refreshMenuBarData()
+            } else if becameReady || totalChanged {
+                self.refreshMenuBarData()
             }
         }
     }
@@ -335,6 +352,7 @@ final class AppModel: ObservableObject {
     }
 
     func notifyLocalWorkflowChanged() {
+        refreshMenuBarData()
         triggerAutoSync(.localEdit)
     }
 
@@ -710,6 +728,116 @@ final class AppModel: ObservableObject {
                 self.storageError = error.localizedDescription
             }
         })
+    }
+
+    // MARK: - Menu Bar Summary & Actions
+
+    var menuBarHealthSeverity: MenuBarHealthSeverity {
+        if state.ready && !state.permissionGranted {
+            return .error
+        }
+        if state.settings?.paused == true || syncError != nil {
+            return .warning
+        }
+        return .healthy
+    }
+
+    var menuBarHealthVisibility: MenuBarHealthVisibility {
+        let hasObservedIPhone = (forwardingHealth?.macForwardedAlertCount ?? 0) > 0
+            || (forwardingHealth?.iosOnlyAlertCount ?? 0) > 0
+        return MenuBarHealthVisibility(
+            syncPaired: syncPaired,
+            hasSyncedBefore: lastSyncedAt != nil,
+            hasSyncError: syncError != nil,
+            hasObservedIPhoneForwarding: hasObservedIPhone,
+            agentAccessEnabled: agentAccessPolicy.enabled
+        )
+    }
+
+    var menuBarReadout: MenuBarReadout {
+        MenuBarReadout.resolve(
+            preferences: appearance.menuBarPreferences,
+            counts: menuBarCounts,
+            healthSeverity: menuBarHealthSeverity
+        )
+    }
+
+    func refreshMenuBarData() {
+        guard state.ready else { return }
+        if menuBarPopoverOpen {
+            refreshMenuBarSnapshot()
+        } else {
+            refreshMenuBarCounts()
+        }
+    }
+
+    func refreshMenuBarCounts() {
+        guard state.ready else { return }
+        worker.withStore({ store in
+            try store.menuBarCounts()
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            if case .success(let counts) = result {
+                self.menuBarCounts = counts
+            }
+        })
+    }
+
+    func refreshMenuBarSnapshot() {
+        guard state.ready else { return }
+        worker.withStore({ store in
+            try store.menuBarSnapshot(recentLimit: 8, topAppLimit: 4)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            if case .success(let snapshot) = result {
+                self.menuBarCounts = snapshot.counts
+                self.menuBarSnapshot = snapshot
+            }
+        })
+    }
+
+    func toggleMenuBarAlertRead(_ item: MenuBarAlertItem) {
+        let ids = item.observationIDs
+        let nextRead = !item.isRead
+        worker.withStore({ store in
+            try store.setRead(ids, read: nextRead)
+            return try store.menuBarSnapshot(recentLimit: 8, topAppLimit: 4)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            if case .success(let snapshot) = result {
+                self.menuBarCounts = snapshot.counts
+                self.menuBarSnapshot = snapshot
+                self.syncDataRevision += 1
+                self.triggerAutoSync(.localEdit)
+            }
+        })
+    }
+
+    func toggleMenuBarAlertFlag(_ item: MenuBarAlertItem) {
+        let ids = item.observationIDs
+        let nextFlag = !item.isFlagged
+        worker.withStore({ store in
+            try store.setFlag(ids, flagged: nextFlag)
+            return try store.menuBarSnapshot(recentLimit: 8, topAppLimit: 4)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            if case .success(let snapshot) = result {
+                self.menuBarCounts = snapshot.counts
+                self.menuBarSnapshot = snapshot
+                self.syncDataRevision += 1
+                self.triggerAutoSync(.localEdit)
+            }
+        })
+    }
+
+    func openFromMenuBar(_ link: MenuBarDeepLink) {
+        AppDelegate.shared?.closeMenuBarPopover()
+        AppDelegate.shared?.showAppCenter()
+        if case .appearanceStudio = link {
+            appearance.showingStudio = true
+        } else {
+            pendingDeepLink = link
+        }
     }
 }
 #endif

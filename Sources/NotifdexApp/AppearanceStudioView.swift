@@ -104,24 +104,101 @@ struct AppearanceStudioView: View {
 
             Rectangle().fill(tokens.hairline).frame(height: 0.5)
 
-            HStack(alignment: .firstTextBaseline) {
-                Text("Menu bar icon")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                HStack(spacing: 12) {
-                    ForEach(MenuBarIconStyle.allCases) { style in
-                        let active = appearance.menuBarIconStyle == style
-                        Button {
-                            appearance.menuBarIconStyle = style
-                        } label: {
-                            Text(style.title)
-                                .font(.system(size: 11.5, weight: active ? .medium : .regular))
-                                .foregroundStyle(active ? Color.primary : Color.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Color scheme")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    HStack(spacing: 12) {
+                        ForEach(AppColorSchemePreference.allCases) { pref in
+                            let active = appearance.colorSchemePreference == pref
+                            Button {
+                                appearance.colorSchemePreference = pref
+                            } label: {
+                                Text(pref.title)
+                                    .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
+
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Menu bar icon")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    HStack(spacing: 12) {
+                        ForEach(MenuBarIconStyle.allCases) { style in
+                            let active = appearance.menuBarIconStyle == style
+                            Button {
+                                appearance.menuBarIconStyle = style
+                            } label: {
+                                Text(style.title)
+                                    .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Menu bar readout")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    HStack(spacing: 12) {
+                        ForEach(MenuBarReadoutMode.allCases) { mode in
+                            let active = appearance.menuBarReadoutMode == mode
+                            Button {
+                                appearance.menuBarReadoutMode = mode
+                            } label: {
+                                Text(mode.title)
+                                    .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if appearance.menuBarReadoutMode == .count {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Count shows")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        HStack(spacing: 12) {
+                            ForEach(MenuBarCounterMetric.allCases) { metric in
+                                let active = appearance.menuBarCounterMetric == metric
+                                Button {
+                                    appearance.menuBarCounterMetric = metric
+                                } label: {
+                                    Text(metric.title)
+                                        .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                Toggle(isOn: $appearance.menuBarHidePreviews) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Hide previews in popover")
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                        Text("Masks snippets and menu bar count for screen sharing.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
             }
 
             Rectangle().fill(tokens.hairline).frame(height: 0.5)

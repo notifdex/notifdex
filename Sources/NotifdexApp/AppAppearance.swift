@@ -36,6 +36,10 @@ final class AppearanceSettings: ObservableObject {
         static let customBackdropBlur = "notifdexCustomBackdropBlur"
         static let customBackdropDim = "notifdexCustomBackdropDim"
         static let menuBarIconStyle = "notifdexMenuBarIconStyle"
+        static let menuBarReadoutMode = "notifdexMenuBarReadoutMode"
+        static let menuBarCounterMetric = "notifdexMenuBarCounterMetric"
+        static let colorSchemePreference = "notifdexColorSchemePreference"
+        static let menuBarHidePreviews = "notifdexMenuBarHidePreviews"
     }
 
     private let defaults: UserDefaults
@@ -50,6 +54,21 @@ final class AppearanceSettings: ObservableObject {
     }
     @Published var menuBarIconStyle: MenuBarIconStyle {
         didSet { defaults.set(menuBarIconStyle.rawValue, forKey: Keys.menuBarIconStyle) }
+    }
+    @Published var menuBarReadoutMode: MenuBarReadoutMode {
+        didSet { defaults.set(menuBarReadoutMode.rawValue, forKey: Keys.menuBarReadoutMode) }
+    }
+    @Published var menuBarCounterMetric: MenuBarCounterMetric {
+        didSet { defaults.set(menuBarCounterMetric.rawValue, forKey: Keys.menuBarCounterMetric) }
+    }
+    @Published var colorSchemePreference: AppColorSchemePreference {
+        didSet {
+            defaults.set(colorSchemePreference.rawValue, forKey: Keys.colorSchemePreference)
+            applyColorSchemePreference()
+        }
+    }
+    @Published var menuBarHidePreviews: Bool {
+        didSet { defaults.set(menuBarHidePreviews, forKey: Keys.menuBarHidePreviews) }
     }
     @Published var glassTintStrength: Double {
         didSet { defaults.set(glassTintStrength, forKey: Keys.glassTintStrength) }
@@ -84,11 +103,43 @@ final class AppearanceSettings: ObservableObject {
             self.menuBarIconStyle = .color
         }
 
+        let restoredMenuBar = MenuBarPreferences.restored(
+            readoutRaw: defaults.string(forKey: Keys.menuBarReadoutMode),
+            counterMetricRaw: defaults.string(forKey: Keys.menuBarCounterMetric),
+            colorSchemeRaw: defaults.string(forKey: Keys.colorSchemePreference),
+            hidePreviews: defaults.bool(forKey: Keys.menuBarHidePreviews)
+        )
+        self.menuBarReadoutMode = restoredMenuBar.readoutMode
+        self.menuBarCounterMetric = restoredMenuBar.counterMetric
+        self.colorSchemePreference = restoredMenuBar.colorScheme
+        self.menuBarHidePreviews = restoredMenuBar.hidePreviews
+
         self.glassTintStrength = defaults.object(forKey: Keys.glassTintStrength) as? Double ?? 0.22
         self.customBackdropBlur = defaults.object(forKey: Keys.customBackdropBlur) as? Double ?? 12.0
         self.customBackdropDim = defaults.object(forKey: Keys.customBackdropDim) as? Double ?? 0.36
 
+        applyColorSchemePreference()
         loadSavedBackdrop()
+    }
+
+    var menuBarPreferences: MenuBarPreferences {
+        MenuBarPreferences(
+            readoutMode: menuBarReadoutMode,
+            counterMetric: menuBarCounterMetric,
+            colorScheme: colorSchemePreference,
+            hidePreviews: menuBarHidePreviews
+        )
+    }
+
+    func applyColorSchemePreference() {
+        switch colorSchemePreference {
+        case .auto:
+            NSApp?.appearance = nil
+        case .light:
+            NSApp?.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            NSApp?.appearance = NSAppearance(named: .darkAqua)
+        }
     }
 
     var hasCustomBackdrop: Bool { customBackdropImage != nil }

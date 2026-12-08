@@ -19,6 +19,7 @@ func smokeTrace(_ message: String) {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var shared: AppDelegate?
     private var appCenterController: AppCenterWindowController?
+    private var menuBarController: MenuBarController?
 
     func showAppCenter() {
         NSApp.setActivationPolicy(.regular)
@@ -28,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         appCenterController = controller
         controller.showAppCenter()
+    }
+
+    func closeMenuBarPopover() {
+        menuBarController?.closePopover()
     }
 
     private func ensureCloseWindowShortcut() {
@@ -141,6 +146,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         smokeTrace("application did finish launching")
         NSApp.setActivationPolicy(.regular)
         AppIconCatalog.applyDockIcon()
+        AppModel.shared.appearance.applyColorSchemePreference()
+        menuBarController = MenuBarController(
+            model: AppModel.shared,
+            appearance: AppModel.shared.appearance
+        )
         ensureCloseWindowShortcut()
         ensureViewMenuShortcuts()
         ensureHelpMenuSupportLinks()
@@ -224,11 +234,8 @@ struct NotifdexApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra {
-            MenuContent(model: model)
-        } label: {
-            Image(nsImage: AppIconCatalog.menuBarImage(style: appearance.menuBarIconStyle))
-                .renderingMode(appearance.menuBarIconStyle == .monochrome ? .template : .original)
+        Settings {
+            EmptyView()
         }
     }
 
@@ -357,39 +364,6 @@ struct NotifdexLauncher {
         }
         smokeTrace("starting SwiftUI lifecycle")
         NotifdexApp.main()
-    }
-}
-
-@MainActor
-struct MenuContent: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        Text(model.state.status)
-        Text("\(model.state.total) saved observations")
-        Divider()
-        Button("App Center…") {
-            AppDelegate.shared?.showAppCenter()
-        }
-        Toggle("Pause collection", isOn: model.pauseBinding)
-            .disabled(!model.state.ready || model.saving)
-        Button("Recover retained notifications") { model.worker.recoverNow() }
-            .disabled(!model.recoveryEnabled)
-        if !model.state.permissionGranted {
-            Button("Grant Accessibility access…") { model.permission() }
-        }
-        Divider()
-        Menu("Community & Support") {
-            ForEach(NotifdexCommunityLinks.all) { item in
-                Button {
-                    NSWorkspace.shared.open(item.url)
-                } label: {
-                    Label(item.title, systemImage: item.systemImage)
-                }
-            }
-        }
-        Divider()
-        Button("Quit Notifdex") { NSApp.terminate(nil) }
     }
 }
 

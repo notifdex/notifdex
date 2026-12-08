@@ -47,6 +47,40 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         ThemeTokens(theme: appearanceConfig.colorTheme, dark: colorScheme == .dark)
     }
 
+    private func applyPendingDeepLink(_ link: MenuBarDeepLink?) {
+        guard let link else { return }
+        appModel.pendingDeepLink = nil
+        appModel.dismissUtilityModal()
+        switch link {
+        case .inbox(let unreadOnly, let appFilter):
+            model.mode = .inbox
+            model.app = appFilter
+            model.readFilter = unreadOnly ? .unread : .all
+            model.person = nil
+            model.search = ""
+        case .today:
+            model.mode = .today
+            model.app = nil
+            model.person = nil
+            model.search = ""
+        case .flagged:
+            model.mode = .flagged
+            model.app = nil
+            model.person = nil
+            model.search = ""
+        case .alert(let id):
+            model.mode = .inbox
+            model.app = nil
+            model.readFilter = .all
+            model.person = nil
+            model.search = ""
+            model.selectedIDs = [id]
+            model.inspectorPane.isDismissed = false
+        case .appearanceStudio:
+            appearance.showingStudio = true
+        }
+    }
+
     func handlePlatforms(including selectedPlatform: String? = nil) -> [String] {
         ContactSuggestions.availablePlatforms(
             configuredApps: appModel.state.settings?.apps ?? [],
@@ -175,6 +209,12 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         }
         .onChange(of: appModel.syncDataRevision) { _, _ in
             if ready { model.load(query: model.query) }
+        }
+        .onAppear {
+            applyPendingDeepLink(appModel.pendingDeepLink)
+        }
+        .onChange(of: appModel.pendingDeepLink) { _, link in
+            applyPendingDeepLink(link)
         }
         .onChange(of: model.selectedIDs) { _, newSelection in
             model.inspectorPane.noteSelectionChanged(newSelection)

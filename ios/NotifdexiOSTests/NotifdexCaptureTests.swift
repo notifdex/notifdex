@@ -1342,6 +1342,27 @@ final class NotifdexCaptureTests: XCTestCase {
         )
     }
 
+    func testCommunitySupportLinksMatchExpectedConstants() {
+        XCTAssertEqual(
+            NotifdexCommunityLinks.all.map(\.url.absoluteString),
+            [
+                "https://notifdex.com/slack",
+                "https://x.com/notifdex",
+                "mailto:support@notifdex.com",
+                "https://github.com/notifdex/notifdex/issues",
+            ]
+        )
+        XCTAssertEqual(
+            NotifdexCommunityLinks.all.map(\.systemImage),
+            [
+                "bubble.left.and.bubble.right",
+                "at",
+                "envelope",
+                "exclamationmark.bubble",
+            ]
+        )
+    }
+
     func testRemoveCustomAppAndResetCaptureDefaultsPreservesCapturedAlerts() throws {
         let dbURL = tempDir.appendingPathComponent("custom-app-reset.db")
         let store = try NotificationStore(databaseURL: dbURL)

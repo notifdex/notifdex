@@ -94,6 +94,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func ensureHelpMenuSupportLinks() {
+        guard let mainMenu = NSApp.mainMenu else { return }
+        let existingHelpMenu = mainMenu.items.first { $0.title == "Help" }?.submenu
+        let helpMenu = existingHelpMenu ?? NSMenu(title: "Help")
+
+        for link in NotifdexCommunityLinks.all {
+            let alreadyPresent = helpMenu.items.contains {
+                $0.action == #selector(openCommunitySupportLinkAction(_:))
+                    && ($0.representedObject as? URL) == link.url
+            }
+            guard !alreadyPresent else { continue }
+            let item = NSMenuItem(
+                title: link.title,
+                action: #selector(openCommunitySupportLinkAction(_:)),
+                keyEquivalent: ""
+            )
+            item.representedObject = link.url
+            item.target = self
+            helpMenu.addItem(item)
+        }
+
+        if existingHelpMenu == nil {
+            let helpMenuItem = NSMenuItem(title: "Help", action: nil, keyEquivalent: "")
+            helpMenuItem.submenu = helpMenu
+            mainMenu.addItem(helpMenuItem)
+            NSApp.helpMenu = helpMenu
+        }
+    }
+
+    @objc private func openCommunitySupportLinkAction(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     @objc private func toggleSidebarAction(_ sender: Any?) {
         AppModel.shared.toggleSidebar()
     }
@@ -109,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppIconCatalog.applyDockIcon()
         ensureCloseWindowShortcut()
         ensureViewMenuShortcuts()
+        ensureHelpMenuSupportLinks()
         if CommandLine.arguments.contains("--smoke-test") {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -342,6 +377,16 @@ struct MenuContent: View {
             .disabled(!model.recoveryEnabled)
         if !model.state.permissionGranted {
             Button("Grant Accessibility access…") { model.permission() }
+        }
+        Divider()
+        Menu("Community & Support") {
+            ForEach(NotifdexCommunityLinks.all) { item in
+                Button {
+                    NSWorkspace.shared.open(item.url)
+                } label: {
+                    Label(item.title, systemImage: item.systemImage)
+                }
+            }
         }
         Divider()
         Button("Quit Notifdex") { NSApp.terminate(nil) }

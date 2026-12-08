@@ -35,6 +35,7 @@ let package = Package(
                 "Sources/NotifdexCore/CaptureStore.swift",
                 "Sources/NotifdexCore/CaptureStoreSync.swift",
                 "Sources/NotifdexCore/CloudKitSyncTransport.swift",
+                "Sources/NotifdexCore/CommunitySupportLinks.swift",
                 "Sources/NotifdexCore/ContactSuggestions.swift",
                 "Sources/NotifdexCore/HybridSync.swift",
                 "Sources/NotifdexCore/Inbox.swift",

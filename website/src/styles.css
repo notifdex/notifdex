@@ -105,6 +105,16 @@ button:focus-visible {
   backdrop-filter: blur(20px) saturate(135%);
   -webkit-backdrop-filter: blur(20px) saturate(135%);
   border-bottom: 1px solid var(--hairline);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.site-header.is-hidden {
+  transform: translateY(calc(-100% - 2px));
+}
+
+.site-header.is-hidden:has(:focus-visible) {
+  transform: translateY(0);
 }
 
 .header-inner {
@@ -2995,7 +3005,7 @@ html[data-theme="dark"] .platform-ios {
   }
 
   [id] {
-    scroll-margin-top: 112px;
+    scroll-margin-top: 144px;
   }
 }
 
@@ -3031,6 +3041,7 @@ html[data-theme="dark"] .platform-ios {
   html {
     scroll-behavior: auto;
   }
+  .site-header,
   .action-primary,
   .action-subtle,
   .app-window,

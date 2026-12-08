@@ -167,6 +167,96 @@ public enum SyncLogicalKey {
         return set
     }()
 
+    /// Prefix length for canonical notification bodies. iOS APNs truncates long
+    /// notification bodies around ~250–256 characters (with or without `...`) while
+    /// native macOS desktop apps send 500–700+ characters. Using 160 normalized
+    /// characters survives iOS truncation and custom-emoji shortcode expansion while
+    /// keeping short and medium messages exact-matched.
+    private static let canonicalBodyPrefixLimit = 160
+
+    private static let discordCustomEmojiRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: ":(?=[A-Za-z0-9_~-]{2,32}:)[A-Za-z0-9_~-]*[A-Za-z][A-Za-z0-9_~-]*:"
+    )
+
+    private static func strippingInvisibleFormatScalars(_ value: String) -> String {
+        String(value.unicodeScalars.filter { !invisibleFormatScalars.contains($0) })
+    }
+
+    private static func collapsingWhitespace(_ value: String) -> String {
+        value
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// Canonicalizes Discord notification titles so native macOS Discord desktop
+    /// (`Sender (#channel, Category)`) and iOS APNs Discord (`Sender (#channel, Server)`)
+    /// collapse to the same key (`Sender (#channel)`), while preserving sender names
+    /// containing parentheses and leaving DMs and distinct channels untouched.
+    public static func canonicalDiscordTitle(_ rawTitle: String) -> String {
+        let cleaned = strippingInvisibleFormatScalars(rawTitle)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned.last == ")" else { return cleaned }
+
+        var depth = 0
+        var openIndex: String.Index?
+        var idx = cleaned.endIndex
+        while idx > cleaned.startIndex {
+            idx = cleaned.index(before: idx)
+            let ch = cleaned[idx]
+            if ch == ")" {
+                depth += 1
+            } else if ch == "(" {
+                depth -= 1
+                if depth == 0 {
+                    openIndex = idx
+                    break
+                }
+            }
+        }
+        guard let open = openIndex, open > cleaned.startIndex else { return cleaned }
+        let beforeOpen = cleaned[..<open]
+        guard beforeOpen.last?.isWhitespace == true else { return cleaned }
+
+        let innerStart = cleaned.index(after: open)
+        let innerEnd = cleaned.index(before: cleaned.endIndex)
+        guard innerStart < innerEnd else { return cleaned }
+        let inner = cleaned[innerStart..<innerEnd].trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard inner.hasPrefix("#") else { return cleaned }
+        let sender = beforeOpen.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sender.isEmpty else { return cleaned }
+
+        let channel: String
+        if let commaRange = inner.range(of: ",") {
+            channel = inner[..<commaRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            channel = inner
+        }
+        guard !channel.isEmpty else { return cleaned }
+        return "\(sender) (\(channel))"
+    }
+
+    /// Canonicalizes notification bodies across macOS and iOS by stripping invisible
+    /// Unicode bidi/format scalars, collapsing whitespace runs, and prefixing long
+    /// bodies (>160 normalized chars) so APNs-truncated iOS alerts match full native
+    /// macOS alerts. For Discord, also normalizes `U+FFFC` and `:Shortcode:` custom emojis.
+    public static func canonicalBody(_ rawBody: String, canonicalApp: String = "") -> String {
+        var text = strippingInvisibleFormatScalars(rawBody)
+        if canonicalApp == "discord" {
+            text = text.replacingOccurrences(of: "\u{FFFC}", with: " ")
+            if let regex = discordCustomEmojiRegex {
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+            }
+        }
+        let collapsed = collapsingWhitespace(text)
+        if collapsed.count <= canonicalBodyPrefixLimit {
+            return collapsed
+        }
+        return String(collapsed.prefix(canonicalBodyPrefixLimit))
+    }
+
     /// Canonicalizes phone-number titles (e.g. `+15555550192`, `+1 (555) 555-0192`,
     /// `(555) 555-0192`, and Unicode bidi/NBSP-wrapped variants) while leaving
     /// non-phone display names and short codes unchanged.
@@ -217,12 +307,20 @@ public enum SyncLogicalKey {
 
     public static func make(appLabel: String, title: String, subtitle: String, body: String) -> String {
         let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
-        let app = appLabel.trimmingCharacters(in: trimSet).lowercased()
+        let rawApp = appLabel.trimmingCharacters(in: trimSet).lowercased()
+        let app = rawApp == "twitter" ? "x" : rawApp
+
+        let resolvedTitle = app == "discord"
+            ? canonicalDiscordTitle(title)
+            : canonicalTitle(strippingInvisibleFormatScalars(title))
+        let resolvedSubtitle = collapsingWhitespace(strippingInvisibleFormatScalars(subtitle))
+        let resolvedBody = canonicalBody(body, canonicalApp: app)
+
         let canonical = [
-            app == "twitter" ? "x" : app,
-            canonicalTitle(title),
-            subtitle.trimmingCharacters(in: trimSet),
-            body.trimmingCharacters(in: trimSet)
+            app,
+            resolvedTitle,
+            resolvedSubtitle,
+            resolvedBody
         ].joined(separator: "\u{001F}")
 
         #if canImport(CryptoKit)

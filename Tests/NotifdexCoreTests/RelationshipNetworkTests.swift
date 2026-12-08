@@ -310,4 +310,37 @@ final class RelationshipNetworkTests: XCTestCase {
         XCTAssertEqual(node.interactionCount, 1, "Mac + iPhone twin of the same Messages alert should count once")
         XCTAssertEqual(node.totalInteractionCount, 1)
     }
+
+    func testRelationshipNetworkCountsDualCapturedDiscordTwinsOnce() throws {
+        let now: Double = 1_760_000_000
+        let runID = try store.startRun(at: now - 60)
+        let personID = try store.createPerson(name: "Sam Dev")
+
+        let macID = try recordObservation(
+            runID: runID,
+            eventID: "mac-discord-1",
+            app: "Discord",
+            title: "\u{2068}sam_dev\u{2069} (\u{2068}#releases\u{2069}, \u{2068}NEWS CATEGORY\u{2069})",
+            body: "# Release 4.2 is live today\u{FFFC} \n**Highlights include faster incremental builds, lower memory overhead across workspaces, and improved diagnostics for distributed teams shipping daily updates across macOS and iOS.**",
+            at: now - 25,
+            sourceID: "mac-mini:notificationcenter"
+        )
+        let iosID = try recordObservation(
+            runID: runID,
+            eventID: "ios-discord-1",
+            app: "Discord",
+            title: "\u{2068}sam_dev\u{2069} (\u{2068}#releases\u{2069}, \u{2068}Acme Developer Guild\u{2069})",
+            body: "# Release 4.2 is live today\u{2068}:LaunchArrow:\u{2069} \n**Highlights include faster incremental builds, lower memory overhead across workspaces, and improved diagnostics for distributed teams shipping daily updates across macOS and...",
+            at: now - 2,
+            sourceID: "iphone-17:ios_shortcuts"
+        )
+        try store.link(macID, to: personID)
+        try store.link(iosID, to: personID)
+
+        let snapshot = try store.relationshipNetworkSnapshot(window: .thirtyDays, now: now)
+        let node = try XCTUnwrap(snapshot.nodes.first { $0.personID == personID })
+        XCTAssertEqual(node.interactionCount, 1, "Native Mac + iPhone twin of the same Discord alert should count once")
+        XCTAssertEqual(node.totalInteractionCount, 1)
+        XCTAssertEqual(node.appCounts["Discord"], 1)
+    }
 }

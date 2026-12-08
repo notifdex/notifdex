@@ -946,6 +946,183 @@ final class HybridSyncTests: XCTestCase {
         let afterFlag = try macStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
         XCTAssertEqual(afterFlag.filter(\.isFlagged).count, 2, "Flagging one phone-format twin must propagate to its cross-device twin")
     }
+
+    // MARK: - Cross-Device Native macOS + iOS Discord Collapsing (#225)
+
+    func testSyncLogicalKeyCanonicalizesNativeMacAndIOSDiscordVariants() {
+        // 1. Server channel: macOS puts Category name while iOS puts Server name,
+        //    macOS renders custom emoji as U+FFFC while iOS renders :Shortcode:,
+        //    and iOS truncates long bodies at ~250 chars with "..." while macOS keeps 500+ chars.
+        let macAnnouncement = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "\u{2068}sam_dev\u{2069} (\u{2068}#releases\u{2069}, \u{2068}NEWS CATEGORY\u{2069})",
+            subtitle: "",
+            body: "# Release 4.2 is live today\u{FFFC} \n**Highlights include faster incremental builds, lower memory overhead across workspaces, and improved diagnostics for distributed teams shipping daily updates across macOS and iOS.**\n\nFull changelog and migration notes are posted in the docs portal."
+        )
+        let iosAnnouncement = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "\u{2068}sam_dev\u{2069} (\u{2068}#releases\u{2069}, \u{2068}Acme Developer Guild\u{2069})",
+            subtitle: "",
+            body: "# Release 4.2 is live today\u{2068}:LaunchArrow:\u{2069} \n**Highlights include faster incremental builds, lower memory overhead across workspaces, and improved diagnostics for distributed teams shipping daily updates across macOS and..."
+        )
+        XCTAssertEqual(
+            macAnnouncement,
+            iosAnnouncement,
+            "Native macOS Discord and iOS Discord channel messages with category/server, custom emoji, and truncation differences must produce the same logical key"
+        )
+
+        // 2. Reaction / long message where iOS hard-truncates at ~255 chars with no ellipsis.
+        let macReaction = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "\u{2068}Taylor R\u{2069} (\u{2068}#contributors\u{2069}, \u{2068}OpenTools\u{2069})",
+            subtitle: "",
+            body: "Reacted \u{2068}\u{1F440}\u{2069} to you \"\u{2068}Sharing a quick prototype for cross-device notification indexing that handles local storage, deterministic sync convergence, and relationship timelines without needing cloud credentials or external webhooks (https://example.com/threads/9876543210?ref=abcdef123456). Would love feedback!"
+        )
+        let iosReaction = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "\u{2068}Taylor R\u{2069} (\u{2068}#contributors\u{2069}, \u{2068}OpenTools\u{2069})",
+            subtitle: "",
+            body: "Reacted \u{2068}\u{1F440}\u{2069} to you \"\u{2068}Sharing a quick prototype for cross-device notification indexing that handles local storage, deterministic sync convergence, and relationship timelines without needing cloud credentials or external webhooks (https://example.com/thre"
+        )
+        XCTAssertEqual(macReaction, iosReaction, "Hard-truncated iOS Discord body must match full macOS Discord body")
+
+        // 3. Sender display name containing parentheses must preserve the sender name and strip only the trailing channel context.
+        let macParenSender = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "\u{2068}Jordan Lee (Design)\u{2069} (\u{2068}#showcase\u{2069}, \u{2068}Community Channels\u{2069})",
+            subtitle: "",
+            body: "Post this in \u{2068}#showcase\u{2069} !"
+        )
+        let iosParenSender = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "\u{2068}Jordan Lee (Design)\u{2069} (\u{2068}#showcase\u{2069}, \u{2068}Design Guild\u{2069})",
+            subtitle: "",
+            body: "Post this in #showcase !"
+        )
+        XCTAssertEqual(macParenSender, iosParenSender)
+
+        // 4. Distinct channels, senders, and short messages must NEVER collide.
+        let otherChannel = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "Jordan Lee (Design) (#general, Design Guild)",
+            subtitle: "",
+            body: "Post this in #showcase !"
+        )
+        let otherSender = SyncLogicalKey.make(
+            appLabel: "Discord",
+            title: "Morgan Kim (#showcase, Design Guild)",
+            subtitle: "",
+            body: "Post this in #showcase !"
+        )
+        let shortA = SyncLogicalKey.make(appLabel: "Discord", title: "Casey", subtitle: "", body: "Wait")
+        let shortB = SyncLogicalKey.make(appLabel: "Discord", title: "Casey", subtitle: "", body: "Wait...")
+        let nonDiscordA = SyncLogicalKey.make(appLabel: "Slack", title: "sam_dev (#releases, Category A)", subtitle: "", body: "Shipped")
+        let nonDiscordB = SyncLogicalKey.make(appLabel: "Slack", title: "sam_dev (#releases, Server B)", subtitle: "", body: "Shipped")
+
+        XCTAssertNotEqual(macParenSender, otherChannel, "Different Discord channels must never collide")
+        XCTAssertNotEqual(macParenSender, otherSender, "Different Discord senders must never collide")
+        XCTAssertNotEqual(shortA, shortB, "Distinct short Discord messages must never collide")
+        XCTAssertNotEqual(nonDiscordA, nonDiscordB, "Discord title canonicalization must not alter non-Discord apps")
+
+        // 5. General cross-platform body truncation + interior bidi/whitespace normalization applies to all apps.
+        let slackMacLong = SyncLogicalKey.make(
+            appLabel: "Slack",
+            title: "\u{2068}Alex Rivera\u{2069}",
+            subtitle: "#eng-releases",
+            body: "Deploying build 2026.12 to production in 15 minutes.\nPlease hold non-urgent merges until smoke checks pass across all three regions, database migrations complete cleanly, and the rollback dashboard turns green across primary and standby clusters. Ping #oncall if anything looks unusual."
+        )
+        let slackIOSLong = SyncLogicalKey.make(
+            appLabel: "Slack",
+            title: "Alex Rivera",
+            subtitle: "#eng-releases",
+            body: "Deploying build 2026.12 to production in 15 minutes. Please hold non-urgent merges until smoke checks pass across all three regions, database migrations complete cleanly, and the rollback dashboard turns green across primary and standby clusters..."
+        )
+        XCTAssertEqual(slackMacLong, slackIOSLong, "General APNs truncation and interior bidi/whitespace normalization must collapse non-Discord apps too")
+    }
+
+    func testHybridCollapseUnifiesNativeMacAndIOSDiscordAndPropagatesTriage() async throws {
+        let macStore = try makeStore(named: "mac-discord")
+        let iosStore = try makeStore(named: "ios-discord")
+        let transport = InMemorySyncTransport()
+
+        let macID = "mac-mini"
+        let iosID = "iphone-17"
+        try macStore.pairDevice(deviceID: macID, displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: iosID, displayName: "iPhone", platform: .iphone, at: 100)
+
+        // Native macOS Discord desktop notification (origin: .unknown, category in title, U+FFFC emoji, long body).
+        let runID = try macStore.startRun(at: 190)
+        try macStore.record(
+            Observation(
+                sourceID: "mac-mini:notificationcenter",
+                sourceEventID: "mac-discord-1",
+                capturedAt: 500,
+                description: "Discord, sam_dev (#releases, NEWS CATEGORY), Release 4.2",
+                title: "\u{2068}sam_dev\u{2069} (\u{2068}#releases\u{2069}, \u{2068}NEWS CATEGORY\u{2069})",
+                subtitle: "",
+                body: "# Release 4.2 is live today\u{FFFC} \n**Highlights include faster incremental builds, lower memory overhead across workspaces, and improved diagnostics for distributed teams shipping daily updates across macOS and iOS.**\n\nFull changelog is live.",
+                explicitOrigin: .unknown,
+                explicitAppLabel: "Discord"
+            ),
+            runID: runID
+        )
+
+        // iOS Shortcuts Discord notification (origin: .iphone, server in title, :Shortcode: emoji, truncated body, 23s later).
+        _ = try iosStore.recordDirectObservation(
+            sourceID: "\(iosID):ios_shortcuts",
+            originDeviceID: iosID,
+            appLabel: "Discord",
+            title: "\u{2068}sam_dev\u{2069} (\u{2068}#releases\u{2069}, \u{2068}Acme Developer Guild\u{2069})",
+            subtitle: "",
+            body: "# Release 4.2 is live today\u{2068}:LaunchArrow:\u{2069} \n**Highlights include faster incremental builds, lower memory overhead across workspaces, and improved diagnostics for distributed teams shipping daily updates across macOS and...",
+            capturedAt: 523
+        )
+
+        let iosCoord = HybridSyncCoordinator(store: iosStore, transport: transport)
+        let macCoord = HybridSyncCoordinator(store: macStore, transport: transport)
+        _ = try await iosCoord.syncNow(localDeviceID: iosID, at: 525)
+        _ = try await macCoord.syncNow(localDeviceID: macID, at: 530)
+
+        let entries = try macStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(entries.count, 2, "Both raw Mac and iPhone Discord rows must be preserved in SQLite")
+
+        // Simulate pre-upgrade stale logical_keys stored in sync_observation_links.
+        var provenance = try macStore.provenanceByObservationID()
+        for entry in entries {
+            if let existing = provenance[entry.id] {
+                provenance[entry.id] = ObservationProvenance(
+                    observationID: existing.observationID,
+                    syncUUID: existing.syncUUID,
+                    sourceID: existing.sourceID,
+                    origin: existing.origin,
+                    channel: existing.channel,
+                    originDeviceID: existing.originDeviceID,
+                    logicalKey: "stale-discord-key-\(entry.id)",
+                    workflowVersion: existing.workflowVersion,
+                    updatedAt: existing.updatedAt
+                )
+            }
+        }
+
+        let collapsed = HybridInboxProjection.collapse(entries, provenanceByID: provenance)
+        XCTAssertEqual(collapsed.count, 1, "Native Mac + iPhone Discord twins must collapse into 1 item")
+        XCTAssertEqual(collapsed[0].observationIDs.count, 2)
+        XCTAssertTrue(collapsed[0].provenanceBadges.contains("Mac"))
+        XCTAssertTrue(collapsed[0].provenanceBadges.contains("iPhone"))
+
+        // Triage mutations (read, flag, save, follow-up) must propagate across both native Mac & iOS Discord twins.
+        let primaryID = collapsed[0].primary.id
+        try macStore.setRead(primaryID, read: true)
+        try macStore.setFlag(primaryID, flagged: true)
+        try macStore.setSaved(primaryID, saved: true)
+        try macStore.schedule(primaryID, dueAt: 1000)
+
+        let afterTriage = try macStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(afterTriage.filter(\.isRead).count, 2, "setRead must propagate across Discord twins")
+        XCTAssertEqual(afterTriage.filter(\.isFlagged).count, 2, "setFlag must propagate across Discord twins")
+        XCTAssertEqual(afterTriage.filter(\.saved).count, 2, "setSaved must propagate across Discord twins")
+        XCTAssertEqual(afterTriage.filter { $0.dueAt == 1000 }.count, 2, "schedule follow-up must propagate across Discord twins")
+    }
 }
 
 private actor FaultInjectingSyncTransport: SyncTransport {

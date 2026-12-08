@@ -1,0 +1,1028 @@
+#if os(macOS)
+import AppKit
+import SwiftUI
+import NotifdexCore
+import NotifdexMac
+
+struct NoteDraft: Identifiable {
+    let id = UUID()
+    let personID: String?
+    let personName: String?
+    let noteID: String?
+}
+
+struct FolderDraft: Identifiable {
+    let id = UUID()
+    let folderID: String?
+}
+
+enum NoteCollection: String, CaseIterable, Identifiable {
+    case mine = "My Notes"
+    case people = "People Notes"
+
+    var id: Self { self }
+}
+
+enum NoteFolderFilter: Hashable {
+    case all
+    case unfiled
+    case folder(String)
+
+    func includes(_ folderID: String?) -> Bool {
+        switch self {
+        case .all: true
+        case .unfiled: folderID == nil
+        case .folder(let id): folderID == id
+        }
+    }
+
+    var folderID: String? {
+        if case .folder(let id) = self { return id }
+        return nil
+    }
+}
+
+struct TemplateRemoval {
+    let personID: String
+    let definition: RelationshipTemplate
+}
+
+enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
+    case inbox = "Inbox"
+    case today = "Today"
+    case people = "People"
+    case notes = "Notes"
+    case docs = "Docs"
+    case flagged = "Flagged"
+    case saved = "Saved"
+    case hidden = "Hidden"
+
+    var id: String { rawValue }
+    var hasTriageControls: Bool { self == .inbox || self == .flagged }
+    var isLibrary: Bool { self == .notes || self == .docs }
+
+    var symbol: String {
+        switch self {
+        case .inbox: "tray"
+        case .today: "calendar"
+        case .people: "person.2"
+        case .notes: "note.text"
+        case .docs: "doc.text"
+        case .flagged: "flag"
+        case .saved: "bookmark"
+        case .hidden: "eye.slash"
+        }
+    }
+}
+
+struct HideRulePreview: Identifiable {
+    let id = UUID()
+    let matches: [InboxRuleMatch]
+    let count: Int
+
+    init(match: InboxRuleMatch, count: Int) {
+        self.matches = [match]
+        self.count = count
+    }
+
+    init(matches: [InboxRuleMatch], count: Int) {
+        self.matches = matches
+        self.count = count
+    }
+}
+
+enum InboxHide: Equatable {
+    case alert(Int64)
+    case alerts([Int64])
+    case rule(InboxRuleMatch)
+    case rules([InboxRuleMatch])
+
+    var message: String {
+        switch self {
+        case .alert: return "Alert hidden."
+        case .alerts(let ids): return ids.count == 1 ? "Alert hidden." : "\(ids.count) alerts hidden."
+        case .rule: return "Matching alerts hidden."
+        case .rules(let matches):
+            return matches.count == 1 ? "Matching alerts hidden." : "Matching alerts hidden (\(matches.count) rules)."
+        }
+    }
+
+    func apply(to store: CaptureStore) throws {
+        switch self {
+        case .alert(let id): try store.hideAlert(id)
+        case .alerts(let ids): try store.hideAlerts(ids)
+        case .rule(let match):
+            guard try store.addHideRule(match) else {
+                throw StoreError(description: "That hide rule already exists.")
+            }
+        case .rules(let matches):
+            _ = try store.addHideRules(matches)
+        }
+    }
+
+    func remove(from store: CaptureStore) throws {
+        switch self {
+        case .alert(let id): try store.restoreAlert(id)
+        case .alerts(let ids): try store.restoreAlerts(ids)
+        case .rule(let match): try store.removeHideRule(match)
+        case .rules(let matches): try store.removeHideRules(matches)
+        }
+    }
+}
+
+@MainActor
+final class WorkflowModel: ObservableObject {
+    @Published var mode: WorkflowMode = .inbox
+    @Published var app: String?
+    @Published var search = ""
+    @Published var inboxPresentation = InboxPresentation()
+    @Published var readFilter: InboxQuery.ReadFilter = .all
+    @Published var captureOrder: InboxQuery.Order = .newestFirst
+    @Published var person: String?
+    @Published var workspaceID: String?
+    @Published var showingNewWorkspace = false
+    @Published var workspaceName = ""
+    @Published var selectedIDs: Set<Int64> = []
+    @Published var inspectorPane = InspectorPaneState()
+    @Published var inboxDetailWidth: CGFloat?
+    @Published var hoveredMode: WorkflowMode?
+    @Published var hoveredUtilityModal: UtilityModalKind?
+    @Published var hoveredAppSection: String?
+    @Published var hoveringDivider = false
+    @Published var draggingDivider = false
+    @Published var name = ""
+    @Published var identityApp = "Messages"
+    @Published var identifier = ""
+    @Published var due = Date()
+    @Published var matchPreview: PersonMatchPreview?
+    @Published var hideRulePreview: HideRulePreview?
+    @Published var noteDraft: NoteDraft?
+    @Published var noteTitle = ""
+    @Published var noteBody = ""
+    @Published var noteFolderID: String?
+    @Published var noteCollection: NoteCollection = .mine
+    @Published var notebookFolder: NoteFolderFilter = .all
+    @Published var notebookPersonID: String?
+    @Published var folderDraft: FolderDraft?
+    @Published var folderName = ""
+    @Published var confirmingFolderDeletion = false
+    @Published private(set) var noteFolders: [NoteFolder] = []
+    @Published private(set) var personalNotes: [PersonalNote] = []
+    @Published private(set) var notebookPeopleNotes: [PersonNote] = []
+    @Published private var loadedNotebookPersonID: String?
+    @Published var confirmingNoteDeletion = false
+    @Published var templateRemoval: TemplateRemoval?
+    @Published private(set) var notes: [PersonNote] = []
+    @Published private(set) var templateAssignment: RelationshipTemplateAssignment?
+    @Published private(set) var matchRules: [PersonMatchRule] = []
+    @Published private(set) var limit = 50
+    @Published private(set) var entries: [InboxEntry] = []
+    @Published private(set) var provenanceBadgesByID: [Int64: [String]] = [:]
+    @Published private(set) var rules: [InboxFilter] = []
+    @Published private(set) var lastHide: InboxHide?
+    @Published private(set) var loadedQuery: InboxQuery?
+    @Published private var loadedAlert: InboxEntry?
+    @Published private(set) var people: [PersonRecord] = []
+    @Published private(set) var allIdentities: [String: [PersonIdentity]] = [:]
+    @Published private(set) var inlineMatchPreview: PersonMatchPreview?
+    @Published private(set) var workspaces: [WorkspaceRecord] = []
+    @Published private(set) var personWorkspaceIDs: Set<String> = []
+    @Published private var workspacePeople: [PersonRecord] = []
+    @Published private(set) var cardID: String?
+    @Published private(set) var identities: [PersonIdentity] = []
+    @Published private(set) var timeline: [InboxEntry] = []
+    @Published private(set) var busy = false
+    @Published private(set) var error: String?
+    @Published private(set) var sheetError: String?
+    @Published private(set) var popoverError: String?
+
+    enum WorkspaceChecklistTarget: Equatable {
+        case newPersonDraft
+        case contactPopover(String)
+        case personCard(String)
+    }
+
+    // Contact UX popover & inline edit state
+    @Published var showingNewPersonPopover = false
+    @Published var showingPeopleNewPersonPopover = false
+    @Published var showingExistingPersonPopover = false
+    @Published var showingContactCardPopover = false
+    @Published var showingPeopleSwitcherPopover = false
+    @Published var newPersonLinkingAlertID: Int64?
+    @Published var newPersonWorkspaceIDs: Set<String> = []
+    @Published var openWorkspaceChecklist: WorkspaceChecklistTarget?
+    @Published var showingInlineNewWorkspace = false
+    @Published var inlineWorkspaceName = ""
+    @Published var inlineWorkspaceError: String?
+    @Published var newPersonPlatform = "Messages"
+    @Published var newPersonHandle = ""
+    @Published var newPersonRememberMatch = false
+    @Published var personSearchQuery = ""
+    @Published var showingAddHandleInline = false
+    @Published var addHandleCreateMatchRule = false
+    @Published var inlineMatchAlsoSaveHandle = true
+    @Published var renamingPersonID: String?
+    @Published var renamePersonDraft = ""
+    @Published var personToDelete: PersonRecord?
+    @Published var dismissedSuggestionAlertIDs: Set<Int64> = []
+    @Published var dismissedRuleBannerAlertIDs: Set<Int64> = []
+    @Published var dismissedHandleBannerAlertIDs: Set<Int64> = []
+
+    // Relationship Network & People Map state (#117)
+    @Published var peopleDisplayMode: PeopleDisplayMode = .list
+    @Published var relationshipWindow: RelationshipActivityWindow = .thirtyDays
+    @Published var mapActivityFilter: PeopleMapActivityFilter = .all
+    @Published var mapCategoryFilter: String?
+    @Published private(set) var relationshipSnapshot: RelationshipNetworkSnapshot?
+    @Published var mapZoom: CGFloat = 1.0
+    @Published var mapOffset: CGSize = .zero
+    @Published var mapDragStartOffset: CGSize = .zero
+    @Published var hoveredMapPersonID: String?
+    @Published var relationshipCategoryDraft = ""
+
+    private let worker: CaptureWorker
+    private let onLocalChange: (() -> Void)?
+    private var generation = 0
+
+    init(worker: CaptureWorker, onLocalChange: (() -> Void)? = nil) {
+        self.worker = worker
+        self.onLocalChange = onLocalChange
+    }
+
+    var scope: InboxQuery.Scope {
+        switch mode {
+        case .inbox, .saved: return .inbox(app: app, saved: mode == .saved)
+        case .flagged: return .flagged(app: app)
+        case .hidden: return .hidden(app: app)
+        case .people: return .person(person ?? "")
+        case .today: return .followUps
+        case .notes, .docs: return .person("")
+        }
+    }
+
+    var query: InboxQuery {
+        InboxQuery(scope: scope, search: search, limit: limit + 1,
+                   readFilter: mode.hasTriageControls ? readFilter : .all,
+                   order: mode.hasTriageControls ? captureOrder : .newestFirst,
+                   workspaceID: mode == .people ? workspaceID : nil)
+    }
+
+    private var isCurrentQuery: Bool {
+        guard var previous = loadedQuery else { return false }
+        previous.limit = query.limit
+        return previous == query
+    }
+
+    var visibleEntries: [InboxEntry] { isCurrentQuery ? entries : [] }
+
+    var visiblePeople: [PersonRecord] {
+        guard let workspaceID else { return people }
+        return loadedQuery?.workspaceID == workspaceID ? workspacePeople : []
+    }
+
+    var selected: Int64? {
+        get { InboxSelectionState.autoMarkReadID(for: selectedIDs) }
+        set { selectedIDs = newValue.map { [$0] } ?? [] }
+    }
+
+    var isMultiSelecting: Bool { selectedIDs.count > 1 }
+
+    var selectedEntries: [InboxEntry] {
+        InboxSelectionState.resolveTargets(ids: selectedIDs, visibleEntries: visibleEntries)
+    }
+
+    var selectedBulkSummary: InboxBulkActionSummary {
+        InboxBulkActionSummary(entries: selectedEntries)
+    }
+
+    func clearSelection() {
+        selectedIDs.removeAll()
+    }
+
+    func dismissInspector() {
+        let nextSelection = inspectorPane.dismiss(
+            isPeopleMode: mode == .people,
+            currentSelection: selectedIDs
+        )
+        if selectedIDs != nextSelection {
+            selectedIDs = nextSelection
+        }
+    }
+
+    func toggleInspector() {
+        guard !mode.isLibrary else { return }
+        let visibleIDs = visibleEntries.prefix(limit).map(\.id)
+        let nextSelection = inspectorPane.toggle(
+            isPeopleMode: mode == .people,
+            currentSelection: selectedIDs,
+            visibleIDs: visibleIDs
+        )
+        if selectedIDs != nextSelection {
+            selectedIDs = nextSelection
+        }
+    }
+
+    func selectAllVisible() {
+        selectedIDs = Set(visibleEntries.prefix(limit).map(\.id))
+    }
+
+    var alert: InboxEntry? {
+        guard isCurrentQuery, let single = selected else { return nil }
+        return entries.first { $0.id == single } ?? (loadedAlert?.id == single ? loadedAlert : nil)
+    }
+
+    func load(query: InboxQuery) {
+        guard self.query == query else { return }
+        generation += 1
+        let request = generation
+        guard mode != .docs else { return }
+        if mode == .notes {
+            loadNotebook(request: request)
+            return
+        }
+        let mode = self.mode
+        let selected = selected
+        let person = person
+        let isPeople = mode == .people
+        let keepsOpenDetail = mode.hasTriageControls
+        let relationshipWindow = self.relationshipWindow
+        worker.withStore({ store in
+            let collapsed = try store.collapsedInbox(query)
+            let entries = collapsed.map(\.primary)
+            let badgesByID = Dictionary(uniqueKeysWithValues: collapsed.map { ($0.primary.id, $0.provenanceBadges) })
+            var alert = entries.first { $0.id == selected }
+                ?? collapsed.first { item in selected.map { item.observationIDs.contains($0) } ?? false }?.primary
+            if alert == nil, keepsOpenDetail, let selected {
+                alert = try store.selectedInboxEntry(selected, in: query)
+            }
+            let allPeople = try store.people()
+            let allIdentities = try store.allIdentitiesByPerson()
+            let scopedPeople = try query.workspaceID.map { try store.people(in: $0) } ?? allPeople
+            let visiblePerson = scopedPeople.first { $0.id == person }?.id
+            let card = isPeople ? visiblePerson : alert?.personID
+            let timeline = try (isPeople ? nil : card).map {
+                try store.collapsedInbox(InboxQuery(scope: .person($0), limit: 12)).map(\.primary)
+            } ?? []
+            let identities = try card.map { try store.identities(for: $0) } ?? []
+            let matches = try card.map { try store.personMatchRules(for: $0) } ?? []
+            let notes = try card.map { try store.personNotes(for: $0) } ?? []
+            let assignment = try (isPeople ? card : nil).flatMap { try store.templateAssignment(for: $0) }
+            let membership = try card.map { try store.workspaceIDs(for: $0) } ?? []
+            let inlineMatch: PersonMatchPreview? = {
+                guard let alert, alert.personID != nil, alert.personRuleID == nil else { return nil }
+                return try? store.previewPersonMatch(for: alert.id)
+            }()
+            let workspaceState = (options: try store.workspaces(), people: scopedPeople, memberships: membership)
+            let snapshot = isPeople ? try store.relationshipNetworkSnapshot(window: relationshipWindow) : nil
+            let contactExtras = (allIdentities: allIdentities, inlineMatch: inlineMatch, badgesByID: badgesByID, snapshot: snapshot)
+            return (entries, allPeople, card, identities, timeline, try store.inboxFilters(),
+                    matches, notes, alert, assignment, workspaceState, contactExtras)
+        }, completion: { [weak self] result in
+            guard let self, self.generation == request, self.mode == mode, self.query == query,
+                  self.selected == selected else { return }
+            switch result {
+            case .success(let value):
+                self.loadedQuery = query
+                self.entries = value.0
+                self.provenanceBadgesByID = value.11.badgesByID
+                self.people = value.1
+                self.cardID = value.2
+                self.identities = value.3
+                self.timeline = value.4
+                self.rules = value.5
+                self.matchRules = value.6
+                self.notes = value.7
+                self.loadedAlert = value.8
+                self.templateAssignment = value.9
+                self.workspaces = value.10.options
+                self.workspacePeople = value.10.people
+                self.personWorkspaceIDs = value.10.memberships
+                self.allIdentities = value.11.allIdentities
+                self.inlineMatchPreview = value.11.inlineMatch
+                if let snapshot = value.11.snapshot {
+                    self.relationshipSnapshot = snapshot
+                    if let card = value.2,
+                       let node = snapshot.nodes.first(where: { $0.personID == card }) {
+                        self.relationshipCategoryDraft = node.category
+                    } else if value.2 == nil {
+                        self.relationshipCategoryDraft = ""
+                    }
+                }
+                if isPeople, person != nil, value.2 == nil { self.person = nil }
+                if isPeople, query.workspaceID != nil, selected != nil, value.8 == nil { self.selected = nil }
+                if keepsOpenDetail, selected != nil, value.8 == nil { self.selected = nil }
+                if self.selectedIDs.count > 1 {
+                    let liveIDs = Set(value.0.map(\.id))
+                    let pruned = self.selectedIDs.intersection(liveIDs)
+                    if pruned != self.selectedIDs { self.selectedIDs = pruned }
+                }
+            case .failure(let error): self.error = String(describing: error)
+            }
+        })
+    }
+
+    func toggleAppSection(_ app: String) {
+        inboxPresentation.toggle(app)
+        clearSelectionIfCollapsed()
+    }
+
+    func clearSelectionIfCollapsed() {
+        guard mode.hasTriageControls else { return }
+        if let app = alert?.app, !inboxPresentation.isExpanded(app) {
+            selected = nil
+            return
+        }
+        let pruned = InboxSelectionState.pruningCollapsed(
+            selection: selectedIDs,
+            entries: entries,
+            presentation: inboxPresentation
+        )
+        if pruned != selectedIDs { selectedIDs = pruned }
+    }
+
+    func loadMore() { limit = min(1000, limit + 50) }
+
+    func edit(
+        _ operation: @escaping (CaptureStore) throws -> Void,
+        inSheet: Bool = false,
+        inPopover: Bool = false,
+        then: (() -> Void)? = nil
+    ) {
+        guard !busy else { return }
+        busy = true
+        if inSheet { sheetError = nil }
+        else if inPopover { popoverError = nil }
+        else { error = nil }
+        worker.withStore(operation) { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success:
+                if inSheet { self.sheetError = nil }
+                if inPopover { self.popoverError = nil }
+                then?()
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error):
+                if inSheet { self.sheetError = String(describing: error) }
+                else if inPopover { self.popoverError = String(describing: error) }
+                else { self.error = String(describing: error) }
+            }
+        }
+    }
+
+    func applyFounderOutreach(to person: String) {
+        edit({ store in
+            let definition = try store.installTemplate(RelationshipTemplate.bundledFounderOutreach())
+            try store.applyTemplate(definition, to: person)
+        }, then: { [weak self] in
+            guard let self, self.mode == .people, self.person == person else { return }
+            self.selected = nil
+        })
+    }
+
+    func removeTemplate(_ removal: TemplateRemoval) {
+        edit { try $0.removeTemplate(removal.definition, from: removal.personID) }
+    }
+
+    var displayedNotebookPeopleNotes: [PersonNote] {
+        loadedNotebookPersonID == notebookPersonID ? notebookPeopleNotes : []
+    }
+
+    private func loadNotebook(request: Int) {
+        let personID = notebookPersonID
+        worker.withStore({ store in
+            let notes = try personID.map { try store.personNotes(for: $0) } ?? []
+            return (try store.noteFolders(), try store.personalNotes(), try store.people(), notes)
+        }, completion: { [weak self] result in
+            guard let self, self.generation == request, self.mode == .notes,
+                  self.notebookPersonID == personID else { return }
+            switch result {
+            case .success(let snapshot):
+                self.noteFolders = snapshot.0
+                self.personalNotes = snapshot.1
+                self.people = snapshot.2
+                self.notebookPeopleNotes = snapshot.3.sorted {
+                    if $0.updatedAt == $1.updatedAt { return $0.id < $1.id }
+                    return $0.updatedAt > $1.updatedAt
+                }
+                self.loadedNotebookPersonID = personID
+                if let folderID = self.notebookFolder.folderID,
+                   !snapshot.0.contains(where: { $0.id == folderID }) {
+                    self.notebookFolder = .unfiled
+                }
+            case .failure(let error):
+                self.error = String(describing: error)
+            }
+        })
+    }
+
+    func openNote(personID: String, name: String, note: PersonNote? = nil) {
+        openNoteEditor(
+            NoteDraft(personID: personID, personName: name, noteID: note?.id),
+            title: note?.title ?? "", body: note?.body ?? "", folderID: nil
+        )
+    }
+
+    func openPersonalNote(_ note: PersonalNote? = nil) {
+        openNoteEditor(
+            NoteDraft(personID: nil, personName: nil, noteID: note?.id),
+            title: note?.title ?? "", body: note?.body ?? "",
+            folderID: note == nil ? notebookFolder.folderID : note?.folderID
+        )
+    }
+
+    private func openNoteEditor(_ draft: NoteDraft, title: String, body: String, folderID: String?) {
+        sheetError = nil
+        noteTitle = title
+        noteBody = body
+        noteFolderID = folderID
+        confirmingNoteDeletion = false
+        noteDraft = draft
+    }
+
+    func saveNote(_ draft: NoteDraft) {
+        let title = noteTitle
+        let body = noteBody
+        let folderID = noteFolderID
+        let time = Date().timeIntervalSince1970
+        edit({ store in
+            if let personID = draft.personID {
+                if let id = draft.noteID {
+                    try store.updatePersonNote(id, person: personID, title: title, body: body, at: time)
+                } else {
+                    try store.addPersonNote(person: personID, title: title, body: body, at: time)
+                }
+            } else {
+                try store.savePersonalNote(draft.noteID, folderID: folderID, title: title, body: body, at: time)
+            }
+        }, inSheet: true, then: { [weak self] in self?.noteDraft = nil })
+    }
+
+    func deleteNote(_ draft: NoteDraft) {
+        guard let id = draft.noteID else { return }
+        edit({ store in
+            if let personID = draft.personID {
+                try store.deletePersonNote(id, person: personID)
+            } else {
+                try store.deletePersonalNote(id)
+            }
+        }, inSheet: true, then: { [weak self] in self?.noteDraft = nil })
+    }
+
+    func openFolderEditor(_ folder: NoteFolder? = nil) {
+        sheetError = nil
+        folderName = folder?.name ?? ""
+        confirmingFolderDeletion = false
+        folderDraft = FolderDraft(folderID: folder?.id)
+    }
+
+    func saveFolder(_ draft: FolderDraft) {
+        let folderName = folderName
+        edit({ store in
+            try store.saveNoteFolder(draft.folderID, name: folderName)
+        }, inSheet: true, then: { [weak self] in self?.folderDraft = nil })
+    }
+
+    func deleteFolder(_ draft: FolderDraft) {
+        guard let id = draft.folderID else { return }
+        edit({ try $0.deleteNoteFolder(id) }, inSheet: true, then: { [weak self] in
+            self?.notebookFolder = .unfiled
+            self?.folderDraft = nil
+        })
+    }
+
+    func markOpened(_ alert: InboxEntry) {
+        guard !alert.isRead else { return }
+        worker.withStore({ try $0.setRead(alert.id, read: true) }) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error): self.error = String(describing: error)
+            }
+        }
+    }
+
+    func open(_ alert: InboxEntry) {
+        let workspace = NSWorkspace.shared
+        if let bundleID = InboxDestination.bundleIdentifier(for: alert.app),
+           let appURL = workspace.urlForApplication(withBundleIdentifier: bundleID) {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            let appName = alert.app
+            workspace.openApplication(at: appURL, configuration: configuration) { [weak self] _, openError in
+                if openError != nil {
+                    onAppMainLoop {
+                        self?.error = "Could not open \(appName)."
+                    }
+                }
+            }
+            return
+        }
+        if let url = InboxDestination.nativeURL(for: alert.app),
+           workspace.urlForApplication(toOpen: url) != nil, workspace.open(url) { return }
+        if let url = InboxDestination.webURL(for: alert.app), workspace.open(url) { return }
+        error = "Could not open \(alert.app)."
+    }
+
+    func hide(_ action: InboxHide) {
+        edit({ try action.apply(to: $0) }) { [weak self] in self?.lastHide = action }
+    }
+
+    func restore(_ action: InboxHide) {
+        edit({ try action.remove(from: $0) }) { [weak self] in
+            guard self?.lastHide == action else { return }
+            self?.lastHide = nil
+        }
+    }
+
+    func setRead(_ ids: [Int64], read: Bool) {
+        guard !ids.isEmpty else { return }
+        edit { try $0.setRead(ids, read: read) }
+    }
+
+    func setFlag(_ ids: [Int64], flagged: Bool) {
+        guard !ids.isEmpty else { return }
+        edit { try $0.setFlag(ids, flagged: flagged) }
+    }
+
+    func setSaved(_ ids: [Int64], saved: Bool) {
+        guard !ids.isEmpty else { return }
+        edit { try $0.setSaved(ids, saved: saved) }
+    }
+
+    func hideAlerts(_ ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        let action: InboxHide = ids.count == 1 ? .alert(ids[0]) : .alerts(ids)
+        edit({ try action.apply(to: $0) }) { [weak self] in
+            self?.lastHide = action
+            self?.selectedIDs.subtract(ids)
+        }
+    }
+
+    func restoreAlerts(_ ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        let action: InboxHide = ids.count == 1 ? .alert(ids[0]) : .alerts(ids)
+        edit({ try action.remove(from: $0) }) { [weak self] in
+            if self?.lastHide == action { self?.lastHide = nil }
+            self?.selectedIDs.subtract(ids)
+        }
+    }
+
+    func reviewHideRule(_ match: InboxRuleMatch) {
+        reviewHideRules([match])
+    }
+
+    func reviewHideRules(_ matches: [InboxRuleMatch]) {
+        guard !busy, !matches.isEmpty else { return }
+        busy = true
+        error = nil
+        worker.withStore({ try $0.previewHideRules(matches) }) { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let count): self.hideRulePreview = HideRulePreview(matches: matches, count: count)
+            case .failure(let error): self.error = String(describing: error)
+            }
+        }
+    }
+
+    func applyHideRules(_ matches: [InboxRuleMatch]) {
+        guard !matches.isEmpty else { return }
+        if matches.count == 1 {
+            hide(.rule(matches[0]))
+            return
+        }
+        var added: [InboxRuleMatch] = []
+        edit({ store in
+            added = try store.addHideRules(matches)
+        }) { [weak self] in
+            guard !added.isEmpty else { return }
+            self?.lastHide = added.count == 1 ? .rule(added[0]) : .rules(added)
+            self?.clearSelection()
+        }
+    }
+
+    func reviewMatch(for alert: InboxEntry) {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        worker.withStore({ try $0.previewPersonMatch(for: alert.id) }) { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            guard self.alert?.id == alert.id else { return }
+            switch result {
+            case .success(let preview): self.matchPreview = preview
+            case .failure(let error): self.error = String(describing: error)
+            }
+        }
+    }
+
+    func confirmMatch(_ preview: PersonMatchPreview, includeExisting: Bool, alsoSaveHandle: Bool = false) {
+        matchPreview = nil
+        edit({ try $0.confirmPersonMatch(preview, includeExisting: includeExisting, alsoSaveHandle: alsoSaveHandle) }) { [weak self] in
+            if alsoSaveHandle {
+                self?.dismissedHandleBannerAlertIDs.insert(preview.observationID)
+            }
+        }
+    }
+
+    func openWorkspaceEditor() {
+        sheetError = nil
+        workspaceName = ""
+        showingNewWorkspace = true
+    }
+
+    func createWorkspace() {
+        let name = workspaceName
+        edit({ store in _ = try store.createWorkspace(name: name) }, inSheet: true) { [weak self] in
+            self?.showingNewWorkspace = false
+        }
+    }
+
+    func resetLimit() { limit = 50 }
+
+    func createPerson(linking id: Int64?) {
+        let name = name
+        let workspace = mode == .people ? workspaceID : nil
+        edit({ store in _ = try store.createPerson(name: name, linking: id, workspace: workspace) }) { [weak self] in
+            self?.name = ""
+        }
+    }
+
+    func isWorkspaceChecklistOpen(for target: WorkspaceChecklistTarget) -> Bool {
+        openWorkspaceChecklist == target
+    }
+
+    func toggleWorkspaceChecklist(_ target: WorkspaceChecklistTarget) {
+        if openWorkspaceChecklist == target {
+            closeWorkspaceChecklist()
+        } else {
+            openWorkspaceChecklist = target
+            showingInlineNewWorkspace = false
+            inlineWorkspaceName = ""
+            inlineWorkspaceError = nil
+        }
+    }
+
+    func closeWorkspaceChecklist() {
+        openWorkspaceChecklist = nil
+        showingInlineNewWorkspace = false
+        inlineWorkspaceName = ""
+        inlineWorkspaceError = nil
+    }
+
+    func startInlineNewWorkspace() {
+        showingInlineNewWorkspace = true
+        inlineWorkspaceName = ""
+        inlineWorkspaceError = nil
+    }
+
+    func cancelInlineNewWorkspace() {
+        showingInlineNewWorkspace = false
+        inlineWorkspaceName = ""
+        inlineWorkspaceError = nil
+    }
+
+    func createInlineWorkspace(for target: WorkspaceChecklistTarget) {
+        guard !busy else { return }
+        let name = inlineWorkspaceName
+        busy = true
+        inlineWorkspaceError = nil
+        worker.withStore({ store -> String in
+            let createdID = try store.createWorkspace(name: name)
+            switch target {
+            case .newPersonDraft:
+                break
+            case .contactPopover(let personID), .personCard(let personID):
+                try store.setWorkspaceMembership(person: personID, workspace: createdID, isMember: true)
+            }
+            return createdID
+        }) { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let createdID):
+                if case .newPersonDraft = target {
+                    self.newPersonWorkspaceIDs.insert(createdID)
+                }
+                self.showingInlineNewWorkspace = false
+                self.inlineWorkspaceName = ""
+                self.inlineWorkspaceError = nil
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error):
+                self.inlineWorkspaceError = String(describing: error)
+            }
+        }
+    }
+
+    func closeContactPopovers() {
+        showingNewPersonPopover = false
+        showingPeopleNewPersonPopover = false
+        showingExistingPersonPopover = false
+        showingContactCardPopover = false
+        showingPeopleSwitcherPopover = false
+        closeWorkspaceChecklist()
+        popoverError = nil
+    }
+
+    func cancelNewPersonPopover() {
+        name = ""
+        newPersonHandle = ""
+        newPersonWorkspaceIDs = []
+        newPersonRememberMatch = false
+        newPersonLinkingAlertID = nil
+        closeContactPopovers()
+    }
+
+    func openNewPersonPopover(for alert: InboxEntry?, inPeopleBar: Bool = false) {
+        closeContactPopovers()
+        if let alert {
+            newPersonLinkingAlertID = alert.id
+            newPersonPlatform = ContactSuggestions.defaultPlatform(for: alert.app)
+            let trimmedTitle = alert.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ContactSuggestions.looksLikeIdentifier(trimmedTitle) {
+                name = ""
+                newPersonHandle = trimmedTitle
+            } else {
+                name = trimmedTitle
+                newPersonHandle = ""
+            }
+            newPersonWorkspaceIDs = ContactWorkspaceSelection.initialDraftSelection(
+                activePeopleWorkspaceID: workspaceID,
+                isPeopleMode: false
+            )
+            newPersonRememberMatch = alert.app != "Unknown app" && !trimmedTitle.isEmpty
+        } else {
+            newPersonLinkingAlertID = nil
+            name = ""
+            newPersonPlatform = "Messages"
+            newPersonHandle = ""
+            newPersonWorkspaceIDs = ContactWorkspaceSelection.initialDraftSelection(
+                activePeopleWorkspaceID: workspaceID,
+                isPeopleMode: mode == .people
+            )
+            newPersonRememberMatch = false
+        }
+        if inPeopleBar {
+            showingPeopleNewPersonPopover = true
+        } else {
+            showingNewPersonPopover = true
+        }
+    }
+
+    func openExistingPersonPopover(prefillQuery: String = "") {
+        closeContactPopovers()
+        personSearchQuery = prefillQuery
+        showingExistingPersonPopover = true
+    }
+
+    func openContactCardPopover(for alert: InboxEntry) {
+        closeContactPopovers()
+        identityApp = ContactSuggestions.defaultPlatform(for: alert.app)
+        identifier = ""
+        showingAddHandleInline = false
+        addHandleCreateMatchRule = false
+        renamingPersonID = nil
+        showingContactCardPopover = true
+    }
+
+    func openPeopleSwitcherPopover() {
+        closeContactPopovers()
+        personSearchQuery = ""
+        showingPeopleSwitcherPopover = true
+    }
+
+    func submitNewPersonPopover() {
+        let trimmedName = name
+        let linkingID = newPersonLinkingAlertID
+        let workspaces = newPersonWorkspaceIDs
+        let platform = newPersonPlatform
+        let handle = newPersonHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remember = newPersonRememberMatch
+        let isPeopleMode = mode == .people
+        var createdPersonID: String?
+        edit({ store in
+            createdPersonID = try store.createPerson(
+                name: trimmedName,
+                linking: linkingID,
+                workspaces: workspaces,
+                identity: handle.isEmpty ? nil : (platform: platform, identifier: handle),
+                rememberMatch: remember
+            )
+        }, inPopover: true) { [weak self] in
+            guard let self else { return }
+            self.name = ""
+            self.newPersonHandle = ""
+            self.newPersonWorkspaceIDs = []
+            self.closeContactPopovers()
+            if isPeopleMode, let createdPersonID {
+                self.person = createdPersonID
+                self.selected = nil
+            }
+        }
+    }
+
+    func quickCreatePerson(named personName: String, linking alert: InboxEntry) {
+        let trimmedTitle = alert.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let identity: (platform: String, identifier: String)? = ContactSuggestions.looksLikeIdentifier(trimmedTitle)
+            ? (platform: ContactSuggestions.defaultPlatform(for: alert.app), identifier: trimmedTitle)
+            : nil
+        edit({ store in
+            _ = try store.createPerson(
+                name: personName,
+                linking: alert.id,
+                identity: identity,
+                rememberMatch: false
+            )
+        }, inPopover: true) { [weak self] in
+            self?.closeContactPopovers()
+        }
+    }
+
+    func linkAlert(_ alertID: Int64, to personID: String?) {
+        edit({ try $0.link(alertID, to: personID) }) { [weak self] in
+            self?.closeContactPopovers()
+        }
+    }
+
+    func saveObservedHandle(for alert: InboxEntry, personID: String) {
+        let platform = ContactSuggestions.defaultPlatform(for: alert.app)
+        let handle = alert.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        edit({ try $0.addIdentity(person: personID, platform: platform, identifier: handle) }) { [weak self] in
+            self?.dismissedHandleBannerAlertIDs.insert(alert.id)
+        }
+    }
+
+    func startRename(personID: String, currentName: String) {
+        renamingPersonID = personID
+        renamePersonDraft = currentName
+        popoverError = nil
+    }
+
+    func cancelRename() {
+        renamingPersonID = nil
+        renamePersonDraft = ""
+    }
+
+    func commitRename() {
+        guard let personID = renamingPersonID else { return }
+        let updatedName = renamePersonDraft
+        let inPopover = showingContactCardPopover
+        edit({ try $0.renamePerson(personID, to: updatedName) }, inPopover: inPopover) { [weak self] in
+            self?.renamingPersonID = nil
+            self?.renamePersonDraft = ""
+        }
+    }
+
+    func confirmDeletePerson(_ record: PersonRecord) {
+        edit({ try $0.deletePerson(record.id) }) { [weak self] in
+            guard let self else { return }
+            if self.person == record.id {
+                self.person = nil
+                self.selected = nil
+            }
+            self.personToDelete = nil
+            self.closeContactPopovers()
+        }
+    }
+
+    func jumpToPerson(_ id: String) {
+        closeContactPopovers()
+        workspaceID = nil
+        person = id
+        selected = nil
+        mode = .people
+    }
+
+    func addIdentity(to person: String, collapseAfter: Bool = false, createMatchRule: Bool = false) {
+        let platform = identityApp
+        let identifier = identifier
+        let inPopover = showingContactCardPopover
+        edit(
+            { try $0.addIdentity(person: person, platform: platform, identifier: identifier, createMatchRule: createMatchRule) },
+            inPopover: inPopover
+        ) { [weak self] in
+            self?.identifier = ""
+            self?.addHandleCreateMatchRule = false
+            if collapseAfter { self?.showingAddHandleInline = false }
+        }
+    }
+
+    func saveHandleFromRule(_ rule: PersonMatchRule, personID: String, inPopover: Bool = false) {
+        let platform = ContactSuggestions.defaultPlatform(for: rule.app)
+        let handle = rule.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        edit({ try $0.addIdentity(person: personID, platform: platform, identifier: handle) }, inPopover: inPopover)
+    }
+
+    func createRuleFromIdentity(_ identity: PersonIdentity, personID: String, inPopover: Bool = false) {
+        edit(
+            { try $0.addPersonMatchRule(person: personID, app: identity.platform, title: identity.identifier, includeExisting: false) },
+            inPopover: inPopover
+        )
+    }
+}
+#endif

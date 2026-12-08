@@ -20,7 +20,10 @@ class MacOSOnboardingContractTests(unittest.TestCase):
         ):
             self.assertIn(required, view_source)
 
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        workflow = "\n".join(
+            (ROOT / "Sources" / "NotifdexApp" / name).read_text(encoding="utf-8")
+            for name in ("WorkflowView.swift", "InboxListView.swift")
+        )
         self.assertIn("OnboardingChecklistView(appModel: appModel, model: model, tokens: themeTokens)", workflow)
         self.assertIn("appModel.reopenOnboarding()", workflow)
 
@@ -28,7 +31,7 @@ class MacOSOnboardingContractTests(unittest.TestCase):
         self.assertIn("Show setup checklist", guide)
 
     def test_accessibility_permission_uses_prompt_once_policy(self):
-        app_source = (ROOT / "Sources" / "NotifdexApp" / "NotifdexApp.swift").read_text(encoding="utf-8")
+        app_source = (ROOT / "Sources" / "NotifdexApp" / "AppModel.swift").read_text(encoding="utf-8")
         self.assertIn("accessibilityPromptPolicy.nextAction(", app_source)
         self.assertIn("if action.shouldTriggerSystemPrompt", app_source)
 

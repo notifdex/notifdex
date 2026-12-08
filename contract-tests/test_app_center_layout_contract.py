@@ -3,19 +3,41 @@ from pathlib import Path
 
 
 APP_DIR = Path(__file__).resolve().parents[1] / "Sources" / "NotifdexApp"
+WORKFLOW_FILES = (
+    "WorkflowView.swift",
+    "InboxModel.swift",
+    "InboxListView.swift",
+    "AlertDetailView.swift",
+    "PeopleSectionView.swift",
+    "NotesSectionView.swift",
+)
+APP_ENTRY_FILES = (
+    "NotifdexApp.swift",
+    "AppModel.swift",
+    "AppsModalView.swift",
+    "RecoveryModalView.swift",
+)
+
+
+def _read_workflow() -> str:
+    return "\n".join((APP_DIR / name).read_text(encoding="utf-8") for name in WORKFLOW_FILES)
+
+
+def _read_app() -> str:
+    return "\n".join((APP_DIR / name).read_text(encoding="utf-8") for name in APP_ENTRY_FILES)
 
 
 class AppCenterLayoutContractTests(unittest.TestCase):
     def test_sidebar_and_compact_picker_share_the_workflow_mode(self):
-        source = (APP_DIR / "WorkflowView.swift").read_text()
+        source = _read_workflow()
         self.assertIn("ForEach(WorkflowMode.allCases)", source)
         self.assertIn("model.mode = mode", source)
         self.assertIn('Picker("View", selection: $model.mode)', source)
         self.assertIn('Menu("Sort & group")', source)
 
     def test_apps_and_recovery_are_compact_glassmorphic_modals(self):
-        app_source = (APP_DIR / "NotifdexApp.swift").read_text()
-        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        app_source = _read_app()
+        workflow = _read_workflow()
         appearance = (APP_DIR / "AppAppearance.swift").read_text()
         onboarding = (APP_DIR / "OnboardingChecklistView.swift").read_text()
         overlay_path = APP_DIR / "UtilityModalOverlay.swift"
@@ -145,7 +167,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertGreater(len(visited), 40)
 
     def test_inspector_uses_model_selection_and_keeps_people_overview(self):
-        source = (APP_DIR / "WorkflowView.swift").read_text()
+        source = _read_workflow()
         self.assertIn("model.mode == .people || model.selected != nil", source)
         self.assertIn("if showsInspector", source)
         self.assertIn('Label("Back to alerts", systemImage: "chevron.left")', source)
@@ -153,7 +175,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("keepsOpenDetail, let selected", source)
 
     def test_app_center_uses_native_window_sizing(self):
-        source = (APP_DIR / "NotifdexApp.swift").read_text()
+        source = _read_app()
         controller_path = APP_DIR / "AppCenterWindowController.swift"
         self.assertTrue(controller_path.is_file(), "Expected dedicated native AppKit AppCenterWindowController.swift")
         controller = controller_path.read_text()
@@ -169,7 +191,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("WindowPlacementGeometry", controller)
 
     def test_inbox_detail_defaults_to_the_available_maximum_and_can_resize(self):
-        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        workflow = _read_workflow()
         self.assertIn("min(640, geometry.size.width - minimumFeedWidth - dividerWidth)", workflow)
         self.assertIn("inboxDetailWidth ?? maximumWidth", workflow)
         self.assertIn("inboxDetailWidth = clamped(startWidth - value.translation.width)", workflow)
@@ -182,7 +204,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         appearance = (APP_DIR / "AppAppearance.swift").read_text()
         core = (Path(__file__).resolve().parents[1] / "Sources" / "NotifdexCore" / "AppearancePreferences.swift").read_text()
         studio = (APP_DIR / "AppearanceStudioView.swift").read_text()
-        app_source = (APP_DIR / "NotifdexApp.swift").read_text()
+        app_source = _read_app()
         self.assertIn("surfaceMode: AppSurfaceMode = .clearGlass", core)
         self.assertIn("NSVisualEffectView", appearance)
         self.assertIn("blendingMode: .behindWindow", appearance)
@@ -208,7 +230,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("tokens: ThemeTokens", appearance)
 
     def test_global_controls_and_banners_remain_reachable(self):
-        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        workflow = _read_workflow()
         studio = (APP_DIR / "AppearanceStudioView.swift").read_text()
         self.assertIn('Label("Show data folder"', studio)
         self.assertIn(".popover(isPresented: $appModel.showingCollectionStatus", workflow)
@@ -221,7 +243,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         icons_dir = Path(__file__).resolve().parents[1] / "Resources" / "Icons"
         self.assertTrue((icons_dir / "AppIcon.png").is_file(), "Missing bundled AppIcon.png")
         studio = (APP_DIR / "AppearanceStudioView.swift").read_text()
-        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        workflow = _read_workflow()
         controller_path = APP_DIR / "AppCenterWindowController.swift"
         self.assertTrue(controller_path.is_file(), "Expected dedicated native AppKit AppCenterWindowController.swift")
         controller = controller_path.read_text()
@@ -275,7 +297,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
 
     def test_open_in_messages_uses_bundle_id_and_can_open_guard(self):
         inbox_core = (Path(__file__).resolve().parents[1] / "Sources" / "NotifdexCore" / "Inbox.swift").read_text()
-        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        workflow = _read_workflow()
         self.assertIn('case "Messages": "com.apple.MobileSMS"', inbox_core)
         self.assertIn("static func canOpen(", inbox_core)
         self.assertIn("if InboxDestination.canOpen(alert.app)", workflow)
@@ -287,7 +309,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         smoke_app = (root / "tools" / "smoke-app.sh").read_text()
         render_cask = (root / "tools" / "render-homebrew-cask.sh").read_text()
         controller = (APP_DIR / "AppCenterWindowController.swift").read_text()
-        app_source = (APP_DIR / "NotifdexApp.swift").read_text()
+        app_source = _read_app()
         window_drag_tla = (root / "spec" / "WindowDrag.tla").read_text()
 
         # Issue #91: standard macOS app launch (no LSUIElement accessory hide) and stays in Dock after close.
@@ -305,7 +327,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("App Center", render_cask)
 
     def test_inbox_app_group_headers_use_full_row_disclosure_button(self):
-        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        workflow = _read_workflow()
         self.assertIn("appSectionHeader(app: app, section: section)", workflow)
         self.assertIn("struct AppGroupDisclosureButtonStyle: ButtonStyle", workflow)
         self.assertIn(".frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)", workflow)
@@ -317,9 +339,9 @@ class AppCenterLayoutContractTests(unittest.TestCase):
 
     def test_sidebar_collapse_and_inspector_dismiss_controls_are_wired(self):
         root = Path(__file__).resolve().parents[1]
-        app_source = (APP_DIR / "NotifdexApp.swift").read_text()
+        app_source = _read_app()
         controller = (APP_DIR / "AppCenterWindowController.swift").read_text()
-        workflow = (APP_DIR / "WorkflowView.swift").read_text()
+        workflow = _read_workflow()
         chrome_core = (root / "Sources" / "NotifdexCore" / "WindowChromeLayout.swift").read_text()
         tla_text = (root / "spec" / "WindowChrome.tla").read_text()
 

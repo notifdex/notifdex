@@ -411,9 +411,12 @@ final class WorkflowModel: ObservableObject {
                 if isPeople, person != nil, value.2 == nil { self.person = nil }
                 if isPeople, query.workspaceID != nil, selected != nil, value.8 == nil { self.selected = nil }
                 if keepsOpenDetail, selected != nil, value.8 == nil { self.selected = nil }
-                if self.selectedIDs.count > 1 {
+                if (!keepsOpenDetail && !self.selectedIDs.isEmpty) || self.selectedIDs.count > 1 {
                     let liveIDs = Set(value.0.map(\.id))
-                    let pruned = self.selectedIDs.intersection(liveIDs)
+                    let pruned = InboxSelectionState.pruningUnavailable(
+                        selection: self.selectedIDs,
+                        visibleIDs: liveIDs
+                    )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
                 }
             case .failure(let error): self.error = String(describing: error)
@@ -651,6 +654,28 @@ final class WorkflowModel: ObservableObject {
     func setSaved(_ ids: [Int64], saved: Bool) {
         guard !ids.isEmpty else { return }
         edit { try $0.setSaved(ids, saved: saved) }
+    }
+
+    func completeFollowUps(_ ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        edit({ try $0.complete(ids) }) { [weak self] in
+            guard let self else { return }
+            if self.mode == .today {
+                self.selectedIDs.subtract(ids)
+            }
+        }
+    }
+
+    func scheduleFollowUps(_ ids: [Int64], dueAt: Double) {
+        guard !ids.isEmpty else { return }
+        edit { try $0.schedule(ids, dueAt: dueAt) }
+    }
+
+    func snoozeFollowUps(_ ids: [Int64], preset: FollowUpSnoozePreset, now: Date = .now) {
+        guard !ids.isEmpty else { return }
+        let targetDue = preset.targetDueAt(from: now)
+        due = Date(timeIntervalSince1970: targetDue)
+        scheduleFollowUps(ids, dueAt: targetDue)
     }
 
     func hideAlerts(_ ids: [Int64]) {

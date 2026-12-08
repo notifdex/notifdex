@@ -1,5 +1,31 @@
 import Foundation
 
+/// Standard snooze / reschedule presets for open follow-ups.
+public enum FollowUpSnoozePreset: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case tomorrow
+    case nextWeek
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .tomorrow: "Tomorrow"
+        case .nextWeek: "Next Week"
+        }
+    }
+
+    /// Computes the target due timestamp (9:00 AM local time, 1 or 7 days from today).
+    public func targetDueAt(from now: Date = .now, calendar: Calendar = .current) -> Double {
+        let days = self == .tomorrow ? 1 : 7
+        let startOfToday = calendar.startOfDay(for: now)
+        if let nextDay = calendar.date(byAdding: .day, value: days, to: startOfToday),
+           let nineAM = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: nextDay) {
+            return nineAM.timeIntervalSince1970
+        }
+        return now.addingTimeInterval(Double(days) * 86_400).timeIntervalSince1970
+    }
+}
+
 /// Summarizes the aggregate state and available bulk actions for a set of
 /// targeted inbox alerts (either the active multi-selection or a single
 /// right-clicked unselected item).
@@ -12,6 +38,7 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
     public let savedCount: Int
     public let unsavedCount: Int
     public let individuallyHiddenIDs: [Int64]
+    public let openFollowUpIDs: [Int64]
     public let titleHideRules: [InboxRuleMatch]
     public let bodyHideRules: [InboxRuleMatch]
 
@@ -30,6 +57,7 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
         var saved = 0
         var unsaved = 0
         var hiddenIDs: [Int64] = []
+        var followUpIDs: [Int64] = []
         var seenTitleRules = Set<InboxRuleMatch>()
         var titleRules: [InboxRuleMatch] = []
         var seenBodyRules = Set<InboxRuleMatch>()
@@ -39,6 +67,7 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
             if entry.isFlagged { flagged += 1 } else { unflagged += 1 }
             if entry.saved { saved += 1 } else { unsaved += 1 }
             if entry.individuallyHidden { hiddenIDs.append(entry.id) }
+            if entry.dueAt != nil, !entry.done { followUpIDs.append(entry.id) }
             if entry.app != "Unknown app" {
                 if !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let rule = InboxRuleMatch(app: entry.app, field: .title, text: entry.title)
@@ -57,6 +86,7 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
         self.savedCount = saved
         self.unsavedCount = unsaved
         self.individuallyHiddenIDs = hiddenIDs
+        self.openFollowUpIDs = followUpIDs
         self.titleHideRules = titleRules
         self.bodyHideRules = bodyRules
     }
@@ -65,6 +95,7 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
     public var isEmpty: Bool { ids.isEmpty }
     public var isSingle: Bool { count == 1 }
     public var isMultiple: Bool { count > 1 }
+    public var openFollowUpCount: Int { openFollowUpIDs.count }
 
     public var canMarkRead: Bool { unreadCount > 0 }
     public var canMarkUnread: Bool { readCount > 0 }
@@ -73,6 +104,8 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
     public var canSave: Bool { unsavedCount > 0 }
     public var canUnsave: Bool { savedCount > 0 }
     public var canRestore: Bool { !individuallyHiddenIDs.isEmpty }
+    public var canMarkDone: Bool { !openFollowUpIDs.isEmpty }
+    public var canSnooze: Bool { !openFollowUpIDs.isEmpty }
     public var canHideByTitle: Bool { !titleHideRules.isEmpty }
     public var canHideByBody: Bool { !bodyHideRules.isEmpty }
 
@@ -121,6 +154,18 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
         return restoreCount == 1 ? "Restore Alert" : "Restore \(restoreCount) Alerts"
     }
 
+    public var markDoneTitle: String {
+        openFollowUpCount == 1 ? "Mark Done" : "Mark \(openFollowUpCount) Done"
+    }
+
+    public var snoozeTitle: String {
+        openFollowUpCount == 1 ? "Snooze" : "Snooze \(openFollowUpCount) Follow-ups"
+    }
+
+    public var rescheduleTitle: String {
+        openFollowUpCount == 1 ? "Reschedule" : "Reschedule \(openFollowUpCount) Follow-ups"
+    }
+
     /// Smart target state for compact single-button toggles (e.g., floating bar):
     /// applies the state when any selected item lacks it, otherwise removes it.
     public var bulkReadTarget: Bool { unreadCount > 0 }
@@ -166,6 +211,16 @@ public enum InboxSelectionState {
             presentation.isExpanded(entry.app) ? nil : entry.id
         })
         return selection.subtracting(collapsedIDs)
+    }
+
+    /// Removes selected alert IDs that are no longer present in the visible list
+    /// (for example, follow-ups that left Today after being marked done or snoozed).
+    public static func pruningUnavailable(
+        selection: Set<Int64>,
+        visibleIDs: Set<Int64>
+    ) -> Set<Int64> {
+        guard !selection.isEmpty else { return selection }
+        return selection.intersection(visibleIDs)
     }
 
     /// Resolves a set of targeted IDs against visible entries in list display order.

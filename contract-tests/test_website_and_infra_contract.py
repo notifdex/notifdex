@@ -73,6 +73,10 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn("scroll-margin-top:", styles_css)
         self.assertIn('html[data-theme="dark"]', styles_css)
         self.assertIn('id="theme-toggle"', index_html)
+        community_copy_rule = re.search(r"\.community-strip-copy\s*\{([^}]*)\}", styles_css)
+        self.assertIsNotNone(community_copy_rule, "styles.css missing .community-strip-copy rule")
+        self.assertIn("flex:", community_copy_rule.group(1))
+        self.assertIn("min-width: 0;", community_copy_rule.group(1))
 
         headers = (src_dir / "_headers").read_text(encoding="utf-8")
         self.assertIn("https://notifdex.pages.dev/*", headers)

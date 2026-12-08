@@ -3,6 +3,8 @@ import SwiftUI
 import UIKit
 
 struct InboxView: View {
+    private static let topAnchorID = "inbox-top-anchor"
+
     @ObservedObject var viewModel: AppViewModel
     var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
@@ -12,187 +14,146 @@ struct InboxView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                scopePicker
-                if !viewModel.availableAppsInInbox.isEmpty {
-                    filterBar
-                }
-                if let lastHide = viewModel.lastHideAction {
-                    HStack(spacing: 10) {
-                        Image(systemName: "eye.slash")
-                            .foregroundStyle(.secondary)
-                        Text(lastHide.bannerText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Undo") {
-                            viewModel.undoLastHide()
-                        }
-                        .font(.caption.weight(.semibold))
-                        Button {
-                            viewModel.lastHideAction = nil
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color(.secondarySystemBackground))
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
+            ScrollViewReader { proxy in
+                List {
+                    inboxHeaderControls
+                        .id(Self.topAnchorID)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
 
-                if viewModel.inboxFilter == .hidden && !viewModel.hideRules.isEmpty {
-                    Button {
-                        showingHideRules = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                                .foregroundStyle(NotifdexTheme.prussian)
-                            Text("\(viewModel.hideRules.filter(\.enabled).count) active hide rules (\(viewModel.hideRules.count) total)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Text("Manage")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(NotifdexTheme.prussian)
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(Color(.secondarySystemBackground))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if viewModel.hybridItems.isEmpty {
-                    emptyState
-                } else {
-                    ScrollViewReader { proxy in
-                        List {
-                            ForEach(viewModel.hybridItems) { item in
+                    if viewModel.hybridItems.isEmpty {
+                        emptyState
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        ForEach(viewModel.hybridItems) { item in
+                            Button {
+                                inspectedItem = item
+                            } label: {
+                                HybridInboxRowView(item: item)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(item.id)
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button {
-                                    inspectedItem = item
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    withAnimation(.snappy(duration: 0.25)) {
+                                        viewModel.toggleRead(item.primary)
+                                    }
                                 } label: {
-                                    HybridInboxRowView(item: item)
-                                        .contentShape(Rectangle())
+                                    Label(item.primary.isRead ? "Unread" : "Read",
+                                          systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
                                 }
-                                .buttonStyle(.plain)
-                                .id(item.id)
-                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                    Button {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        withAnimation(.snappy(duration: 0.25)) {
-                                            viewModel.toggleRead(item.primary)
-                                        }
-                                    } label: {
-                                        Label(item.primary.isRead ? "Unread" : "Read",
-                                              systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
-                                    }
-                                    .tint(NotifdexTheme.prussian)
+                                .tint(NotifdexTheme.prussian)
 
-                                    Button {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        withAnimation(.snappy(duration: 0.25)) {
-                                            viewModel.toggleFlag(item.primary)
-                                        }
-                                    } label: {
-                                        Label(item.primary.isFlagged ? "Unflag" : "Flag",
-                                              systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    withAnimation(.snappy(duration: 0.25)) {
+                                        viewModel.toggleFlag(item.primary)
                                     }
-                                    .tint(NotifdexTheme.sienna)
+                                } label: {
+                                    Label(item.primary.isFlagged ? "Unflag" : "Flag",
+                                          systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
                                 }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    if viewModel.inboxFilter == .hidden {
-                                        Button {
-                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                            withAnimation(.snappy(duration: 0.25)) {
-                                                viewModel.restoreAlert(item.primary)
-                                            }
-                                        } label: {
-                                            Label("Restore", systemImage: "arrow.uturn.backward")
-                                        }
-                                        .tint(NotifdexTheme.celadon)
-                                    } else {
-                                        Button(role: .destructive) {
-                                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                            withAnimation(.snappy(duration: 0.25)) {
-                                                viewModel.hideAlert(item.primary)
-                                            }
-                                        } label: {
-                                            Label("Hide", systemImage: "eye.slash")
-                                        }
-                                    }
+                                .tint(NotifdexTheme.sienna)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if viewModel.inboxFilter == .hidden {
                                     Button {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                         withAnimation(.snappy(duration: 0.25)) {
-                                            viewModel.toggleSaved(item.primary)
+                                            viewModel.restoreAlert(item.primary)
                                         }
                                     } label: {
-                                        Label(item.primary.saved ? "Unsave" : "Save",
-                                              systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
+                                        Label("Restore", systemImage: "arrow.uturn.backward")
                                     }
                                     .tint(NotifdexTheme.celadon)
-                                }
-                                .contextMenu {
-                                    Button {
-                                        viewModel.toggleRead(item.primary)
-                                    } label: {
-                                        Label(item.primary.isRead ? "Mark Unread" : "Mark Read",
-                                              systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
-                                    }
-                                    Button {
-                                        viewModel.toggleFlag(item.primary)
-                                    } label: {
-                                        Label(item.primary.isFlagged ? "Remove Flag" : "Flag Alert",
-                                              systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
-                                    }
-                                    Button {
-                                        viewModel.toggleSaved(item.primary)
-                                    } label: {
-                                        Label(item.primary.saved ? "Remove from Saved" : "Save Alert",
-                                              systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
-                                    }
-                                    Divider()
-                                    if viewModel.inboxFilter == .hidden {
-                                        Button {
-                                            viewModel.restoreAlert(item.primary)
-                                        } label: {
-                                            Label("Restore Alert", systemImage: "arrow.uturn.backward")
-                                        }
-                                    } else {
-                                        Button {
-                                            viewModel.hideAlert(item.primary)
-                                        } label: {
-                                            Label("Hide Alert", systemImage: "eye.slash")
-                                        }
-                                    }
+                                } else {
                                     Button(role: .destructive) {
-                                        itemPendingDelete = item
+                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        withAnimation(.snappy(duration: 0.25)) {
+                                            viewModel.hideAlert(item.primary)
+                                        }
                                     } label: {
-                                        Label("Delete Permanently…", systemImage: "trash")
+                                        Label("Hide", systemImage: "eye.slash")
                                     }
+                                }
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    withAnimation(.snappy(duration: 0.25)) {
+                                        viewModel.toggleSaved(item.primary)
+                                    }
+                                } label: {
+                                    Label(item.primary.saved ? "Unsave" : "Save",
+                                          systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
+                                }
+                                .tint(NotifdexTheme.celadon)
+                            }
+                            .contextMenu {
+                                Button {
+                                    viewModel.toggleRead(item.primary)
+                                } label: {
+                                    Label(item.primary.isRead ? "Mark Unread" : "Mark Read",
+                                          systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
+                                }
+                                Button {
+                                    viewModel.toggleFlag(item.primary)
+                                } label: {
+                                    Label(item.primary.isFlagged ? "Remove Flag" : "Flag Alert",
+                                          systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
+                                }
+                                Button {
+                                    viewModel.toggleSaved(item.primary)
+                                } label: {
+                                    Label(item.primary.saved ? "Remove from Saved" : "Save Alert",
+                                          systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
+                                }
+                                Divider()
+                                if viewModel.inboxFilter == .hidden {
+                                    Button {
+                                        viewModel.restoreAlert(item.primary)
+                                    } label: {
+                                        Label("Restore Alert", systemImage: "arrow.uturn.backward")
+                                    }
+                                } else {
+                                    Button {
+                                        viewModel.hideAlert(item.primary)
+                                    } label: {
+                                        Label("Hide Alert", systemImage: "eye.slash")
+                                    }
+                                }
+                                Button(role: .destructive) {
+                                    itemPendingDelete = item
+                                } label: {
+                                    Label("Delete Permanently…", systemImage: "trash")
                                 }
                             }
                         }
-                        .listStyle(.plain)
-                        .refreshable {
-                            viewModel.reload()
-                        }
-                        .onChange(of: scrollToTopToken) { _, _ in
-                            guard let firstID = viewModel.hybridItems.first?.id else { return }
-                            withAnimation {
-                                proxy.scrollTo(firstID, anchor: .top)
-                            }
-                        }
+                    }
+                }
+                .listStyle(.plain)
+                .refreshable {
+                    viewModel.reload()
+                }
+                .onChange(of: scrollToTopToken) { _, _ in
+                    withAnimation {
+                        proxy.scrollTo(Self.topAnchorID, anchor: .top)
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let lastHide = viewModel.lastHideAction {
+                    undoHideBanner(lastHide)
+                }
+            }
+            .animation(.snappy(duration: 0.25), value: viewModel.lastHideAction)
             .navigationTitle("Inbox")
+            .navigationBarTitleDisplayMode(.large)
             .searchable(text: $viewModel.searchText, prompt: "Search app, title, or message")
             .toolbar {
                 if !viewModel.hideRules.isEmpty {
@@ -248,6 +209,76 @@ struct InboxView: View {
         }
     }
 
+    private var inboxHeaderControls: some View {
+        VStack(spacing: 0) {
+            scopePicker
+            if !viewModel.availableAppsInInbox.isEmpty {
+                filterBar
+            }
+            if viewModel.inboxFilter == .hidden && !viewModel.hideRules.isEmpty {
+                hideRulesBanner
+            }
+            if !viewModel.hybridItems.isEmpty {
+                Divider()
+            }
+        }
+    }
+
+    private func undoHideBanner(_ lastHide: IOSHideAction) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "eye.slash")
+                .foregroundStyle(.secondary)
+            Text(lastHide.bannerText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Undo") {
+                viewModel.undoLastHide()
+            }
+            .font(.caption.weight(.semibold))
+            Button {
+                viewModel.lastHideAction = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    private var hideRulesBanner: some View {
+        Button {
+            showingHideRules = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                    .foregroundStyle(NotifdexTheme.prussian)
+                Text("\(viewModel.hideRules.filter(\.enabled).count) active hide rules (\(viewModel.hideRules.count) total)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("Manage")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NotifdexTheme.prussian)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(Color(.secondarySystemBackground))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var scopePicker: some View {
         Picker("Filter", selection: $viewModel.inboxFilter) {
             ForEach(InboxTabFilter.allCases) { tab in
@@ -256,9 +287,8 @@ struct InboxView: View {
         }
         .pickerStyle(.segmented)
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 4)
         .padding(.bottom, 6)
-        .background(.bar)
     }
 
     private var filterBar: some View {
@@ -291,7 +321,6 @@ struct InboxView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
-        .background(.bar)
     }
 
     private var emptyState: some View {

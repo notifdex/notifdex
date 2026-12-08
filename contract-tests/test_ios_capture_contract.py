@@ -287,3 +287,35 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("SFSafariViewController", root_tab_view)
         self.assertIn('Label("Add Notifdex Shortcut"', root_tab_view)
         self.assertIn('Label("Watch 1-min Setup Video"', root_tab_view)
+
+    def test_ios_inbox_header_controls_scroll_with_list_contract(self):
+        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
+        body_start = inbox_view.index("var body: some View")
+        body_end = inbox_view.index("private var inboxHeaderControls", body_start)
+        body = inbox_view[body_start:body_end]
+
+        list_idx = body.index("List {")
+        header_idx = body.index("inboxHeaderControls")
+        items_idx = body.index("ForEach(viewModel.hybridItems)")
+
+        # Upper header/filter controls must live inside the List above the notification rows
+        # so they scroll away smoothly instead of staying pinned above the List.
+        self.assertGreater(header_idx, list_idx, "inboxHeaderControls must be inside List")
+        self.assertLess(header_idx, items_idx, "inboxHeaderControls must precede notification rows")
+        self.assertNotIn("scopePicker", body[:list_idx], "scopePicker must not be pinned above List")
+        self.assertNotIn("filterBar", body[:list_idx], "filterBar must not be pinned above List")
+
+        # Native collapsing navigation title, search, pull-to-refresh, and top-anchor scroll-to-top.
+        self.assertIn(".navigationBarTitleDisplayMode(.large)", body)
+        self.assertIn(".searchable(text: $viewModel.searchText", body)
+        self.assertIn(".refreshable {", body)
+        self.assertIn(".id(Self.topAnchorID)", body)
+        self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", body)
+        self.assertIn(".safeAreaInset(edge: .top", body)
+
+        # Verify inboxHeaderControls actually embeds scopePicker and filterBar.
+        header_def_start = inbox_view.index("private var inboxHeaderControls")
+        header_def_end = inbox_view.index("private var scopePicker", header_def_start)
+        header_def = inbox_view[header_def_start:header_def_end]
+        self.assertIn("scopePicker", header_def)
+        self.assertIn("filterBar", header_def)

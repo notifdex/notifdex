@@ -62,8 +62,62 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 14 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 15 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.5.0" rel="noopener">v0.5.0</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 8, 2026</span>
+      </div>
+      <h2>Silent Recovery, Hybrid menu bar popover, bulk triage &amp; iOS Inbox polish</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Added <strong>Silent Recovery</strong> (opt-in Full Disk Access) with idle-gated
+            Visual fallback, iOS sync coordination, and separated <strong>Settings</strong> tabs
+            for a simpler Recovery experience.
+          </li>
+          <li>
+            Added a rich <strong>Hybrid menu bar popover</strong> with a configurable menu bar
+            readout for at-a-glance status and quick triage without opening App Center.
+          </li>
+          <li>
+            Added <strong>bulk triage actions</strong>—multi-select <strong>Mark Done</strong>,
+            <strong>Snooze</strong>, and <strong>Follow Up</strong> across Today and Inbox views.
+          </li>
+          <li>
+            Collapsed duplicate native macOS and iOS <strong>Discord</strong> notifications into a
+            single item with combined provenance and generalized long-body canonicalization.
+          </li>
+          <li>
+            Added in-app <strong>Community &amp; Support</strong> links (Slack, X, email, and
+            GitHub Issues) and aligned the Hermes Agent plugin and OpenClaw CrawlBar manifest to
+            schema v1.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Updated the <strong>Inbox</strong> header and filter controls to scroll away as you
+            browse, giving more vertical reading room on iPhone.
+          </li>
+          <li>
+            Added a direct in-app link to the <strong>iOS 27 setup video walkthrough</strong>
+            (<code>/ios-setup</code>) from Setup and Capture, plus <strong>Community &amp;
+            Support</strong> links.
+          </li>
+          <li>
+            Added cross-device <strong>Discord</strong> duplicate collapsing shared with macOS.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">

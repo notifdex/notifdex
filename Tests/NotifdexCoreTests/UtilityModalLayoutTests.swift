@@ -162,5 +162,31 @@ final class UtilityModalLayoutTests: XCTestCase {
         )
         XCTAssertEqual(axError.headline, "Accessibility access needs attention")
         XCTAssertTrue(axError.suggestsAccessibilitySettings)
+
+        let skippedForIOS = RecoveryStatusPresentation.describe(
+            recovering: false,
+            recoveryStatus: "Skipped automatic visual scan — iPhone alerts synced via iCloud. Click Scan Notification Center anytime for Mac-only alerts.",
+            recoveryError: nil,
+            recoveryBlocker: nil,
+            mode: .visualAccessibility,
+            iosSyncFresh: true
+        )
+        XCTAssertEqual(skippedForIOS.headline, "iPhone alerts synced via iCloud")
+        XCTAssertEqual(skippedForIOS.tone, .positive)
+    }
+
+    func testIOSSyncFreshnessEvaluatesPeerAgeAndGapCoverage() {
+        let now: TimeInterval = 1_750_000_000
+        let unpaired = IOSSyncFreshness(hasPairedIOSPeer: false, lastSyncedAt: now - 10)
+        XCTAssertFalse(unpaired.isFresh(at: now))
+
+        let stale = IOSSyncFreshness(hasPairedIOSPeer: true, lastSyncedAt: now - 600)
+        XCTAssertFalse(stale.isFresh(at: now))
+        XCTAssertFalse(stale.coversGap(endedAt: now - 700, at: now))
+
+        let fresh = IOSSyncFreshness(hasPairedIOSPeer: true, lastSyncedAt: now - 20)
+        XCTAssertTrue(fresh.isFresh(at: now))
+        XCTAssertTrue(fresh.coversGap(endedAt: now - 40, at: now))
+        XCTAssertFalse(fresh.coversGap(endedAt: now + 60, at: now))
     }
 }

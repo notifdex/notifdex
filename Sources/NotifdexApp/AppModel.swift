@@ -141,6 +141,7 @@ final class AppModel: ObservableObject {
                 if AXIsProcessTrusted() && !self.state.permissionGranted {
                     self.state.permissionGranted = true
                 }
+                self.worker.refreshFullDiskAccess()
                 self.triggerAutoSync(.foreground)
             }
         }
@@ -287,8 +288,28 @@ final class AppModel: ObservableObject {
             recovering: state.recovering,
             recoveryStatus: state.recoveryStatus,
             recoveryError: state.recoveryError,
-            recoveryBlocker: state.recoveryBlocker
+            recoveryBlocker: state.recoveryBlocker,
+            mode: state.recoveryMode,
+            iosSyncFresh: state.iosSyncFresh
         )
+    }
+
+    private func pushIOSSyncFreshnessToWorker() {
+        let pairedIOSDevices = syncDevices.filter { device in
+            (device.platform == .iphone || device.platform == .ipad) && device.status == .paired
+        }
+        let hasPairedIOSPeer = syncPaired && !pairedIOSDevices.isEmpty
+        let deviceLatest = pairedIOSDevices.compactMap(\.lastSyncedAt).max()
+        let latestSync = [lastSyncedAt?.timeIntervalSince1970, deviceLatest].compactMap { $0 }.max()
+        worker.updateIOSSyncFreshness(
+            IOSSyncFreshness(hasPairedIOSPeer: hasPairedIOSPeer, lastSyncedAt: latestSync)
+        )
+    }
+
+    func openFullDiskAccessSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     var enabledAppCount: Int {
@@ -419,6 +440,7 @@ final class AppModel: ObservableObject {
                 onAppMainLoop {
                     self?.syncDevices = devices
                     self?.forwardingHealth = health
+                    self?.pushIOSSyncFreshnessToWorker()
                 }
             } catch {
                 onAppMainLoop { self?.syncError = error.localizedDescription }
@@ -443,6 +465,7 @@ final class AppModel: ObservableObject {
                     self?.syncDevices = devices
                     self?.forwardingHealth = health
                     self?.configureAutoSync(paired: paired, autoEnabled: autoEnabled)
+                    self?.pushIOSSyncFreshnessToWorker()
                 }
             } catch {
                 onAppMainLoop { self?.syncError = error.localizedDescription }
@@ -543,6 +566,7 @@ final class AppModel: ObservableObject {
                     self.syncDevices = devices
                     self.forwardingHealth = health
                     self.lastSyncedAt = Date(timeIntervalSince1970: result.syncedAt)
+                    self.pushIOSSyncFreshnessToWorker()
                     self.syncMessage = "Synced: pushed \(result.pushedObservations) alerts, pulled \(result.applied.insertedObservations) new."
                     self.syncError = nil
                     if result.applied.hasChanges {

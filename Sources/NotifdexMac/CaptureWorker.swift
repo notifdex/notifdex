@@ -8,6 +8,10 @@ import Darwin
 public struct AppCaptureState {
     public var settings: CaptureSettings?
     public var permissionGranted = false
+    public var fullDiskAccessGranted = false
+    public var recoveryMode: RecoveryExecutionMode = .visualAccessibility
+    public var iosSyncFresh = false
+    public var pendingVisualRecoveryPrompt: String?
     public var ready = false
     public var recovering = false
     public var sleeping = false
@@ -30,7 +34,9 @@ public struct AppCaptureState {
         if screenLocked { return "Recovery will run automatically when this Mac unlocks." }
         if settings?.paused != false { return "Resume capture to recover alerts." }
         if settings?.allowedLabels.isEmpty != false { return "Enable an app in Apps to recover its alerts." }
-        if !permissionGranted { return "Grant Accessibility access to Notifdex in System Settings." }
+        if !permissionGranted && !fullDiskAccessGranted {
+            return "Grant Accessibility access to Notifdex in System Settings."
+        }
         if recovering { return "A recovery scan is already running." }
         return nil
     }
@@ -63,23 +69,32 @@ public final class CaptureWorker {
     private var settingsStore: AppSettingsStore { AppSettingsStore(url: directory.appendingPathComponent("settings.json")) }
     private var notify: ((AppCaptureState) -> Void)?
     private let isTrusted: () -> Bool
+    private let isFullDiskAccessGranted: () -> Bool
     private let isScreenLocked: () -> Bool
+    private let secondsSinceUserInput: () -> TimeInterval
     private let readSnapshot: (String, Set<String>) throws -> Snapshot
+    private let readSilentRecovery: (String, Set<String>) throws -> Snapshot
     private let makeRecovery: () -> RecoverySession
     private let wakeSettleDelay: TimeInterval
     private let wakeRetryDelay: TimeInterval
     private let maxWakeRetries: Int
+    private let autoVisualIdleThreshold: TimeInterval
+    private let minimumGapForAutoVisualRecovery: TimeInterval
     private var needsRecovery = true
     private var recoveryFailed = false
     private var recoveryNotBefore: TimeInterval = 0
     private var wakeRetryCount = 0
     private var timerInterval: TimeInterval = 1.0
     private var automation: RecoverySession?
+    private var automationIsManual = false
     private var recoveryInserted = 0
     private var recoveryDuplicateSightings = 0
     private var recoveryPeakObserved = 0
     private var lastPoll = Date().timeIntervalSince1970
     private var lastPermission = false
+    private var sleepStartedAt: TimeInterval?
+    private var lastGapEndedAt: TimeInterval?
+    private var iosSyncFreshness = IOSSyncFreshness()
 
     public static func systemScreenLocked() -> Bool {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any],
@@ -89,31 +104,53 @@ public final class CaptureWorker {
         return locked
     }
 
+    public static func systemSecondsSinceUserInput() -> TimeInterval {
+        let anyInput = CGEventType(rawValue: UInt32.max) ?? .keyDown
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+    }
+
     public convenience init(directory: URL) {
         self.init(
             directory: directory,
             isTrusted: AXIsProcessTrusted,
+            isFullDiskAccessGranted: { UserNotedRecoveryReader.isReadable() },
             isScreenLocked: CaptureWorker.systemScreenLocked,
-            readSnapshot: snapshot(source:allowedApps:)
+            secondsSinceUserInput: CaptureWorker.systemSecondsSinceUserInput,
+            readSnapshot: snapshot(source:allowedApps:),
+            readSilentRecovery: { source, allowedApps in
+                try UserNotedRecoveryReader.readSnapshot(source: source, allowedApps: allowedApps)
+            },
+            autoVisualIdleThreshold: 15.0,
+            minimumGapForAutoVisualRecovery: 60.0
         )
     }
 
     init(directory: URL,
          isTrusted: @escaping () -> Bool,
+         isFullDiskAccessGranted: @escaping () -> Bool = { false },
          isScreenLocked: @escaping () -> Bool = { false },
+         secondsSinceUserInput: @escaping () -> TimeInterval = { 999.0 },
          readSnapshot: @escaping (String, Set<String>) throws -> Snapshot,
+         readSilentRecovery: @escaping (String, Set<String>) throws -> Snapshot = { _, _ in Snapshot() },
          makeRecovery: @escaping () -> RecoverySession = { RecoveryAutomation() },
          wakeSettleDelay: TimeInterval = 1.5,
          wakeRetryDelay: TimeInterval = 3.0,
-         maxWakeRetries: Int = 3) {
+         maxWakeRetries: Int = 3,
+         autoVisualIdleThreshold: TimeInterval = 0.0,
+         minimumGapForAutoVisualRecovery: TimeInterval = 0.0) {
         self.directory = directory
         self.isTrusted = isTrusted
+        self.isFullDiskAccessGranted = isFullDiskAccessGranted
         self.isScreenLocked = isScreenLocked
+        self.secondsSinceUserInput = secondsSinceUserInput
         self.readSnapshot = readSnapshot
+        self.readSilentRecovery = readSilentRecovery
         self.makeRecovery = makeRecovery
         self.wakeSettleDelay = wakeSettleDelay
         self.wakeRetryDelay = wakeRetryDelay
         self.maxWakeRetries = maxWakeRetries
+        self.autoVisualIdleThreshold = autoVisualIdleThreshold
+        self.minimumGapForAutoVisualRecovery = minimumGapForAutoVisualRecovery
     }
 
     public func start(onChange: @escaping (AppCaptureState) -> Void) {
@@ -163,15 +200,62 @@ public final class CaptureWorker {
         queue.async {
             defer { onAppMainLoop(completion) }
             guard var settings = self.state.settings else { return }
+            let previousLabels = settings.allowedLabels
+            let previousAuto = settings.automaticRecovery
             do {
                 try change(&settings)
                 try self.settingsStore.save(settings)
                 self.endRecovery(reason: "Recovery stopped after a settings change")
                 self.state.settings = settings
                 self.state.error = nil
-                self.needsRecovery = settings.automaticRecovery
+                let addedApps = !settings.allowedLabels.subtracting(previousLabels).isEmpty
+                let enabledAuto = settings.automaticRecovery && !previousAuto
+                if settings.automaticRecovery && (addedApps || enabledAuto) {
+                    self.needsRecovery = true
+                } else if !settings.automaticRecovery {
+                    self.needsRecovery = false
+                }
             } catch { self.state.error = String(describing: error) }
             self.emit()
+        }
+    }
+
+    public func refreshFullDiskAccess() {
+        queue.async {
+            let fda = self.isFullDiskAccessGranted()
+            let changed = fda != self.state.fullDiskAccessGranted
+            self.state.fullDiskAccessGranted = fda
+            self.state.recoveryMode = fda ? .silentDatabase : .visualAccessibility
+            if changed {
+                self.emit()
+            }
+        }
+    }
+
+    public func updateIOSSyncFreshness(_ freshness: IOSSyncFreshness) {
+        queue.async {
+            self.iosSyncFreshness = freshness
+            let now = Date().timeIntervalSince1970
+            let isFresh = freshness.isFresh(at: now)
+            let changed = isFresh != self.state.iosSyncFresh
+            self.state.iosSyncFresh = isFresh
+            if isFresh && self.state.pendingVisualRecoveryPrompt != nil {
+                self.state.pendingVisualRecoveryPrompt = nil
+                self.emit()
+                return
+            }
+            if changed {
+                self.emit()
+            }
+        }
+    }
+
+    public func dismissVisualRecoveryPrompt() {
+        queue.async {
+            if self.state.pendingVisualRecoveryPrompt != nil {
+                self.state.pendingVisualRecoveryPrompt = nil
+                self.emit()
+            }
         }
     }
 
@@ -202,18 +286,26 @@ public final class CaptureWorker {
 
     public func setSleeping(_ value: Bool) {
         queue.async {
+            let now = Date().timeIntervalSince1970
             self.state.sleeping = value
             if value {
+                self.sleepStartedAt = now
                 self.endRecovery(reason: "Recovery stopped for sleep", finishTimeout: 0.5)
                 self.wakeRetryCount = 0
                 if let store = self.store, let run = self.runID {
-                    do { try store.openGap(runID: run, reason: "sleep", at: Date().timeIntervalSince1970) }
+                    do { try store.openGap(runID: run, reason: "sleep", at: now) }
                     catch { self.fail(error) }
                 }
             } else {
-                self.needsRecovery = self.state.settings?.automaticRecovery ?? false
+                let sleepDuration = self.sleepStartedAt.map { max(0, now - $0) } ?? self.minimumGapForAutoVisualRecovery
+                self.sleepStartedAt = nil
+                self.lastGapEndedAt = now
+                let autoEnabled = self.state.settings?.automaticRecovery ?? false
+                let meetsGapThreshold = self.state.recoveryMode == .silentDatabase
+                    || sleepDuration >= self.minimumGapForAutoVisualRecovery
+                self.needsRecovery = autoEnabled && meetsGapThreshold
                 self.wakeRetryCount = 0
-                self.recoveryNotBefore = Date().timeIntervalSince1970 + self.wakeSettleDelay
+                self.recoveryNotBefore = now + self.wakeSettleDelay
             }
             self.emit()
         }
@@ -273,6 +365,9 @@ public final class CaptureWorker {
         let interrupted = now - previousPoll > 3 || now < previousPoll
         lastPoll = now
         state.permissionGranted = isTrusted()
+        state.fullDiskAccessGranted = isFullDiskAccessGranted()
+        state.recoveryMode = state.fullDiskAccessGranted ? .silentDatabase : .visualAccessibility
+        state.iosSyncFresh = iosSyncFreshness.isFresh(at: now)
         if state.permissionGranted && !lastPermission { needsRecovery = settings.automaticRecovery || manualRecovery }
         lastPermission = state.permissionGranted
         do {
@@ -286,6 +381,53 @@ public final class CaptureWorker {
                 emit()
                 return
             }
+
+            let lockedNow = isScreenLocked()
+            state.screenLocked = lockedNow
+
+            // Path 1: Silent Recovery via read-only usernoted DB (requires Full Disk Access).
+            // Never opens Notification Center or interrupts user input, and can run even if
+            // live Accessibility capture is still waiting for permission.
+            var ranSilentRecovery = false
+            if !lockedNow && automation == nil && needsRecovery && (settings.automaticRecovery || manualRecovery)
+                && state.recoveryMode == .silentDatabase {
+                if manualRecovery || now >= recoveryNotBefore {
+                    do {
+                        let silentScan = try readSilentRecovery(settings.sourceID + ":notificationcenter", settings.allowedLabels)
+                        let acceptedSilent = silentScan.observations.filter { observation in
+                            guard let app = observation.appLabel else { return false }
+                            return settings.allowedLabels.contains(app)
+                        }
+                        let silentResult = try store.recordBatch(acceptedSilent, runID: run, at: Date().timeIntervalSince1970)
+                        if silentResult.inserted > 0 { state.lastSavedAt = Date() }
+                        needsRecovery = false
+                        recoveryFailed = false
+                        wakeRetryCount = 0
+                        state.recoveryError = nil
+                        state.pendingVisualRecoveryPrompt = nil
+                        state.recoveryStatus = "Saved \(silentResult.inserted); peak observed \(silentResult.observed); duplicate sightings \(silentResult.duplicates). Silent background recovery completed."
+                        if silentScan.issues.isEmpty {
+                            try store.recover(runID: run, at: Date().timeIntervalSince1970)
+                        } else {
+                            state.lastCaptureIssue = silentScan.issues.first
+                        }
+                        try refreshRows()
+                        ranSilentRecovery = true
+                    } catch {
+                        // Degrade cleanly to Path 2 (Visual Recovery) if FDA was revoked or schema changed.
+                        state.fullDiskAccessGranted = false
+                        state.recoveryMode = .visualAccessibility
+                        if !state.permissionGranted {
+                            recoveryFailed = true
+                            let message = String(describing: error)
+                            state.recoveryStatus = message
+                            state.recoveryError = message
+                            needsRecovery = false
+                        }
+                    }
+                }
+            }
+
             guard state.permissionGranted else {
                 endRecovery(reason: "Recovery needs Accessibility permission")
                 try store.openGap(runID: run, reason: "permission", at: now)
@@ -294,44 +436,57 @@ public final class CaptureWorker {
                 emit()
                 return
             }
-            let lockedNow = isScreenLocked()
-            state.screenLocked = lockedNow
             if lockedNow && automation != nil {
                 endRecovery(reason: "Recovery paused while screen is locked", finishTimeout: 0.5)
                 if settings.automaticRecovery {
                     needsRecovery = true
                 }
             }
-            if !lockedNow && automation == nil && needsRecovery && (settings.automaticRecovery || manualRecovery) {
-                if manualRecovery || now >= recoveryNotBefore {
+            // Path 2: Visual Accessibility Recovery fallback (no FDA).
+            // Automatic visual triggers skip when iOS CloudKit sync is already fresh,
+            // and wait until the user is idle so we never hijack active typing/clicking.
+            if !ranSilentRecovery && !lockedNow && automation == nil && needsRecovery && (settings.automaticRecovery || manualRecovery) {
+                if !manualRecovery && iosSyncFreshness.coversGap(endedAt: lastGapEndedAt, at: now) {
                     needsRecovery = false
-                    let recovery = makeRecovery()
-                    do {
-                        try recovery.begin()
-                        automation = recovery
-                        recoveryFailed = false
-                        wakeRetryCount = 0
-                        state.recoveryError = nil
-                        recoveryInserted = 0
-                        recoveryDuplicateSightings = 0
-                        recoveryPeakObserved = 0
-                        state.recovering = true
-                        state.recoveryStatus = "Opening retained notifications"
-                        state.status = "Recovering retained alerts"
-                        scheduleTimer(interval: 0.45)
-                        emit()
-                        return // Let the panel settle before reading it.
-                    } catch {
-                        recoveryFailed = true
-                        let message = String(describing: error)
-                        state.recoveryStatus = message
-                        state.recoveryError = message
-                        try store.openGap(runID: run, reason: "recovery_navigation", at: now)
-                        if !manualRecovery && settings.automaticRecovery && wakeRetryCount < maxWakeRetries {
-                            wakeRetryCount += 1
-                            needsRecovery = true
-                            recoveryNotBefore = now + wakeRetryDelay
-                            scheduleTimer(interval: min(1.0, wakeRetryDelay))
+                    state.pendingVisualRecoveryPrompt = nil
+                    state.recoveryError = nil
+                    state.recoveryStatus = "Skipped automatic visual scan — iPhone alerts synced via iCloud. Click Scan Notification Center anytime for Mac-only alerts."
+                } else {
+                    let userIdleEnough = manualRecovery || secondsSinceUserInput() >= autoVisualIdleThreshold
+                    if (manualRecovery || now >= recoveryNotBefore) && !userIdleEnough {
+                        state.pendingVisualRecoveryPrompt = "Missed-alert scan waiting while you're active."
+                    } else if (manualRecovery || now >= recoveryNotBefore) && userIdleEnough {
+                        needsRecovery = false
+                        state.pendingVisualRecoveryPrompt = nil
+                        let recovery = makeRecovery()
+                        do {
+                            try recovery.begin()
+                            automation = recovery
+                            automationIsManual = manualRecovery
+                            recoveryFailed = false
+                            wakeRetryCount = 0
+                            state.recoveryError = nil
+                            recoveryInserted = 0
+                            recoveryDuplicateSightings = 0
+                            recoveryPeakObserved = 0
+                            state.recovering = true
+                            state.recoveryStatus = "Opening retained notifications"
+                            state.status = "Recovering retained alerts"
+                            scheduleTimer(interval: 0.45)
+                            emit()
+                            return // Let the panel settle before reading it.
+                        } catch {
+                            recoveryFailed = true
+                            let message = String(describing: error)
+                            state.recoveryStatus = message
+                            state.recoveryError = message
+                            try store.openGap(runID: run, reason: "recovery_navigation", at: now)
+                            if !manualRecovery && settings.automaticRecovery && wakeRetryCount < maxWakeRetries {
+                                wakeRetryCount += 1
+                                needsRecovery = true
+                                recoveryNotBefore = now + wakeRetryDelay
+                                scheduleTimer(interval: min(1.0, wakeRetryDelay))
+                            }
                         }
                     }
                 }
@@ -360,22 +515,28 @@ public final class CaptureWorker {
                 recoveryInserted += result.inserted
                 recoveryDuplicateSightings += result.duplicates
                 recoveryPeakObserved = max(recoveryPeakObserved, result.observed)
-                do {
-                    if let reason = try recovery.advance(allowedApps: settings.allowedLabels) {
-                        endRecovery(reason: reason)
-                        recoveryFailed = false
-                        state.recoveryError = nil
-                        if scan.issues.isEmpty {
-                            state.error = nil
-                            try store.recover(runID: run, at: Date().timeIntervalSince1970)
+                // Abort automatic visual recovery immediately if the user resumes typing/clicking
+                // so we never fight their interaction with Notification Center.
+                if !automationIsManual && autoVisualIdleThreshold > 0 && secondsSinceUserInput() < 1.0 {
+                    endRecovery(reason: "Recovery paused for user activity", closePanel: false)
+                } else {
+                    do {
+                        if let reason = try recovery.advance(allowedApps: settings.allowedLabels) {
+                            endRecovery(reason: reason)
+                            recoveryFailed = false
+                            state.recoveryError = nil
+                            if scan.issues.isEmpty {
+                                state.error = nil
+                                try store.recover(runID: run, at: Date().timeIntervalSince1970)
+                            }
                         }
+                    } catch {
+                        recoveryFailed = true
+                        let message = String(describing: error)
+                        endRecovery(reason: "Recovery navigation stopped: \(message)")
+                        state.recoveryError = message
+                        try store.openGap(runID: run, reason: "recovery_navigation", at: now)
                     }
-                } catch {
-                    recoveryFailed = true
-                    let message = String(describing: error)
-                    endRecovery(reason: "Recovery navigation stopped: \(message)")
-                    state.recoveryError = message
-                    try store.openGap(runID: run, reason: "recovery_navigation", at: now)
                 }
             }
             try refreshRows()
@@ -391,12 +552,15 @@ public final class CaptureWorker {
         emit()
     }
 
-    private func endRecovery(reason: String, finishTimeout: TimeInterval = 3) {
+    private func endRecovery(reason: String, finishTimeout: TimeInterval = 3, closePanel: Bool = true) {
         guard let recovery = automation else { return }
         state.recoveryStatus = "Saved \(recoveryInserted); peak observed \(recoveryPeakObserved); duplicate sightings \(recoveryDuplicateSightings). \(reason)"
-        do { try recovery.finish(timeout: finishTimeout) }
-        catch { state.recoveryStatus += " Panel cleanup failed: \(error)" }
+        if closePanel {
+            do { try recovery.finish(timeout: finishTimeout) }
+            catch { state.recoveryStatus += " Panel cleanup failed: \(error)" }
+        }
         automation = nil
+        automationIsManual = false
         state.recovering = false
         scheduleTimer(interval: 1.0)
     }

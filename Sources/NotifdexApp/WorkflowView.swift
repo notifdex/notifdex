@@ -337,6 +337,26 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .notifdexSurface(.card)
+        } else if let prompt = appModel.state.pendingVisualRecoveryPrompt {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.clockwise")
+                    .foregroundStyle(themeTokens.accent)
+                Text(prompt)
+                    .font(.callout)
+                Spacer()
+                Button(appModel.recoveryPresentation.actionTitle) {
+                    appModel.worker.recoverNow()
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                .disabled(!appModel.recoveryEnabled)
+                Button("Dismiss") {
+                    appModel.worker.dismissVisualRecoveryPrompt()
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .notifdexSurface(.card)
         }
     }
 
@@ -379,7 +399,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    Button(appModel.state.recovering ? "Scanning…" : "Scan Notification Center") {
+                    Button(appModel.state.recovering ? "Checking…" : recoverySummary.actionTitle) {
                         appModel.worker.recoverNow()
                     }
                     .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))

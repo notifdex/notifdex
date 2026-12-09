@@ -141,6 +141,7 @@ final class AppModel: ObservableObject {
                 if AXIsProcessTrusted() && !self.state.permissionGranted {
                     self.state.permissionGranted = true
                 }
+                self.worker.refreshFullDiskAccess()
                 self.triggerAutoSync(.foreground)
             }
         }
@@ -287,8 +288,15 @@ final class AppModel: ObservableObject {
             recovering: state.recovering,
             recoveryStatus: state.recoveryStatus,
             recoveryError: state.recoveryError,
-            recoveryBlocker: state.recoveryBlocker
+            recoveryBlocker: state.recoveryBlocker,
+            mode: state.recoveryMode
         )
+    }
+
+    func openFullDiskAccessSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     var enabledAppCount: Int {

@@ -10,6 +10,8 @@ public struct AppCaptureState {
     public var permissionGranted = false
     public var fullDiskAccessGranted = false
     public var recoveryMode: RecoveryExecutionMode = .visualAccessibility
+    public var iosSyncFresh = false
+    public var pendingVisualRecoveryPrompt: String?
     public var ready = false
     public var recovering = false
     public var sleeping = false
@@ -91,6 +93,8 @@ public final class CaptureWorker {
     private var lastPoll = Date().timeIntervalSince1970
     private var lastPermission = false
     private var sleepStartedAt: TimeInterval?
+    private var lastGapEndedAt: TimeInterval?
+    private var iosSyncFreshness = IOSSyncFreshness()
 
     public static func systemScreenLocked() -> Bool {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any],
@@ -228,6 +232,33 @@ public final class CaptureWorker {
         }
     }
 
+    public func updateIOSSyncFreshness(_ freshness: IOSSyncFreshness) {
+        queue.async {
+            self.iosSyncFreshness = freshness
+            let now = Date().timeIntervalSince1970
+            let isFresh = freshness.isFresh(at: now)
+            let changed = isFresh != self.state.iosSyncFresh
+            self.state.iosSyncFresh = isFresh
+            if isFresh && self.state.pendingVisualRecoveryPrompt != nil {
+                self.state.pendingVisualRecoveryPrompt = nil
+                self.emit()
+                return
+            }
+            if changed {
+                self.emit()
+            }
+        }
+    }
+
+    public func dismissVisualRecoveryPrompt() {
+        queue.async {
+            if self.state.pendingVisualRecoveryPrompt != nil {
+                self.state.pendingVisualRecoveryPrompt = nil
+                self.emit()
+            }
+        }
+    }
+
     /// Run inbox reads and edits on the same queue as the capture writer.
     public func withStore<Value>(_ operation: @escaping (CaptureStore) throws -> Value,
                                  completion: @escaping @MainActor (Result<Value, Error>) -> Void) {
@@ -268,6 +299,7 @@ public final class CaptureWorker {
             } else {
                 let sleepDuration = self.sleepStartedAt.map { max(0, now - $0) } ?? self.minimumGapForAutoVisualRecovery
                 self.sleepStartedAt = nil
+                self.lastGapEndedAt = now
                 let autoEnabled = self.state.settings?.automaticRecovery ?? false
                 let meetsGapThreshold = self.state.recoveryMode == .silentDatabase
                     || sleepDuration >= self.minimumGapForAutoVisualRecovery
@@ -335,6 +367,7 @@ public final class CaptureWorker {
         state.permissionGranted = isTrusted()
         state.fullDiskAccessGranted = isFullDiskAccessGranted()
         state.recoveryMode = state.fullDiskAccessGranted ? .silentDatabase : .visualAccessibility
+        state.iosSyncFresh = iosSyncFreshness.isFresh(at: now)
         if state.permissionGranted && !lastPermission { needsRecovery = settings.automaticRecovery || manualRecovery }
         lastPermission = state.permissionGranted
         do {
@@ -371,6 +404,7 @@ public final class CaptureWorker {
                         recoveryFailed = false
                         wakeRetryCount = 0
                         state.recoveryError = nil
+                        state.pendingVisualRecoveryPrompt = nil
                         state.recoveryStatus = "Saved \(silentResult.inserted); peak observed \(silentResult.observed); duplicate sightings \(silentResult.duplicates). Silent background recovery completed."
                         if silentScan.issues.isEmpty {
                             try store.recover(runID: run, at: Date().timeIntervalSince1970)
@@ -409,39 +443,50 @@ public final class CaptureWorker {
                 }
             }
             // Path 2: Visual Accessibility Recovery fallback (no FDA).
-            // Automatic visual triggers wait until the user is idle so we never hijack active typing/clicking.
+            // Automatic visual triggers skip when iOS CloudKit sync is already fresh,
+            // and wait until the user is idle so we never hijack active typing/clicking.
             if !ranSilentRecovery && !lockedNow && automation == nil && needsRecovery && (settings.automaticRecovery || manualRecovery) {
-                let userIdleEnough = manualRecovery || secondsSinceUserInput() >= autoVisualIdleThreshold
-                if (manualRecovery || now >= recoveryNotBefore) && userIdleEnough {
+                if !manualRecovery && iosSyncFreshness.coversGap(endedAt: lastGapEndedAt, at: now) {
                     needsRecovery = false
-                    let recovery = makeRecovery()
-                    do {
-                        try recovery.begin()
-                        automation = recovery
-                        automationIsManual = manualRecovery
-                        recoveryFailed = false
-                        wakeRetryCount = 0
-                        state.recoveryError = nil
-                        recoveryInserted = 0
-                        recoveryDuplicateSightings = 0
-                        recoveryPeakObserved = 0
-                        state.recovering = true
-                        state.recoveryStatus = "Opening retained notifications"
-                        state.status = "Recovering retained alerts"
-                        scheduleTimer(interval: 0.45)
-                        emit()
-                        return // Let the panel settle before reading it.
-                    } catch {
-                        recoveryFailed = true
-                        let message = String(describing: error)
-                        state.recoveryStatus = message
-                        state.recoveryError = message
-                        try store.openGap(runID: run, reason: "recovery_navigation", at: now)
-                        if !manualRecovery && settings.automaticRecovery && wakeRetryCount < maxWakeRetries {
-                            wakeRetryCount += 1
-                            needsRecovery = true
-                            recoveryNotBefore = now + wakeRetryDelay
-                            scheduleTimer(interval: min(1.0, wakeRetryDelay))
+                    state.pendingVisualRecoveryPrompt = nil
+                    state.recoveryError = nil
+                    state.recoveryStatus = "Skipped automatic visual scan — iPhone alerts synced via iCloud. Click Scan Notification Center anytime for Mac-only alerts."
+                } else {
+                    let userIdleEnough = manualRecovery || secondsSinceUserInput() >= autoVisualIdleThreshold
+                    if (manualRecovery || now >= recoveryNotBefore) && !userIdleEnough {
+                        state.pendingVisualRecoveryPrompt = "Missed-alert scan waiting while you're active."
+                    } else if (manualRecovery || now >= recoveryNotBefore) && userIdleEnough {
+                        needsRecovery = false
+                        state.pendingVisualRecoveryPrompt = nil
+                        let recovery = makeRecovery()
+                        do {
+                            try recovery.begin()
+                            automation = recovery
+                            automationIsManual = manualRecovery
+                            recoveryFailed = false
+                            wakeRetryCount = 0
+                            state.recoveryError = nil
+                            recoveryInserted = 0
+                            recoveryDuplicateSightings = 0
+                            recoveryPeakObserved = 0
+                            state.recovering = true
+                            state.recoveryStatus = "Opening retained notifications"
+                            state.status = "Recovering retained alerts"
+                            scheduleTimer(interval: 0.45)
+                            emit()
+                            return // Let the panel settle before reading it.
+                        } catch {
+                            recoveryFailed = true
+                            let message = String(describing: error)
+                            state.recoveryStatus = message
+                            state.recoveryError = message
+                            try store.openGap(runID: run, reason: "recovery_navigation", at: now)
+                            if !manualRecovery && settings.automaticRecovery && wakeRetryCount < maxWakeRetries {
+                                wakeRetryCount += 1
+                                needsRecovery = true
+                                recoveryNotBefore = now + wakeRetryDelay
+                                scheduleTimer(interval: min(1.0, wakeRetryDelay))
+                            }
                         }
                     }
                 }

@@ -75,6 +75,33 @@ public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Send
     }
 }
 
+/// Snapshot of whether a paired Notifdex iOS device has recently synced via CloudKit,
+/// allowing macOS Visual Recovery to avoid redundant Notification Center interruptions.
+public struct IOSSyncFreshness: Equatable, Sendable {
+    public static let defaultMaxAgeSeconds: TimeInterval = 300
+
+    public let hasPairedIOSPeer: Bool
+    public let lastSyncedAt: TimeInterval?
+
+    public init(hasPairedIOSPeer: Bool = false, lastSyncedAt: TimeInterval? = nil) {
+        self.hasPairedIOSPeer = hasPairedIOSPeer
+        self.lastSyncedAt = lastSyncedAt
+    }
+
+    public func isFresh(at now: TimeInterval, maxAge: TimeInterval = defaultMaxAgeSeconds) -> Bool {
+        guard hasPairedIOSPeer, let lastSyncedAt, lastSyncedAt.isFinite else { return false }
+        return now >= lastSyncedAt ? (now - lastSyncedAt) <= maxAge : true
+    }
+
+    public func coversGap(endedAt: TimeInterval?, at now: TimeInterval, maxAge: TimeInterval = defaultMaxAgeSeconds) -> Bool {
+        guard isFresh(at: now, maxAge: maxAge), let lastSyncedAt else { return false }
+        if let endedAt, endedAt.isFinite {
+            return lastSyncedAt >= endedAt - 30
+        }
+        return true
+    }
+}
+
 /// Which macOS missed-alert recovery engine is currently active.
 public enum RecoveryExecutionMode: String, Equatable, Sendable {
     /// Reads `group.com.apple.usernoted/db2/db` silently in strict read-only mode (requires Full Disk Access).
@@ -142,7 +169,8 @@ public struct RecoveryStatusPresentation: Equatable, Sendable {
         recoveryStatus: String,
         recoveryError: String?,
         recoveryBlocker: String?,
-        mode: RecoveryExecutionMode = .visualAccessibility
+        mode: RecoveryExecutionMode = .visualAccessibility,
+        iosSyncFresh: Bool = false
     ) -> RecoveryStatusPresentation {
         if recovering {
             return RecoveryStatusPresentation(
@@ -195,6 +223,16 @@ public struct RecoveryStatusPresentation: Equatable, Sendable {
             )
         }
 
+        if recoveryStatus.contains("iPhone alerts synced via iCloud") {
+            return RecoveryStatusPresentation(
+                headline: "iPhone alerts synced via iCloud",
+                detail: "Skipped opening Notification Center automatically. Click Scan Notification Center anytime to check Mac-only alerts.",
+                technicalDetails: recoveryStatus,
+                tone: .positive,
+                mode: mode
+            )
+        }
+
         if let savedCount = parseSavedCount(in: recoveryStatus) {
             if savedCount > 0 {
                 let noun = savedCount == 1 ? "missed alert" : "missed alerts"
@@ -212,7 +250,9 @@ public struct RecoveryStatusPresentation: Equatable, Sendable {
                 headline: "All caught up",
                 detail: mode == .silentDatabase
                     ? "No new missed alerts were found in the background check."
-                    : "No new missed alerts were found in the last scan.",
+                    : (iosSyncFresh
+                        ? "No new missed alerts were found. iPhone alerts are also syncing via iCloud."
+                        : "No new missed alerts were found in the last scan."),
                 technicalDetails: recoveryStatus,
                 tone: .positive,
                 mode: mode
@@ -224,7 +264,9 @@ public struct RecoveryStatusPresentation: Equatable, Sendable {
                 headline: mode == .silentDatabase ? "Silent recovery ready" : "Ready to scan",
                 detail: mode == .silentDatabase
                     ? "Checks for missed alerts invisibly in the background without opening Notification Center."
-                    : "Scan Notification Center if your Mac was asleep or paused. Opening Notification Center yourself also captures alerts passively.",
+                    : (iosSyncFresh
+                        ? "iPhone alerts are syncing via iCloud. Scan Notification Center anytime for Mac-only alerts."
+                        : "Scan Notification Center if your Mac was asleep or paused. Opening Notification Center yourself also captures alerts passively."),
                 technicalDetails: nil,
                 tone: .neutral,
                 mode: mode

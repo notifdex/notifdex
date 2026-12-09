@@ -246,6 +246,51 @@ final class UserNotedRecoveryTests: XCTestCase {
         worker.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 3)
     }
+
+    func testFreshIOSSyncSkipsAutomaticVisualScanWhileManualScanStillRuns() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notifdex-worker-iosfresh-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let session = StubRecoverySession()
+        let worker = CaptureWorker(
+            directory: dir,
+            isTrusted: { true },
+            isFullDiskAccessGranted: { false },
+            readSnapshot: { _, _ in Snapshot() },
+            makeRecovery: { session }
+        )
+
+        worker.updateIOSSyncFreshness(
+            IOSSyncFreshness(hasPairedIOSPeer: true, lastSyncedAt: Date().timeIntervalSince1970)
+        )
+
+        let skipped = expectation(description: "auto visual scan skipped when iOS sync is fresh")
+        var sawSkip = false
+        let manualStarted = expectation(description: "manual recoverNow still runs visual scan")
+        var sawManual = false
+
+        worker.start { state in
+            if !sawSkip,
+               state.iosSyncFresh,
+               state.recoveryStatus.contains("iPhone alerts synced via iCloud") {
+                sawSkip = true
+                XCTAssertEqual(session.beginCount, 0)
+                skipped.fulfill()
+                worker.recoverNow()
+            } else if sawSkip, !sawManual, state.recovering {
+                sawManual = true
+                manualStarted.fulfill()
+            }
+        }
+
+        wait(for: [skipped, manualStarted], timeout: 6)
+        XCTAssertEqual(session.beginCount, 1)
+
+        let stopped = expectation(description: "worker stopped")
+        worker.stop { stopped.fulfill() }
+        wait(for: [stopped], timeout: 3)
+    }
 }
 
 private final class StubRecoverySession: RecoverySession {

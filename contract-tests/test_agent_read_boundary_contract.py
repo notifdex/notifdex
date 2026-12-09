@@ -199,7 +199,7 @@ class AgentReadBoundaryContractTests(unittest.TestCase):
         view_src = (ROOT / "Sources/NotifdexApp/LocalAgentAccessView.swift").read_text()
         app_src = "\n".join(
             (ROOT / "Sources/NotifdexApp" / name).read_text()
-            for name in ("NotifdexApp.swift", "AppModel.swift", "RecoveryModalView.swift")
+            for name in ("NotifdexApp.swift", "AppModel.swift", "SettingsModalView.swift")
         )
         self.assertIn("Local Agent Access", view_src)
         self.assertIn("Copy MCP Config", view_src)

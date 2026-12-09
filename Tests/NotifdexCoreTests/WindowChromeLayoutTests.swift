@@ -690,7 +690,7 @@ final class WindowChromeLayoutTests: XCTestCase {
         )
         XCTAssertEqual(
             AppNavigationDestination.destinations(in: .system),
-            [.apps, .recovery]
+            [.apps, .settings]
         )
     }
 

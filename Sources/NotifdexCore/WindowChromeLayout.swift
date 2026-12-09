@@ -606,7 +606,7 @@ public enum AppNavigationDestination: String, CaseIterable, Equatable, Hashable,
     case saved = "Saved"
     case hidden = "Hidden"
     case apps = "Apps"
-    case recovery = "Recovery"
+    case settings = "Settings"
 
     public var section: AppSidebarSection {
         switch self {
@@ -614,7 +614,7 @@ public enum AppNavigationDestination: String, CaseIterable, Equatable, Hashable,
             .primary
         case .flagged, .saved, .hidden:
             .library
-        case .apps, .recovery:
+        case .apps, .settings:
             .system
         }
     }

@@ -89,7 +89,7 @@ struct SettingsModalView: View {
                 }
                 Spacer(minLength: 12)
                 VStack(alignment: .trailing, spacing: 6) {
-                    Button(model.state.recovering ? "Scanning…" : "Scan Notification Center") {
+                    Button(model.state.recovering ? "Checking…" : summary.actionTitle) {
                         model.worker.recoverNow()
                     }
                     .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
@@ -106,19 +106,61 @@ struct SettingsModalView: View {
             .padding(12)
             .notifdexSurface(.card)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle("Automatically scan after launch, wake, or app changes", isOn: Binding(
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: model.state.recoveryMode == .silentDatabase ? "checkmark.shield.fill" : "eye")
+                        .font(.system(size: 13))
+                        .foregroundStyle(model.state.recoveryMode == .silentDatabase ? Color(red: 0.34, green: 0.68, blue: 0.54) : tokens.accent)
+                    Text(model.state.recoveryMode == .silentDatabase
+                         ? "Silent Recovery active (Full Disk Access)"
+                         : "Visual Recovery active (Accessibility only)")
+                        .font(.callout.weight(.medium))
+                    Spacer(minLength: 0)
+                }
+
+                if model.state.recoveryMode == .silentDatabase {
+                    Text("Reads retained macOS notifications silently in the background—including rolled-up stacks—without opening Notification Center or interrupting your work.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Works without Full Disk Access. Briefly opens Notification Center when scanning, and some rolled-up stacks may need a click. Opening Notification Center yourself also captures revealed alerts automatically.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Want invisible background recovery?")
+                                .font(.caption.weight(.semibold))
+                            Text("Grant optional Full Disk Access so Notifdex can read missed alerts silently without opening Notification Center.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Full Disk Access") {
+                            model.openFullDiskAccessSettings()
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(tokens.subtleFill)
+                    )
+                }
+            }
+
+            Toggle(model.state.recoveryMode == .silentDatabase
+                   ? "Automatically check for missed alerts after launch and wake"
+                   : "Automatically scan when idle after launch, wake, or enabling an app",
+                   isOn: Binding(
                     get: { model.state.settings?.automaticRecovery ?? false },
                     set: { enabled in model.change { $0.automaticRecovery = enabled } }
-                ))
-                .toggleStyle(.switch)
-                .disabled(!model.state.ready || model.saving)
-
-                Text("Visual recovery uses Accessibility to briefly open Notification Center and expand enabled app stacks. Opening Notification Center yourself also captures revealed alerts automatically.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                   ))
+            .toggleStyle(.switch)
+            .disabled(!model.state.ready || model.saving)
 
             Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
 

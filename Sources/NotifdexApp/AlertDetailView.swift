@@ -164,6 +164,44 @@ extension WorkflowView {
                     }
                 }
             }
+
+            if model.mode != .today && model.mode != .hidden {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Follow-ups")
+                        .font(.headline)
+
+                    if summary.canMarkDone {
+                        Button {
+                            model.completeFollowUps(summary.openFollowUpIDs)
+                        } label: {
+                            Label(summary.markDoneTitle, systemImage: "checkmark.circle")
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach(FollowUpSchedulePreset.allCases) { preset in
+                            Button {
+                                model.scheduleFollowUps(summary.ids, preset: preset)
+                            } label: {
+                                Label(preset.title, systemImage: "calendar")
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                            .help("\(summary.followUpMenuTitle) for \(preset.title)")
+                        }
+                    }
+
+                    DatePicker("Due", selection: $model.due)
+                    Button {
+                        model.scheduleFollowUps(summary.ids, dueAt: model.due.timeIntervalSince1970)
+                    } label: {
+                        Label(summary.scheduleTitle, systemImage: "calendar.badge.clock")
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                }
+            }
         }
     }
 

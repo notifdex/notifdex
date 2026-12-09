@@ -678,6 +678,13 @@ final class WorkflowModel: ObservableObject {
         scheduleFollowUps(ids, dueAt: targetDue)
     }
 
+    func scheduleFollowUps(_ ids: [Int64], preset: FollowUpSchedulePreset, now: Date = .now) {
+        guard !ids.isEmpty else { return }
+        let targetDue = preset.targetDueAt(from: now)
+        due = Date(timeIntervalSince1970: targetDue)
+        scheduleFollowUps(ids, dueAt: targetDue)
+    }
+
     func hideAlerts(_ ids: [Int64]) {
         guard !ids.isEmpty else { return }
         let action: InboxHide = ids.count == 1 ? .alert(ids[0]) : .alerts(ids)

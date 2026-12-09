@@ -309,6 +309,82 @@ final class InboxMultiSelectTests: XCTestCase {
         XCTAssertEqual(nextWeekDue, expectedNextWeek.timeIntervalSince1970, accuracy: 0.001)
     }
 
+    func testBulkSchedulePresetsAndSummaryTitlesAcrossStates() throws {
+        let (store, initial) = try makeStoreWithFixtureAlerts()
+        try store.schedule(initial[0].id, dueAt: 1_700_000_000)
+        try store.schedule(initial[1].id, dueAt: 1_700_010_000)
+
+        let refreshed = try store.inbox(InboxQuery())
+        let byID = Dictionary(uniqueKeysWithValues: refreshed.map { ($0.id, $0) })
+        let open1 = try XCTUnwrap(byID[initial[0].id])
+        let open2 = try XCTUnwrap(byID[initial[1].id])
+        let unscheduled1 = try XCTUnwrap(byID[initial[2].id])
+        let unscheduled2 = try XCTUnwrap(byID[initial[3].id])
+
+        // Single unscheduled vs single open follow-up
+        let singleUnscheduled = InboxBulkActionSummary(entries: [unscheduled1])
+        XCTAssertEqual(singleUnscheduled.followUpMenuTitle, "Follow Up")
+        XCTAssertEqual(singleUnscheduled.scheduleTitle, "Add Follow-up")
+
+        let singleOpen = InboxBulkActionSummary(entries: [open1])
+        XCTAssertEqual(singleOpen.followUpMenuTitle, "Follow Up")
+        XCTAssertEqual(singleOpen.scheduleTitle, "Reschedule")
+
+        // Multiple unscheduled or mixed -> "Schedule N Alerts"
+        let multiUnscheduled = InboxBulkActionSummary(entries: [unscheduled1, unscheduled2])
+        XCTAssertEqual(multiUnscheduled.followUpMenuTitle, "Follow Up 2 Alerts")
+        XCTAssertEqual(multiUnscheduled.scheduleTitle, "Schedule 2 Alerts")
+
+        let mixed = InboxBulkActionSummary(entries: [open1, unscheduled1, unscheduled2])
+        XCTAssertEqual(mixed.followUpMenuTitle, "Follow Up 3 Alerts")
+        XCTAssertEqual(mixed.scheduleTitle, "Schedule 3 Alerts")
+        XCTAssertTrue(mixed.canMarkDone)
+        XCTAssertEqual(mixed.openFollowUpIDs, [open1.id])
+        XCTAssertEqual(mixed.markDoneTitle, "Mark Done")
+
+        // All selected already open -> "Reschedule N Follow-ups"
+        let allOpen = InboxBulkActionSummary(entries: [open1, open2])
+        XCTAssertEqual(allOpen.followUpMenuTitle, "Follow Up 2 Alerts")
+        XCTAssertEqual(allOpen.scheduleTitle, "Reschedule 2 Follow-ups")
+
+        // Schedule preset calculations: Today before 5 PM -> 5:00 PM today; after 5 PM -> now (stays on today).
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        let morning = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 8, hour: 10, minute: 15
+        )))
+        let expectedFivePM = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 8, hour: 17, minute: 0
+        )))
+        XCTAssertEqual(
+            FollowUpSchedulePreset.today.targetDueAt(from: morning, calendar: calendar),
+            expectedFivePM.timeIntervalSince1970,
+            accuracy: 0.001
+        )
+
+        let evening = try XCTUnwrap(calendar.date(from: DateComponents(
+            year: 2026, month: 12, day: 8, hour: 21, minute: 30
+        )))
+        XCTAssertEqual(
+            FollowUpSchedulePreset.today.targetDueAt(from: evening, calendar: calendar),
+            evening.timeIntervalSince1970,
+            accuracy: 0.001
+        )
+
+        // Tomorrow & Next Week align with FollowUpSnoozePreset.
+        XCTAssertEqual(
+            FollowUpSchedulePreset.tomorrow.targetDueAt(from: morning, calendar: calendar),
+            FollowUpSnoozePreset.tomorrow.targetDueAt(from: morning, calendar: calendar),
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            FollowUpSchedulePreset.nextWeek.targetDueAt(from: morning, calendar: calendar),
+            FollowUpSnoozePreset.nextWeek.targetDueAt(from: morning, calendar: calendar),
+            accuracy: 0.001
+        )
+    }
+
     func testAtomicBulkFollowUpScheduleCompleteRollbackAndSyncPropagation() throws {
         let (store, entries) = try makeStoreWithFixtureAlerts()
         let ids = entries.map(\.id)

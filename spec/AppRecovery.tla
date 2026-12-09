@@ -61,15 +61,17 @@ AbortVisualOnUserInput == /\ active /\ mode = "visual_ax" /\ userActive
                           /\ active' = FALSE /\ action' = "none" /\ mode' = "none"
                           /\ UNCHANGED <<selected, snapshot, lastWrite, paused, steps, fdaGranted, userActive>>
 
+ProgressVisual == StepVisual \/ AbortVisualOnUserInput
+
 Stop == /\ active /\ active' = FALSE /\ action' = "none" /\ mode' = "none"
         /\ UNCHANGED <<selected, snapshot, lastWrite, paused, steps, fdaGranted, userActive>>
 
 Next == Configure \/ Observe \/ ToggleFDA \/ ToggleUserActive \/ Persist \/ Pause
         \/ StartSilent \/ FinishSilent
-        \/ StartVisual \/ StepVisual \/ AbortVisualOnUserInput
+        \/ StartVisual \/ ProgressVisual
         \/ Stop
 
-Spec == Init /\ [][Next]_vars /\ WF_vars(FinishSilent) /\ WF_vars(StepVisual) /\ WF_vars(AbortVisualOnUserInput)
+Spec == Init /\ [][Next]_vars /\ WF_vars(FinishSilent) /\ WF_vars(ProgressVisual)
 
 TypeOK == /\ selected \subseteq Apps /\ snapshot \subseteq Apps
           /\ lastWrite \subseteq Apps /\ active \in BOOLEAN /\ paused \in BOOLEAN

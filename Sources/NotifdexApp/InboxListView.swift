@@ -246,6 +246,23 @@ extension WorkflowView {
                 model.setSaved([entry.id], saved: !entry.saved)
             }
             .disabled(!ready || model.busy)
+            if model.mode != .today && model.mode != .hidden {
+                Divider()
+                Menu(summary.followUpMenuTitle) {
+                    ForEach(FollowUpSchedulePreset.allCases) { preset in
+                        Button(preset.title) {
+                            model.scheduleFollowUps([entry.id], preset: preset)
+                        }
+                    }
+                }
+                .disabled(!ready || model.busy)
+                if summary.canMarkDone {
+                    Button(summary.markDoneTitle) {
+                        model.completeFollowUps(summary.openFollowUpIDs)
+                    }
+                    .disabled(!ready || model.busy)
+                }
+            }
             Divider()
             if model.mode == .hidden {
                 if entry.individuallyHidden {
@@ -324,6 +341,23 @@ extension WorkflowView {
             if summary.canUnsave {
                 Button(summary.unsaveTitle) { model.setSaved(summary.ids, saved: false) }
                     .disabled(!ready || model.busy)
+            }
+            if model.mode != .today && model.mode != .hidden {
+                Divider()
+                Menu(summary.followUpMenuTitle) {
+                    ForEach(FollowUpSchedulePreset.allCases) { preset in
+                        Button(preset.title) {
+                            model.scheduleFollowUps(summary.ids, preset: preset)
+                        }
+                    }
+                }
+                .disabled(!ready || model.busy)
+                if summary.canMarkDone {
+                    Button(summary.markDoneTitle) {
+                        model.completeFollowUps(summary.openFollowUpIDs)
+                    }
+                    .disabled(!ready || model.busy)
+                }
             }
             Divider()
             if model.mode == .hidden {

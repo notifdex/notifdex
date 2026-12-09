@@ -26,6 +26,42 @@ public enum FollowUpSnoozePreset: String, CaseIterable, Identifiable, Equatable,
     }
 }
 
+/// Quick follow-up scheduling presets for Inbox, Flagged, Saved, and People alerts.
+public enum FollowUpSchedulePreset: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case today
+    case tomorrow
+    case nextWeek
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .today: "Today"
+        case .tomorrow: "Tomorrow"
+        case .nextWeek: "Next Week"
+        }
+    }
+
+    /// Computes the target due timestamp:
+    /// - `.today`: 5:00 PM local time today when still earlier in the day, otherwise `now` (stays on today).
+    /// - `.tomorrow` / `.nextWeek`: 9:00 AM local time +1 or +7 days (matching `FollowUpSnoozePreset`).
+    public func targetDueAt(from now: Date = .now, calendar: Calendar = .current) -> Double {
+        switch self {
+        case .today:
+            let startOfToday = calendar.startOfDay(for: now)
+            if let fivePM = calendar.date(bySettingHour: 17, minute: 0, second: 0, of: startOfToday),
+               now < fivePM {
+                return fivePM.timeIntervalSince1970
+            }
+            return now.timeIntervalSince1970
+        case .tomorrow:
+            return FollowUpSnoozePreset.tomorrow.targetDueAt(from: now, calendar: calendar)
+        case .nextWeek:
+            return FollowUpSnoozePreset.nextWeek.targetDueAt(from: now, calendar: calendar)
+        }
+    }
+}
+
 /// Summarizes the aggregate state and available bulk actions for a set of
 /// targeted inbox alerts (either the active multi-selection or a single
 /// right-clicked unselected item).
@@ -164,6 +200,17 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
 
     public var rescheduleTitle: String {
         openFollowUpCount == 1 ? "Reschedule" : "Reschedule \(openFollowUpCount) Follow-ups"
+    }
+
+    public var followUpMenuTitle: String {
+        isSingle ? "Follow Up" : "Follow Up \(count) Alerts"
+    }
+
+    public var scheduleTitle: String {
+        if isSingle {
+            return openFollowUpCount == 1 ? "Reschedule" : "Add Follow-up"
+        }
+        return openFollowUpCount == count ? "Reschedule \(count) Follow-ups" : "Schedule \(count) Alerts"
     }
 
     /// Smart target state for compact single-button toggles (e.g., floating bar):

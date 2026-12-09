@@ -385,7 +385,7 @@ struct AppCenter: View {
             total: model.state.total,
             apps: model.state.summaries.map(\.appLabel),
             appsView: { AppsModalView(model: model) },
-            recoveryView: { RecoveryModalView(model: model) }
+            settingsView: { SettingsModalView(model: model) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.notifdexAppearanceConfig, config)

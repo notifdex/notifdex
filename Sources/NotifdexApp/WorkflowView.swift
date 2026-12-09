@@ -5,7 +5,7 @@ import NotifdexCore
 import NotifdexMac
 
 @MainActor
-struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
+struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
     @ObservedObject var appModel: AppModel
     @ObservedObject var appearance: AppearanceSettings
     @StateObject var model: WorkflowModel
@@ -18,7 +18,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     let total: Int
     let apps: [String]
     let appsView: () -> AppsContent
-    let recoveryView: () -> RecoveryContent
+    let settingsView: () -> SettingsContent
 
     init(
         appModel: AppModel,
@@ -28,7 +28,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         total: Int,
         apps: [String],
         @ViewBuilder appsView: @escaping () -> AppsContent,
-        @ViewBuilder recoveryView: @escaping () -> RecoveryContent
+        @ViewBuilder settingsView: @escaping () -> SettingsContent
     ) {
         self.appModel = appModel
         self.appearance = appearance
@@ -40,7 +40,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
         self.total = total
         self.apps = apps
         self.appsView = appsView
-        self.recoveryView = recoveryView
+        self.settingsView = settingsView
     }
 
     var themeTokens: ThemeTokens {
@@ -146,15 +146,15 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                         badgeText: activeModal == .apps && appModel.enabledAppCount > 0
                             ? "\(appModel.enabledAppCount) enabled"
                             : nil,
-                        showsActivityDot: activeModal == .recovery && appModel.state.recovering,
+                        showsActivityDot: activeModal == .settings && appModel.state.recovering,
                         containerSize: geometry.size,
                         onDismiss: { appModel.dismissUtilityModal() }
                     ) {
                         switch activeModal {
                         case .apps:
                             appsView()
-                        case .recovery:
-                            recoveryView()
+                        case .settings:
+                            settingsView()
                         }
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
@@ -359,27 +359,45 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
     }
 
     private var collectionStatusPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let recoverySummary = appModel.recoveryPresentation
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(collectionIndicatorColor)
                     .frame(width: 7, height: 7)
                 Text(appModel.state.status).font(.headline)
             }
-            Text(appModel.state.lastScan)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
             Text("\(appModel.state.total) saved observations")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(recoverySummary.headline)
+                    .font(.callout.weight(.medium))
+                Text(recoverySummary.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(appModel.state.recovering ? "Scanning…" : "Scan Notification Center") {
+                        appModel.worker.recoverNow()
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .disabled(!appModel.recoveryEnabled)
+
+                    Button("Recovery Settings…") {
+                        appModel.openSettings(tab: .recovery)
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                }
+            }
             Divider()
             Toggle("Paused", isOn: appModel.pauseBinding)
                 .toggleStyle(.switch)
                 .disabled(!appModel.state.ready || appModel.saving)
         }
         .padding(16)
-        .frame(width: 280)
+        .frame(width: 300)
     }
 
     private var sidebar: some View {
@@ -534,7 +552,7 @@ struct WorkflowView<AppsContent: View, RecoveryContent: View>: View {
                     Text("\(appModel.enabledAppCount)")
                         .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.tertiary)
-                } else if modal == .recovery && appModel.state.recovering {
+                } else if modal == .settings && appModel.state.recovering {
                     Circle()
                         .fill(tokens.accent)
                         .frame(width: 5.5, height: 5.5)

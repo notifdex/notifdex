@@ -7,7 +7,7 @@ final class UtilityModalLayoutTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(kind.preferredWidth, 440, "\(kind.title) should be at least 440pt wide")
             XCTAssertLessThanOrEqual(kind.preferredWidth, 560, "\(kind.title) should be at most 560pt wide")
         }
-        XCTAssertLessThan(UtilityModalKind.apps.preferredWidth, UtilityModalKind.recovery.preferredWidth)
+        XCTAssertLessThan(UtilityModalKind.apps.preferredWidth, UtilityModalKind.settings.preferredWidth)
     }
 
     func testWideWindowUsesPreferredCompactWidthInsteadOfFullWidth() {
@@ -16,10 +16,10 @@ final class UtilityModalLayoutTests: XCTestCase {
         XCTAssertEqual(apps.maxHeight, 540)
         XCTAssertEqual(apps.cornerRadius, 20)
 
-        let recovery = UtilityModalGeometry.resolve(for: .recovery, containerWidth: 1440, containerHeight: 900)
-        XCTAssertEqual(recovery.width, 540)
-        XCTAssertEqual(recovery.maxHeight, 680)
-        XCTAssertEqual(recovery.cornerRadius, 20)
+        let settings = UtilityModalGeometry.resolve(for: .settings, containerWidth: 1440, containerHeight: 900)
+        XCTAssertEqual(settings.width, 560)
+        XCTAssertEqual(settings.maxHeight, 640)
+        XCTAssertEqual(settings.cornerRadius, 20)
     }
 
     func testNarrowWindowClampsWidthAndHeightWithinInsets() {
@@ -27,9 +27,9 @@ final class UtilityModalLayoutTests: XCTestCase {
         XCTAssertEqual(apps.width, 372)
         XCTAssertEqual(apps.maxHeight, 428)
 
-        let recovery = UtilityModalGeometry.resolve(for: .recovery, containerWidth: 480, containerHeight: 600)
-        XCTAssertEqual(recovery.width, 432)
-        XCTAssertEqual(recovery.maxHeight, 528)
+        let settings = UtilityModalGeometry.resolve(for: .settings, containerWidth: 480, containerHeight: 600)
+        XCTAssertEqual(settings.width, 432)
+        XCTAssertEqual(settings.maxHeight, 528)
     }
 
     func testTinyWindowNeverCollapsesBelowReadableFloor() {
@@ -59,22 +59,22 @@ final class UtilityModalLayoutTests: XCTestCase {
         XCTAssertTrue(state.appearancePopoverOpen)
         XCTAssertEqual(state.openFloatingSurfaceCount, 1)
 
-        // Toggling Recovery opens Recovery and closes Appearance popover.
-        state.toggleModal(.recovery)
-        XCTAssertEqual(state.activeModal, .recovery)
+        // Toggling Settings opens Settings and closes Appearance popover.
+        state.toggleModal(.settings)
+        XCTAssertEqual(state.activeModal, .settings)
         XCTAssertFalse(state.appearancePopoverOpen)
         XCTAssertEqual(state.openFloatingSurfaceCount, 1)
 
-        // Toggling Recovery again dismisses it cleanly.
-        state.toggleModal(.recovery)
+        // Toggling Settings again dismisses it cleanly.
+        state.toggleModal(.settings)
         XCTAssertNil(state.activeModal)
         XCTAssertEqual(state.openFloatingSurfaceCount, 0)
     }
 
-    func testStorageCleanupSheetNeverOutlivesRecoveryModal() {
+    func testStorageCleanupSheetRequiresSettingsStorageTabAndNeverOutlivesIt() {
         var state = UtilityModalPresentationState()
 
-        // Cannot open storage cleanup sheet outside Recovery.
+        // Cannot open storage cleanup sheet outside Settings → Storage.
         state.openStorageCleanupSheet()
         XCTAssertFalse(state.storageCleanupSheetOpen)
 
@@ -82,8 +82,22 @@ final class UtilityModalLayoutTests: XCTestCase {
         state.openStorageCleanupSheet()
         XCTAssertFalse(state.storageCleanupSheetOpen)
 
-        // Can open inside Recovery; switching to Apps or dismissing closes it.
-        state.openModal(.recovery)
+        // Opening Settings defaults to Recovery tab — storage sheet must still be blocked.
+        state.openModal(.settings)
+        XCTAssertEqual(state.settingsTab, .recovery)
+        state.openStorageCleanupSheet()
+        XCTAssertFalse(state.storageCleanupSheetOpen)
+
+        // Switching to Storage tab allows the sheet; switching away closes it.
+        state.selectSettingsTab(.storage)
+        state.openStorageCleanupSheet()
+        XCTAssertTrue(state.storageCleanupSheetOpen)
+
+        state.selectSettingsTab(.sync)
+        XCTAssertFalse(state.storageCleanupSheetOpen)
+
+        // Opening directly to Storage tab, then switching to Apps or status popover dismisses both.
+        state.openSettings(tab: .storage)
         state.openStorageCleanupSheet()
         XCTAssertTrue(state.storageCleanupSheetOpen)
 
@@ -91,8 +105,7 @@ final class UtilityModalLayoutTests: XCTestCase {
         XCTAssertEqual(state.activeModal, .apps)
         XCTAssertFalse(state.storageCleanupSheetOpen)
 
-        // Opening again in Recovery, then opening status popover dismisses both.
-        state.openModal(.recovery)
+        state.openSettings(tab: .storage)
         state.openStorageCleanupSheet()
         XCTAssertTrue(state.storageCleanupSheetOpen)
 
@@ -100,5 +113,54 @@ final class UtilityModalLayoutTests: XCTestCase {
         XCTAssertNil(state.activeModal)
         XCTAssertFalse(state.storageCleanupSheetOpen)
         XCTAssertTrue(state.statusPopoverOpen)
+    }
+
+    func testRecoveryStatusPresentationTranslatesRawTelemetryToPlainEnglish() {
+        let active = RecoveryStatusPresentation.describe(
+            recovering: true,
+            recoveryStatus: "Opening retained notifications",
+            recoveryError: nil,
+            recoveryBlocker: nil
+        )
+        XCTAssertEqual(active.headline, "Scanning Notification Center…")
+        XCTAssertEqual(active.tone, .active)
+
+        let recovered = RecoveryStatusPresentation.describe(
+            recovering: false,
+            recoveryStatus: "Saved 4; peak observed 6; duplicate sightings 2. Expanded 1 stack (X).",
+            recoveryError: nil,
+            recoveryBlocker: nil
+        )
+        XCTAssertEqual(recovered.headline, "Recovered 4 missed alerts")
+        XCTAssertEqual(recovered.tone, .positive)
+        XCTAssertEqual(recovered.technicalDetails, "Saved 4; peak observed 6; duplicate sightings 2. Expanded 1 stack (X).")
+
+        let caughtUp = RecoveryStatusPresentation.describe(
+            recovering: false,
+            recoveryStatus: "Saved 0; peak observed 3; duplicate sightings 3. Recovery reached a stable viewport.",
+            recoveryError: nil,
+            recoveryBlocker: nil
+        )
+        XCTAssertEqual(caughtUp.headline, "All caught up")
+        XCTAssertEqual(caughtUp.tone, .positive)
+
+        let clockFailure = RecoveryStatusPresentation.describe(
+            recovering: false,
+            recoveryStatus: "Menu bar clock controls were not exposed",
+            recoveryError: "Menu bar clock controls were not exposed",
+            recoveryBlocker: nil
+        )
+        XCTAssertEqual(clockFailure.headline, "Couldn't open Notification Center automatically")
+        XCTAssertTrue(clockFailure.suggestsManualOpen)
+        XCTAssertFalse(clockFailure.suggestsAccessibilitySettings)
+
+        let axError = RecoveryStatusPresentation.describe(
+            recovering: false,
+            recoveryStatus: "Accessibility AXChildren error -25204",
+            recoveryError: "Accessibility AXChildren error -25204",
+            recoveryBlocker: nil
+        )
+        XCTAssertEqual(axError.headline, "Accessibility access needs attention")
+        XCTAssertTrue(axError.suggestsAccessibilitySettings)
     }
 }

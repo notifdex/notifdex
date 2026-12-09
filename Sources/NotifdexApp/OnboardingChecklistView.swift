@@ -86,7 +86,7 @@ struct OnboardingChecklistView: View {
                     highlighted: progress.nextRecommendedStep == .firstCapture
                 ) {
                     if !progress.isFirstCaptureComplete {
-                        Button("Open Recovery") { appModel.openUtilityModal(.recovery) }
+                        Button("Open Recovery Settings") { appModel.openSettings(tab: .recovery) }
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                     }
                 }

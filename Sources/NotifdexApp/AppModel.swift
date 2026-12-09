@@ -38,6 +38,8 @@ final class AppModel: ObservableObject {
     @Published var customLabel = ""
     @Published var showingCollectionStatus = false
     @Published var activeUtilityModal: UtilityModalKind?
+    @Published var settingsTab: SettingsModalTab = .recovery
+    @Published var showingRecoveryDiagnostics = false
     @Published var syncPaired = false
     @Published var autoSyncEnabled = true
     @Published var syncDevices: [SyncDeviceRecord] = []
@@ -280,6 +282,15 @@ final class AppModel: ObservableObject {
         state.recoveryBlocker == nil
     }
 
+    var recoveryPresentation: RecoveryStatusPresentation {
+        RecoveryStatusPresentation.describe(
+            recovering: state.recovering,
+            recoveryStatus: state.recoveryStatus,
+            recoveryError: state.recoveryError,
+            recoveryBlocker: state.recoveryBlocker
+        )
+    }
+
     var enabledAppCount: Int {
         state.settings?.apps.filter(\.enabled).count ?? 0
     }
@@ -287,10 +298,22 @@ final class AppModel: ObservableObject {
     func openUtilityModal(_ kind: UtilityModalKind) {
         showingCollectionStatus = false
         appearance.showingStudio = false
-        if kind != .recovery {
+        if kind != .settings || settingsTab != .storage {
             confirmingStorageCleanup = nil
         }
         activeUtilityModal = kind
+    }
+
+    func openSettings(tab: SettingsModalTab) {
+        settingsTab = tab
+        openUtilityModal(.settings)
+    }
+
+    func selectSettingsTab(_ tab: SettingsModalTab) {
+        settingsTab = tab
+        if tab != .storage {
+            confirmingStorageCleanup = nil
+        }
     }
 
     func toggleUtilityModal(_ kind: UtilityModalKind) {
@@ -304,6 +327,10 @@ final class AppModel: ObservableObject {
     func dismissUtilityModal() {
         activeUtilityModal = nil
         confirmingStorageCleanup = nil
+    }
+
+    func revealDataFolder() {
+        NSWorkspace.shared.activateFileViewerSelecting([worker.directory])
     }
 
     private func setupAutoSyncEngine() {

@@ -1,18 +1,18 @@
 -------------------------- MODULE UtilityModals --------------------------
 EXTENDS Naturals
 
-CONSTANTS WorkspaceModes, UtilityModals
+CONSTANTS WorkspaceModes, UtilityModals, SettingsTabs
 
 WidthClasses == {"wide", "compact"}
 AlertSelections == {"none", "alert_1"}
 ModalStates == UtilityModals \cup {"none"}
 
 VARIABLES widthClass, activeMode, selectedAlert,
-          activeModal, statusPopoverOpen, appearancePopoverOpen,
+          activeModal, settingsTab, statusPopoverOpen, appearancePopoverOpen,
           storageSheetOpen, action
 
 vars == <<widthClass, activeMode, selectedAlert,
-          activeModal, statusPopoverOpen, appearancePopoverOpen,
+          activeModal, settingsTab, statusPopoverOpen, appearancePopoverOpen,
           storageSheetOpen, action>>
 
 FloatingSurfaceCount ==
@@ -25,6 +25,7 @@ Init ==
     /\ activeMode \in WorkspaceModes
     /\ selectedAlert = "none"
     /\ activeModal = "none"
+    /\ settingsTab = "recovery"
     /\ statusPopoverOpen = FALSE
     /\ appearancePopoverOpen = FALSE
     /\ storageSheetOpen = FALSE
@@ -35,7 +36,7 @@ ResizeWindow(w) ==
     /\ w # widthClass
     /\ widthClass' = w
     /\ action' = "resize"
-    /\ UNCHANGED <<activeMode, selectedAlert, activeModal, statusPopoverOpen, appearancePopoverOpen, storageSheetOpen>>
+    /\ UNCHANGED <<activeMode, selectedAlert, activeModal, settingsTab, statusPopoverOpen, appearancePopoverOpen, storageSheetOpen>>
 
 SelectWorkspaceMode(m) ==
     /\ m \in WorkspaceModes
@@ -44,23 +45,23 @@ SelectWorkspaceMode(m) ==
     /\ activeModal' = "none"
     /\ storageSheetOpen' = FALSE
     /\ action' = "select_mode"
-    /\ UNCHANGED <<widthClass, statusPopoverOpen, appearancePopoverOpen>>
+    /\ UNCHANGED <<widthClass, settingsTab, statusPopoverOpen, appearancePopoverOpen>>
 
 SelectAlert(a) ==
     /\ a \in AlertSelections
     /\ activeModal = "none"
     /\ selectedAlert' = a
     /\ action' = "select_alert"
-    /\ UNCHANGED <<widthClass, activeMode, activeModal, statusPopoverOpen, appearancePopoverOpen, storageSheetOpen>>
+    /\ UNCHANGED <<widthClass, activeMode, activeModal, settingsTab, statusPopoverOpen, appearancePopoverOpen, storageSheetOpen>>
 
 OpenModal(k) ==
     /\ k \in UtilityModals
     /\ activeModal' = k
     /\ statusPopoverOpen' = FALSE
     /\ appearancePopoverOpen' = FALSE
-    /\ storageSheetOpen' = IF k = "recovery" THEN storageSheetOpen ELSE FALSE
+    /\ storageSheetOpen' = IF k = "settings" /\ settingsTab = "storage" THEN storageSheetOpen ELSE FALSE
     /\ action' = "open_modal"
-    /\ UNCHANGED <<widthClass, activeMode, selectedAlert>>
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, settingsTab>>
 
 ToggleModal(k) ==
     /\ k \in UtilityModals
@@ -73,27 +74,36 @@ ToggleModal(k) ==
                /\ appearancePopoverOpen' = FALSE
                /\ storageSheetOpen' = FALSE
     /\ action' = "toggle_modal"
-    /\ UNCHANGED <<widthClass, activeMode, selectedAlert>>
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, settingsTab>>
+
+SelectSettingsTab(t) ==
+    /\ activeModal = "settings"
+    /\ t \in SettingsTabs
+    /\ settingsTab' = t
+    /\ storageSheetOpen' = IF t = "storage" THEN storageSheetOpen ELSE FALSE
+    /\ action' = "select_settings_tab"
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, activeModal, statusPopoverOpen, appearancePopoverOpen>>
 
 DismissModal ==
     /\ activeModal # "none"
     /\ activeModal' = "none"
     /\ storageSheetOpen' = FALSE
     /\ action' = "dismiss_modal"
-    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, statusPopoverOpen, appearancePopoverOpen>>
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, settingsTab, statusPopoverOpen, appearancePopoverOpen>>
 
 OpenStorageCleanupSheet ==
-    /\ activeModal = "recovery"
+    /\ activeModal = "settings"
+    /\ settingsTab = "storage"
     /\ ~storageSheetOpen
     /\ storageSheetOpen' = TRUE
     /\ action' = "open_storage_sheet"
-    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, activeModal, statusPopoverOpen, appearancePopoverOpen>>
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, activeModal, settingsTab, statusPopoverOpen, appearancePopoverOpen>>
 
 CloseStorageCleanupSheet ==
     /\ storageSheetOpen
     /\ storageSheetOpen' = FALSE
     /\ action' = "close_storage_sheet"
-    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, activeModal, statusPopoverOpen, appearancePopoverOpen>>
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, activeModal, settingsTab, statusPopoverOpen, appearancePopoverOpen>>
 
 ToggleStatusPopover ==
     /\ statusPopoverOpen' = ~statusPopoverOpen
@@ -103,7 +113,7 @@ ToggleStatusPopover ==
                /\ storageSheetOpen' = FALSE
           ELSE UNCHANGED <<appearancePopoverOpen, activeModal, storageSheetOpen>>
     /\ action' = "toggle_status"
-    /\ UNCHANGED <<widthClass, activeMode, selectedAlert>>
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, settingsTab>>
 
 ToggleAppearancePopover ==
     /\ appearancePopoverOpen' = ~appearancePopoverOpen
@@ -113,7 +123,7 @@ ToggleAppearancePopover ==
                /\ storageSheetOpen' = FALSE
           ELSE UNCHANGED <<statusPopoverOpen, activeModal, storageSheetOpen>>
     /\ action' = "toggle_appearance"
-    /\ UNCHANGED <<widthClass, activeMode, selectedAlert>>
+    /\ UNCHANGED <<widthClass, activeMode, selectedAlert, settingsTab>>
 
 Next ==
     \/ \E w \in WidthClasses : ResizeWindow(w)
@@ -121,6 +131,7 @@ Next ==
     \/ \E a \in AlertSelections : SelectAlert(a)
     \/ \E k \in UtilityModals : OpenModal(k)
     \/ \E k \in UtilityModals : ToggleModal(k)
+    \/ \E t \in SettingsTabs : SelectSettingsTab(t)
     \/ DismissModal
     \/ OpenStorageCleanupSheet
     \/ CloseStorageCleanupSheet
@@ -134,6 +145,7 @@ TypeOK ==
     /\ activeMode \in WorkspaceModes
     /\ selectedAlert \in AlertSelections
     /\ activeModal \in ModalStates
+    /\ settingsTab \in SettingsTabs
     /\ statusPopoverOpen \in BOOLEAN
     /\ appearancePopoverOpen \in BOOLEAN
     /\ storageSheetOpen \in BOOLEAN
@@ -144,11 +156,11 @@ WorkspaceModeNeverUtility ==
 AtMostOneFloatingSurfaceOpen ==
     FloatingSurfaceCount <= 1
 
-StorageSheetRequiresRecoveryModal ==
-    storageSheetOpen => activeModal = "recovery"
+StorageSheetRequiresSettingsStorageTab ==
+    storageSheetOpen => (activeModal = "settings" /\ settingsTab = "storage")
 
 ModalActionsPreserveWorkspaceContext == [][
-    (action' \in {"open_modal", "toggle_modal", "dismiss_modal", "open_storage_sheet", "close_storage_sheet"})
+    (action' \in {"open_modal", "toggle_modal", "select_settings_tab", "dismiss_modal", "open_storage_sheet", "close_storage_sheet"})
         => (activeMode' = activeMode /\ selectedAlert' = selectedAlert)
     ]_vars
 =============================================================================

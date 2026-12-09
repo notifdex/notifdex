@@ -15,7 +15,7 @@ APP_ENTRY_FILES = (
     "NotifdexApp.swift",
     "AppModel.swift",
     "AppsModalView.swift",
-    "RecoveryModalView.swift",
+    "SettingsModalView.swift",
 )
 
 
@@ -48,16 +48,19 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         modal_core = modal_core_path.read_text()
 
         self.assertNotIn("TabView {", app_source)
-        # Apps and Recovery are presented as compact glassmorphic modals, not full-width WorkflowMode pages.
+        # Apps and Settings are presented as compact glassmorphic modals, not full-width WorkflowMode pages.
         self.assertNotIn('case apps = "Apps"', workflow)
-        self.assertNotIn('case recovery = "Recovery"', workflow)
+        self.assertNotIn('case settings = "Settings"', workflow)
         self.assertIn('case apps = "Apps"', modal_core)
-        self.assertIn('case recovery = "Recovery"', modal_core)
+        self.assertIn('case settings = "Settings"', modal_core)
+        self.assertIn("enum SettingsModalTab", modal_core)
+        self.assertIn("struct RecoveryStatusPresentation", modal_core)
         self.assertIn("UtilityModalOverlay(", workflow)
         self.assertIn("ForEach(UtilityModalKind.allCases)", workflow)
         self.assertIn("sidebarUtilityButton(", workflow)
         self.assertIn("appModel.openUtilityModal(.apps)", onboarding)
-        self.assertIn("appModel.openUtilityModal(.recovery)", onboarding)
+        self.assertIn("appModel.openSettings(tab: .recovery)", onboarding)
+        self.assertIn("Scan Notification Center", workflow)
         # Content-fitted modal body + native within-window blur + 1px rim highlight + soft outer shadow.
         self.assertIn("ViewThatFits(in: .vertical)", overlay)
         self.assertIn(".notifdexGlassModal(", overlay)
@@ -70,10 +73,10 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         tla_text = (spec_dir / "UtilityModals.tla").read_text()
         cfg_text = (spec_dir / "UtilityModals.cfg").read_text()
         self.assertIn("AtMostOneFloatingSurfaceOpen", tla_text)
-        self.assertIn("StorageSheetRequiresRecoveryModal", tla_text)
+        self.assertIn("StorageSheetRequiresSettingsStorageTab", tla_text)
         self.assertIn("ModalActionsPreserveWorkspaceContext", tla_text)
         self.assertIn("AtMostOneFloatingSurfaceOpen", cfg_text)
-        self.assertIn("StorageSheetRequiresRecoveryModal", cfg_text)
+        self.assertIn("StorageSheetRequiresSettingsStorageTab", cfg_text)
         self.assertIn("ModalActionsPreserveWorkspaceContext", cfg_text)
 
     def test_utility_modals_tla_model_exhaustive_invariants(self):
@@ -81,33 +84,36 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         from collections import deque
 
         workspace_modes = ("inbox", "people", "notes")
-        utility_modals = ("apps", "recovery")
+        utility_modals = ("apps", "settings")
+        settings_tabs = ("recovery", "sync", "storage", "agents", "general")
         width_classes = ("wide", "compact")
         alert_selections = ("none", "alert_1")
 
-        # State tuple: (width_class, active_mode, selected_alert, active_modal, status_open, appearance_open, storage_sheet)
+        # State tuple: (width_class, active_mode, selected_alert, active_modal, settings_tab, status_open, appearance_open, storage_sheet)
         initial_states = [
-            ("wide", m, "none", "none", False, False, False)
+            ("wide", m, "none", "none", "recovery", False, False, False)
             for m in workspace_modes
         ]
         visited = set(initial_states)
         queue = deque(initial_states)
 
         saw_apps = False
-        saw_recovery_sheet = False
+        saw_storage_sheet = False
 
         while queue:
             state = queue.popleft()
-            wc, mode, alert, modal, status_open, app_open, sheet_open = state
+            wc, mode, alert, modal, tab, status_open, app_open, sheet_open = state
 
             # Invariants
             self.assertIn(mode, workspace_modes)
             self.assertNotIn(mode, utility_modals)
+            self.assertIn(tab, settings_tabs)
             floating_count = int(modal != "none") + int(status_open) + int(app_open)
             self.assertLessEqual(floating_count, 1, f"AtMostOneFloatingSurfaceOpen violated in {state}")
             if sheet_open:
-                self.assertEqual(modal, "recovery", f"StorageSheetRequiresRecoveryModal violated in {state}")
-                saw_recovery_sheet = True
+                self.assertEqual(modal, "settings", f"StorageSheetRequiresSettingsStorageTab violated in {state}")
+                self.assertEqual(tab, "storage", f"StorageSheetRequiresSettingsStorageTab violated in {state}")
+                saw_storage_sheet = True
             if modal == "apps":
                 saw_apps = True
 
@@ -115,47 +121,53 @@ class AppCenterLayoutContractTests(unittest.TestCase):
             # ResizeWindow
             for w in width_classes:
                 if w != wc:
-                    next_transitions.append(("resize", (w, mode, alert, modal, status_open, app_open, sheet_open)))
+                    next_transitions.append(("resize", (w, mode, alert, modal, tab, status_open, app_open, sheet_open)))
             # SelectWorkspaceMode
             for m in workspace_modes:
-                next_transitions.append(("select_mode", (wc, m, "none", "none", status_open, app_open, False)))
+                next_transitions.append(("select_mode", (wc, m, "none", "none", tab, status_open, app_open, False)))
             # SelectAlert
             if modal == "none":
                 for a in alert_selections:
-                    next_transitions.append(("select_alert", (wc, mode, a, modal, status_open, app_open, sheet_open)))
+                    next_transitions.append(("select_alert", (wc, mode, a, modal, tab, status_open, app_open, sheet_open)))
             # OpenModal
             for k in utility_modals:
-                next_transitions.append(("open_modal", (wc, mode, alert, k, False, False, sheet_open if k == "recovery" else False)))
+                next_sheet = sheet_open if (k == "settings" and tab == "storage") else False
+                next_transitions.append(("open_modal", (wc, mode, alert, k, tab, False, False, next_sheet)))
             # ToggleModal
             for k in utility_modals:
                 if modal == k:
-                    next_transitions.append(("toggle_modal", (wc, mode, alert, "none", status_open, app_open, False)))
+                    next_transitions.append(("toggle_modal", (wc, mode, alert, "none", tab, status_open, app_open, False)))
                 else:
-                    next_transitions.append(("toggle_modal", (wc, mode, alert, k, False, False, False)))
+                    next_transitions.append(("toggle_modal", (wc, mode, alert, k, tab, False, False, False)))
+            # SelectSettingsTab
+            if modal == "settings":
+                for t in settings_tabs:
+                    next_sheet = sheet_open if t == "storage" else False
+                    next_transitions.append(("select_settings_tab", (wc, mode, alert, modal, t, status_open, app_open, next_sheet)))
             # DismissModal
             if modal != "none":
-                next_transitions.append(("dismiss_modal", (wc, mode, alert, "none", status_open, app_open, False)))
+                next_transitions.append(("dismiss_modal", (wc, mode, alert, "none", tab, status_open, app_open, False)))
             # OpenStorageCleanupSheet
-            if modal == "recovery" and not sheet_open:
-                next_transitions.append(("open_storage_sheet", (wc, mode, alert, modal, status_open, app_open, True)))
+            if modal == "settings" and tab == "storage" and not sheet_open:
+                next_transitions.append(("open_storage_sheet", (wc, mode, alert, modal, tab, status_open, app_open, True)))
             # CloseStorageCleanupSheet
             if sheet_open:
-                next_transitions.append(("close_storage_sheet", (wc, mode, alert, modal, status_open, app_open, False)))
+                next_transitions.append(("close_storage_sheet", (wc, mode, alert, modal, tab, status_open, app_open, False)))
             # ToggleStatusPopover
             next_status = not status_open
             if next_status:
-                next_transitions.append(("toggle_status", (wc, mode, alert, "none", True, False, False)))
+                next_transitions.append(("toggle_status", (wc, mode, alert, "none", tab, True, False, False)))
             else:
-                next_transitions.append(("toggle_status", (wc, mode, alert, modal, False, app_open, sheet_open)))
+                next_transitions.append(("toggle_status", (wc, mode, alert, modal, tab, False, app_open, sheet_open)))
             # ToggleAppearancePopover
             next_app = not app_open
             if next_app:
-                next_transitions.append(("toggle_appearance", (wc, mode, alert, "none", False, True, False)))
+                next_transitions.append(("toggle_appearance", (wc, mode, alert, "none", tab, False, True, False)))
             else:
-                next_transitions.append(("toggle_appearance", (wc, mode, alert, modal, status_open, False, sheet_open)))
+                next_transitions.append(("toggle_appearance", (wc, mode, alert, modal, tab, status_open, False, sheet_open)))
 
             for action_name, nxt in next_transitions:
-                if action_name in ("open_modal", "toggle_modal", "dismiss_modal", "open_storage_sheet", "close_storage_sheet"):
+                if action_name in ("open_modal", "toggle_modal", "select_settings_tab", "dismiss_modal", "open_storage_sheet", "close_storage_sheet"):
                     self.assertEqual(nxt[1], mode, f"{action_name} mutated activeMode")
                     self.assertEqual(nxt[2], alert, f"{action_name} mutated selectedAlert")
                 if nxt not in visited:
@@ -163,7 +175,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
                     queue.append(nxt)
 
         self.assertTrue(saw_apps, "Apps modal state must be reachable")
-        self.assertTrue(saw_recovery_sheet, "Recovery + storage cleanup sheet state must be reachable")
+        self.assertTrue(saw_storage_sheet, "Settings Storage tab + storage cleanup sheet state must be reachable")
         self.assertGreater(len(visited), 40)
 
     def test_inspector_uses_model_selection_and_keeps_people_overview(self):

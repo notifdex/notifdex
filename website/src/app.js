@@ -1354,9 +1354,32 @@
 // iOS 27 walkthrough video synced setup steps
 (() => {
   const video = document.getElementById("ios-walkthrough-video");
+  const videoSlot = document.getElementById("ios-setup-video-slot");
   const steps = Array.from(document.querySelectorAll(".walkthrough-step[data-step-start]"));
   const timeEl = document.getElementById("ios-walkthrough-time");
   if (!(video instanceof HTMLVideoElement) || !steps.length) return;
+
+  const reducedMotionQuery = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+
+  function scrollVideoIntoViewIfNeeded() {
+    const targetEl = videoSlot || video;
+    const videoRect = video.getBoundingClientRect();
+    const viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
+    const visibleHeight = Math.max(
+      0,
+      Math.min(viewportH, videoRect.bottom) - Math.max(0, videoRect.top)
+    );
+    const mostlyVisible =
+      videoRect.height > 0 && visibleHeight >= Math.min(videoRect.height * 0.6, viewportH * 0.5);
+    if (videoRect.top >= 0 && mostlyVisible) return;
+
+    targetEl.scrollIntoView({
+      behavior: reducedMotionQuery?.matches ? "auto" : "smooth",
+      block: "start",
+    });
+  }
 
   function formatTime(seconds) {
     const clamped = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
@@ -1402,6 +1425,7 @@
   function jumpToStep(step) {
     const seek = Number(step.dataset.stepSeek ?? step.dataset.stepStart);
     if (!Number.isFinite(seek)) return;
+    scrollVideoIntoViewIfNeeded();
     const target = Number.isFinite(video.duration) && video.duration > 0
       ? Math.min(seek, Math.max(0, video.duration - 0.1))
       : seek;

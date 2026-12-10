@@ -1025,7 +1025,7 @@
             <div class="code-frame">
               <div class="code-bar">
                 <span>Homebrew (macOS)</span>
-                <button type="button" id="copy-install-btn" class="action-subtle">Copy</button>
+                <button type="button" id="copy-install-btn" class="action-subtle" data-copy-target="install-command">Copy</button>
               </div>
               <pre><code id="install-command">brew install --cask notifdex/tap/notifdex
 open /Applications/Notifdex.app</code></pre>
@@ -1034,6 +1034,20 @@ open /Applications/Notifdex.app</code></pre>
               <li><strong>First run:</strong> Grant Accessibility access from <strong>App Center</strong> and toggle on the apps you want under <strong>Apps</strong>.</li>
               <li><strong>Forwarded iPhone alerts:</strong> Pair iPhone Mirroring (macOS 15+ &amp; iOS 18+), enable <strong>Allow notifications from iPhone</strong>, and keep <strong>Show Previews</strong> off Never.</li>
             </ol>
+            <div class="platform-card-subsection">
+              <h4>Update an existing Homebrew install</h4>
+              <p class="platform-card-note">
+                Signed releases preserve your Accessibility permission across upgrades.
+              </p>
+              <div class="code-frame">
+                <div class="code-bar">
+                  <span>Homebrew update</span>
+                  <button type="button" id="copy-update-btn" class="action-subtle" data-copy-target="update-command">Copy</button>
+                </div>
+                <pre><code id="update-command">brew update &amp;&amp; brew upgrade --cask notifdex
+open /Applications/Notifdex.app</code></pre>
+              </div>
+            </div>
             <p class="platform-card-links inline-links">
               <a href="https://github.com/notifdex/notifdex#run-the-menu-bar-app" rel="noopener">Full Mac install guide</a>
               &middot;

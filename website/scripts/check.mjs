@@ -78,6 +78,10 @@ if (failures.length === 0) {
   assert(indexHtml.includes("https://github.com/notifdex/notifdex"), "index.html missing GitHub repository link");
   assert(indexHtml.includes("https://github.com/notifdex/notifdex#run-the-menu-bar-app"), "index.html missing install guide link");
   assert(indexHtml.includes("https://github.com/notifdex/notifdex/issues"), "index.html missing support link");
+  assert(indexHtml.includes('id="update-command"'), "index.html missing #update-command block for Homebrew updates");
+  assert(indexHtml.includes("brew update &amp;&amp; brew upgrade --cask notifdex"), "index.html missing Homebrew update command");
+  assert(indexHtml.includes('id="copy-update-btn"'), "index.html missing #copy-update-btn button");
+  assert(appJs.includes("data-copy-target"), "app.js missing generic [data-copy-target] copy handler");
   assert(indexHtml.includes('href="/ios-setup"'), "index.html missing link to /ios-setup");
   assert(indexHtml.includes('href="/updates.html"'), "index.html missing link to /updates.html");
   assert(indexHtml.includes('href="/faq.html"'), "index.html missing link to /faq.html");

@@ -86,3 +86,25 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertIn('Button("Remove rule")', channels_view)
         self.assertIn("Also auto-link future", channels_view)
         self.assertIn("Also save “\\(trimmedTitle)” as a \\(platform) handle", workflow)
+
+    def test_notification_rows_display_linked_person_consistently_across_macos_and_ios(self):
+        mac_inbox = (APP_DIR / "InboxListView.swift").read_text(encoding="utf-8")
+        ios_inbox = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
+        ios_today = (ROOT / "ios" / "NotifdexiOS" / "UI" / "TodayView.swift").read_text(encoding="utf-8")
+
+        # macOS row must not suppress the linked person's name when title matches personName.
+        self.assertNotIn("entry.personName.caseInsensitiveCompare(trimmedTitle)", mac_inbox)
+        self.assertIn("entry.linkedPersonDisplayName", mac_inbox)
+        self.assertIn('Image(systemName: "person.fill")', mac_inbox)
+        self.assertIn("Text(linkedPerson)", mac_inbox)
+        self.assertIn('.accessibilityLabel("Linked to \\(linkedPerson)")', mac_inbox)
+        self.assertIn(".truncationMode(.tail)", mac_inbox)
+
+        # iOS Inbox and Today rows must use the same shared helper and single-line truncation.
+        for source in (ios_inbox, ios_today):
+            self.assertIn("entry.linkedPersonDisplayName", source)
+            self.assertIn('Image(systemName: "person.fill")', source)
+            self.assertIn("Text(linkedPerson)", source)
+            self.assertIn(".lineLimit(1)", source)
+            self.assertIn(".truncationMode(.tail)", source)
+            self.assertIn('.accessibilityLabel("Linked to \\(linkedPerson)")', source)

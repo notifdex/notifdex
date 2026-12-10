@@ -41,16 +41,33 @@ struct TodayView: View {
                                             Text(entry.app)
                                                 .font(.caption.weight(.semibold))
                                                 .foregroundStyle(NotifdexTheme.color(for: entry.app))
-                                            if !entry.personName.isEmpty {
-                                                Text("· \(entry.personName)")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                            if let linkedPerson = entry.linkedPersonDisplayName {
+                                                HStack(spacing: 3) {
+                                                    Text("·")
+                                                        .foregroundStyle(.tertiary)
+                                                        .accessibilityHidden(true)
+                                                    Image(systemName: "person.fill")
+                                                        .font(.system(size: 9.5))
+                                                        .accessibilityHidden(true)
+                                                    Text(linkedPerson)
+                                                        .lineLimit(1)
+                                                        .truncationMode(.tail)
+                                                }
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(NotifdexTheme.prussian)
+                                                .layoutPriority(-1)
+                                                .accessibilityElement(children: .ignore)
+                                                .accessibilityLabel("Linked to \(linkedPerson)")
                                             }
-                                            Spacer()
+                                            Spacer(minLength: 4)
                                             if let dueAt = entry.dueAt {
                                                 Text(Date(timeIntervalSince1970: dueAt).formatted(date: .abbreviated, time: .shortened))
                                                     .font(.caption2.weight(.medium))
                                                     .foregroundStyle(dueAt < Date().timeIntervalSince1970 ? NotifdexTheme.vermilion : NotifdexTheme.sienna)
+                                                    .lineLimit(1)
+                                                    .fixedSize(horizontal: true, vertical: false)
                                             }
                                         }
 

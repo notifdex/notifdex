@@ -944,31 +944,40 @@ extension WorkflowView {
                         .lineLimit(2)
                         .foregroundStyle(entry.isRead ? Color.secondary.opacity(0.68) : Color.primary.opacity(0.76))
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Text(entry.app)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     if let badges = model.provenanceBadgesByID[entry.id],
                        badges.count > 1 || badges.contains("iPhone") {
                         Text("· \(badges.joined(separator: " + "))")
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    if entry.personID != nil, !entry.personName.isEmpty {
-                        let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if entry.personName.caseInsensitiveCompare(trimmedTitle) != .orderedSame {
-                            Text("· \(entry.personName)")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(themeTokens.accent)
-                                .lineLimit(1)
-                        } else {
+                    if let linkedPerson = entry.linkedPersonDisplayName {
+                        HStack(spacing: 3) {
+                            Text("·")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                             Image(systemName: "person.fill")
                                 .font(.system(size: 9.5))
-                                .foregroundStyle(themeTokens.accent.opacity(0.75))
-                                .accessibilityLabel("Linked to \(entry.personName)")
+                                .accessibilityHidden(true)
+                            Text(linkedPerson)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
+                        .foregroundStyle(themeTokens.accent)
+                        .layoutPriority(-1)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Linked to \(linkedPerson)")
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     if entry.saved {
                         Image(systemName: "bookmark.fill")
                             .font(.system(size: 10.5))

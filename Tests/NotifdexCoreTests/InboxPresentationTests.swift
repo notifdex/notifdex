@@ -113,4 +113,52 @@ final class InboxPresentationTests: XCTestCase {
         XCTAssertFalse(layout.isExpanded("Messages"))
         XCTAssertTrue(layout.isExpanded("WhatsApp"))
     }
+
+    func testLinkedPersonDisplayNameIsConsistentRegardlessOfTitleMatch() {
+        func makeEntry(title: String, personID: String?, personName: String) -> InboxEntry {
+            InboxEntry(
+                id: 1,
+                app: "Messages",
+                title: title,
+                subtitle: "",
+                body: "Hello",
+                capturedAt: 100,
+                saved: false,
+                dueAt: nil,
+                done: false,
+                personID: personID,
+                personName: personName,
+                subject: "",
+                individuallyHidden: false,
+                titleFiltered: false,
+                bodyFiltered: false,
+                isRead: false,
+                isFlagged: false,
+                personRuleID: nil
+            )
+        }
+
+        // Exact title match still returns the linked person's name.
+        let exactMatch = makeEntry(title: "Alex Chen", personID: "p-1", personName: "Alex Chen")
+        XCTAssertEqual(exactMatch.linkedPersonDisplayName, "Alex Chen")
+
+        // Case-insensitive title match still returns the linked person's name.
+        let caseMatch = makeEntry(title: "alex chen", personID: "p-1", personName: "Alex Chen")
+        XCTAssertEqual(caseMatch.linkedPersonDisplayName, "Alex Chen")
+
+        // Handle / phone number title returns the same linked person's name.
+        let handleTitle = makeEntry(title: "+1 (555) 123-4567", personID: "p-1", personName: "Alex Chen")
+        XCTAssertEqual(handleTitle.linkedPersonDisplayName, "Alex Chen")
+
+        // Leading/trailing whitespace is trimmed.
+        let paddedName = makeEntry(title: "@alexchen", personID: "p-1", personName: "  Alex Chen  ")
+        XCTAssertEqual(paddedName.linkedPersonDisplayName, "Alex Chen")
+
+        // Unlinked or blank-name entries return nil.
+        let unlinked = makeEntry(title: "Alex Chen", personID: nil, personName: "Alex Chen")
+        XCTAssertNil(unlinked.linkedPersonDisplayName)
+
+        let blankName = makeEntry(title: "Alex Chen", personID: "p-1", personName: "   ")
+        XCTAssertNil(blankName.linkedPersonDisplayName)
+    }
 }

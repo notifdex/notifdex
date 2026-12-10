@@ -472,18 +472,31 @@ private struct HybridInboxRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
 
-                if !entry.personName.isEmpty || entry.dueAt != nil {
+                let linkedPerson = entry.linkedPersonDisplayName
+                let activeDueAt = entry.done ? nil : entry.dueAt
+                if linkedPerson != nil || activeDueAt != nil {
                     HStack(spacing: 8) {
-                        if !entry.personName.isEmpty {
-                            Label(entry.personName, systemImage: "person.fill")
-                                .font(.caption2)
-                                .foregroundStyle(NotifdexTheme.prussian)
+                        if let linkedPerson {
+                            HStack(spacing: 3) {
+                                Image(systemName: "person.fill")
+                                    .accessibilityHidden(true)
+                                Text(linkedPerson)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(NotifdexTheme.prussian)
+                            .layoutPriority(-1)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Linked to \(linkedPerson)")
                         }
-                        if let dueAt = entry.dueAt, !entry.done {
+                        if let dueAt = activeDueAt {
                             Label(Date(timeIntervalSince1970: dueAt).formatted(date: .abbreviated, time: .shortened),
                                   systemImage: "calendar.badge.clock")
                                 .font(.caption2)
                                 .foregroundStyle(NotifdexTheme.sienna)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     .padding(.top, 2)

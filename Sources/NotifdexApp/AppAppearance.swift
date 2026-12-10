@@ -269,7 +269,7 @@ final class AppearanceSettings: ObservableObject {
 }
 
 struct AppearanceConfiguration: Equatable {
-    var surfaceMode: AppSurfaceMode = .clearGlass
+    var surfaceMode: AppSurfaceMode = .ambientGlass
     var colorTheme: AppColorTheme = .mineral
     var glassTintStrength: Double = 0.22
     var customBackdropBlur: Double = 12.0

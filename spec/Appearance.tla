@@ -18,7 +18,7 @@ AppliesSolidPigment ==
     surface = "standard" /\ ~increaseContrast
 
 Init ==
-    /\ surface = "clearGlass"
+    /\ surface = "ambientGlass"
     /\ theme = DefaultTheme
     /\ hasCustomBackdrop = FALSE
     /\ reduceTransparency = FALSE
@@ -46,7 +46,7 @@ ImportBackdrop ==
 RemoveBackdrop ==
     /\ hasCustomBackdrop
     /\ hasCustomBackdrop' = FALSE
-    /\ surface' = IF surface = "customImage" THEN "clearGlass" ELSE surface
+    /\ surface' = IF surface = "customImage" THEN "ambientGlass" ELSE surface
     /\ action' = "remove_backdrop"
     /\ UNCHANGED <<theme, reduceTransparency, increaseContrast>>
 
@@ -93,7 +93,7 @@ OrthogonalPreferences == [][
     /\ (action' = "remove_backdrop") => (
            theme' = theme
         /\ ~hasCustomBackdrop'
-        /\ (surface = "customImage" => surface' = "clearGlass")
+        /\ (surface = "customImage" => surface' = "ambientGlass")
         /\ (surface # "customImage" => surface' = surface)
        )
     /\ (action' = "toggle_accessibility") => (surface' = surface /\ theme' = theme /\ hasCustomBackdrop' = hasCustomBackdrop)

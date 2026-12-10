@@ -56,10 +56,10 @@ final class AppearancePreferencesTests: XCTestCase {
         XCTAssertEqual(state.colorTheme, .celadon)
         XCTAssertFalse(state.hasCustomBackdrop)
 
-        // Removing the backdrop while Photo mode is active falls back to Clear while preserving theme.
+        // Removing the backdrop while Photo mode is active falls back to Ambient while preserving theme.
         state.importCustomBackdrop()
         state.removeCustomBackdrop()
-        XCTAssertEqual(state.surfaceMode, .clearGlass)
+        XCTAssertEqual(state.surfaceMode, .ambientGlass)
         XCTAssertEqual(state.colorTheme, .celadon)
         XCTAssertFalse(state.hasCustomBackdrop)
     }
@@ -91,7 +91,10 @@ final class AppearancePreferencesTests: XCTestCase {
             legacyAppearanceRaw: nil,
             savedThemeRaw: nil
         )
-        XCTAssertEqual(fresh.surfaceMode, .clearGlass)
+        XCTAssertEqual(fresh.surfaceMode, .ambientGlass)
         XCTAssertEqual(fresh.colorTheme, .mineral)
+        XCTAssertFalse(fresh.requestsTransparentWindow(reduceTransparency: false, increaseContrast: false))
+        XCTAssertEqual(AppearanceState().surfaceMode, .ambientGlass)
+        XCTAssertEqual(AppearanceState().colorTheme, .mineral)
     }
 }

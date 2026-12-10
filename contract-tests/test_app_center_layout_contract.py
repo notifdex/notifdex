@@ -228,7 +228,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         core = (Path(__file__).resolve().parents[1] / "Sources" / "NotifdexCore" / "AppearancePreferences.swift").read_text()
         studio = (APP_DIR / "AppearanceStudioView.swift").read_text()
         app_source = _read_app()
-        self.assertIn("surfaceMode: AppSurfaceMode = .clearGlass", core)
+        self.assertIn("surfaceMode: AppSurfaceMode = .ambientGlass", core)
         self.assertIn("NSVisualEffectView", appearance)
         self.assertIn("blendingMode: .behindWindow", appearance)
         self.assertIn("enum AppThemeTier", core)

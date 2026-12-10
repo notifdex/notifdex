@@ -79,7 +79,7 @@ public struct AppearanceState: Equatable, Sendable {
     public var hasCustomBackdrop: Bool
 
     public init(
-        surfaceMode: AppSurfaceMode = .clearGlass,
+        surfaceMode: AppSurfaceMode = .ambientGlass,
         colorTheme: AppColorTheme = .mineral,
         hasCustomBackdrop: Bool = false
     ) {
@@ -100,7 +100,7 @@ public struct AppearanceState: Equatable, Sendable {
         } else if legacyAppearanceRaw == "standard" {
             surface = .standard
         } else {
-            surface = .clearGlass
+            surface = .ambientGlass
         }
 
         let theme: AppColorTheme
@@ -133,7 +133,7 @@ public struct AppearanceState: Equatable, Sendable {
     public mutating func removeCustomBackdrop() {
         hasCustomBackdrop = false
         if surfaceMode == .customImage {
-            surfaceMode = .clearGlass
+            surfaceMode = .ambientGlass
         }
     }
 

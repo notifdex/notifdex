@@ -64,12 +64,20 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("appModel.openUtilityModal(.apps)", onboarding)
         self.assertIn("appModel.openSettings(tab: .recovery)", onboarding)
         self.assertIn("recoverySummary.actionTitle", workflow)
-        # Content-fitted modal body + native within-window blur + 1px rim highlight + soft outer shadow.
+        # Content-fitted Apps modal + fixed-height two-column Settings modal with pinned chrome.
         self.assertIn("ViewThatFits(in: .vertical)", overlay)
+        self.assertIn("modalGeometry.fixedHeight", overlay)
+        self.assertIn("twoColumnLayout(sidebarWidth:", app_source)
+        self.assertIn("scrollablePaneBody", app_source)
+        self.assertIn("paneTitle", modal_core)
+        self.assertIn("usesFixedHeight", modal_core)
         self.assertIn(".notifdexGlassModal(", overlay)
         self.assertIn("blendingMode: .withinWindow", appearance)
         self.assertIn("GlassModalSurfaceModifier", appearance)
         self.assertIn("confirmingStorageCleanup = nil", app_source)
+        menu_bar_controller = (APP_DIR / "MenuBarController.swift").read_text()
+        self.assertIn('title: "Settings…"', menu_bar_controller)
+        self.assertIn("openFromMenuBar(.settings)", menu_bar_controller)
 
         # Formal TLA+ specification exists and is wired into tools/check-model.sh.
         spec_dir = Path(__file__).resolve().parents[1] / "spec"

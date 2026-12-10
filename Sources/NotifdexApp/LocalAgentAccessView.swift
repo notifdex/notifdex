@@ -11,50 +11,61 @@ struct LocalAgentAccessView: View {
     private static let limitOptions = [10, 25, 50, 100, 200]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Local Agent Access")
-                    .font(.system(size: 16, weight: .regular, design: .serif))
-                Text("Allow local AI agents (OpenClaw, Hermes Agent, Claude Code, Cursor) to run bounded, read-only queries over notifdex-mcp or the notifdex CLI. Hidden alerts and Hide Rules are always excluded.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Allow local AI agents (OpenClaw, Hermes Agent, Claude Code, Cursor) to run bounded, read-only queries over notifdex-mcp or the notifdex CLI. Hidden alerts and Hide Rules are always excluded.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
 
-            Toggle("Enable read-only local agent access", isOn: Binding(
-                get: { model.agentAccessPolicy.enabled },
-                set: { enabled in
-                    var updated = model.agentAccessPolicy
-                    updated.enabled = enabled
-                    model.updateAgentAccess(updated)
+            VStack(alignment: .leading, spacing: 0) {
+                Toggle("Enable read-only local agent access", isOn: Binding(
+                    get: { model.agentAccessPolicy.enabled },
+                    set: { enabled in
+                        var updated = model.agentAccessPolicy
+                        updated.enabled = enabled
+                        model.updateAgentAccess(updated)
+                    }
+                ))
+                .toggleStyle(.switch)
+                .padding(14)
+
+                if model.agentAccessPolicy.enabled {
+                    Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+
+                    LabeledContent("Max results per query") {
+                        Picker("Max results", selection: Binding(
+                            get: { model.agentAccessPolicy.maxLimit },
+                            set: { limit in
+                                var updated = model.agentAccessPolicy
+                                updated.maxLimit = limit
+                                model.updateAgentAccess(updated)
+                            }
+                        )) {
+                            ForEach(Self.limitOptions, id: \.self) { count in
+                                Text("\(count)").tag(count)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 90)
+                    }
+                    .padding(14)
+
+                    Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+
+                    appScopeSection
+                        .padding(14)
+
+                    if !model.agentAccessWorkspaces.isEmpty {
+                        Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+                        workspaceScopeSection
+                            .padding(14)
+                    }
                 }
-            ))
-            .toggleStyle(.switch)
+            }
+            .notifdexSurface(.card)
 
             if model.agentAccessPolicy.enabled {
-                LabeledContent("Max results per query") {
-                    Picker("Max results", selection: Binding(
-                        get: { model.agentAccessPolicy.maxLimit },
-                        set: { limit in
-                            var updated = model.agentAccessPolicy
-                            updated.maxLimit = limit
-                            model.updateAgentAccess(updated)
-                        }
-                    )) {
-                        ForEach(Self.limitOptions, id: \.self) { count in
-                            Text("\(count)").tag(count)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 90)
-                }
-
-                appScopeSection
-
-                if !model.agentAccessWorkspaces.isEmpty {
-                    workspaceScopeSection
-                }
-
                 HStack(spacing: 8) {
                     Button("Copy MCP Config") {
                         model.copyAgentMCPConfig()

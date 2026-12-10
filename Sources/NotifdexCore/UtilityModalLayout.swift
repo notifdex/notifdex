@@ -26,11 +26,11 @@ public enum UtilityModalKind: String, CaseIterable, Hashable, Identifiable, Send
         }
     }
 
-    /// Preferred modal width in points (within the 440–560pt compact band).
+    /// Preferred modal width in points.
     public var preferredWidth: Double {
         switch self {
         case .apps: 460
-        case .settings: 560
+        case .settings: 720
         }
     }
 
@@ -38,7 +38,7 @@ public enum UtilityModalKind: String, CaseIterable, Hashable, Identifiable, Send
     public var minimumWidth: Double {
         switch self {
         case .apps: 320
-        case .settings: 360
+        case .settings: 420
         }
     }
 
@@ -46,7 +46,16 @@ public enum UtilityModalKind: String, CaseIterable, Hashable, Identifiable, Send
     public var maximumHeight: Double {
         switch self {
         case .apps: 540
-        case .settings: 640
+        case .settings: 560
+        }
+    }
+
+    /// Whether this modal uses a fixed height (clamped to available container height)
+    /// so switching tabs never shifts the top edge or navigation vertically.
+    public var usesFixedHeight: Bool {
+        switch self {
+        case .apps: false
+        case .settings: true
         }
     }
 }
@@ -63,6 +72,17 @@ public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Send
     public var id: String { rawValue }
 
     public var title: String { rawValue }
+
+    /// Full section title rendered once in the pinned right-pane header.
+    public var paneTitle: String {
+        switch self {
+        case .recovery: "Recovery"
+        case .sync: "iOS & iCloud Sync"
+        case .storage: "Storage & Cleanup"
+        case .agents: "Local Agent Access"
+        case .general: "General"
+        }
+    }
 
     public var symbol: String {
         switch self {
@@ -297,15 +317,27 @@ public struct RecoveryStatusPresentation: Equatable, Sendable {
 public struct UtilityModalGeometry: Equatable, Sendable {
     public let width: Double
     public let maxHeight: Double
+    public let fixedHeight: Double?
+    public let sidebarWidth: Double?
     public let cornerRadius: Double
 
     public static let defaultCornerRadius: Double = 20
     public static let horizontalInset: Double = 24
     public static let verticalInset: Double = 36
+    public static let defaultSettingsSidebarWidth: Double = 148
+    public static let settingsSidebarBreakpoint: Double = 500
 
-    public init(width: Double, maxHeight: Double, cornerRadius: Double = defaultCornerRadius) {
+    public init(
+        width: Double,
+        maxHeight: Double,
+        fixedHeight: Double? = nil,
+        sidebarWidth: Double? = nil,
+        cornerRadius: Double = defaultCornerRadius
+    ) {
         self.width = width
         self.maxHeight = maxHeight
+        self.fixedHeight = fixedHeight
+        self.sidebarWidth = sidebarWidth
         self.cornerRadius = cornerRadius
     }
 
@@ -324,10 +356,16 @@ public struct UtilityModalGeometry: Equatable, Sendable {
 
         let availableHeight = max(220, containerHeight - verticalInset * 2)
         let maxHeight = min(kind.maximumHeight, availableHeight)
+        let fixedHeight: Double? = kind.usesFixedHeight ? maxHeight : nil
+        let sidebarWidth: Double? = (kind == .settings && width >= settingsSidebarBreakpoint)
+            ? defaultSettingsSidebarWidth
+            : nil
 
         return UtilityModalGeometry(
             width: width,
             maxHeight: maxHeight,
+            fixedHeight: fixedHeight,
+            sidebarWidth: sidebarWidth,
             cornerRadius: defaultCornerRadius
         )
     }

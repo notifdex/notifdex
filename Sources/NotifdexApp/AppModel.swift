@@ -14,6 +14,7 @@ enum MenuBarDeepLink: Equatable {
     case flagged
     case alert(Int64)
     case appearanceStudio
+    case settings
 }
 
 @MainActor
@@ -892,6 +893,8 @@ final class AppModel: ObservableObject {
         AppDelegate.shared?.showAppCenter()
         if case .appearanceStudio = link {
             appearance.showingStudio = true
+        } else if case .settings = link {
+            openUtilityModal(.settings)
         } else {
             pendingDeepLink = link
         }

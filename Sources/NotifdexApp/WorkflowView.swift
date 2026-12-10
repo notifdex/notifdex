@@ -18,7 +18,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
     let total: Int
     let apps: [String]
     let appsView: () -> AppsContent
-    let settingsView: () -> SettingsContent
+    let settingsView: (UtilityModalGeometry, Bool, @escaping () -> Void) -> SettingsContent
 
     init(
         appModel: AppModel,
@@ -28,7 +28,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         total: Int,
         apps: [String],
         @ViewBuilder appsView: @escaping () -> AppsContent,
-        @ViewBuilder settingsView: @escaping () -> SettingsContent
+        @ViewBuilder settingsView: @escaping (UtilityModalGeometry, Bool, @escaping () -> Void) -> SettingsContent
     ) {
         self.appModel = appModel
         self.appearance = appearance
@@ -78,6 +78,8 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             model.inspectorPane.isDismissed = false
         case .appearanceStudio:
             appearance.showingStudio = true
+        case .settings:
+            appModel.openUtilityModal(.settings)
         }
     }
 
@@ -141,20 +143,22 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                 }
 
                 if let activeModal = appModel.activeUtilityModal {
+                    let dismissAction = { appModel.dismissUtilityModal() }
+                    let showsRecoveryDot = activeModal == .settings && appModel.state.recovering
                     UtilityModalOverlay(
                         kind: activeModal,
                         badgeText: activeModal == .apps && appModel.enabledAppCount > 0
                             ? "\(appModel.enabledAppCount) enabled"
                             : nil,
-                        showsActivityDot: activeModal == .settings && appModel.state.recovering,
+                        showsActivityDot: showsRecoveryDot,
                         containerSize: geometry.size,
-                        onDismiss: { appModel.dismissUtilityModal() }
-                    ) {
+                        onDismiss: dismissAction
+                    ) { modalGeometry in
                         switch activeModal {
                         case .apps:
                             appsView()
                         case .settings:
-                            settingsView()
+                            settingsView(modalGeometry, showsRecoveryDot, dismissAction)
                         }
                     }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))

@@ -2,9 +2,11 @@
 import NotifdexCore
 import SwiftUI
 
-/// Centered, content-fitted glassmorphic modal overlay for utility panels (Apps, Recovery).
+/// Glassmorphic modal overlay for utility panels (Apps, Settings).
 /// Preserves the underlying workspace view behind a soft dimming scrim so native material
 /// blur samples real contrasting content while keeping the user's current selection intact.
+/// Single-pane modals (Apps) stay content-fitted via `ViewThatFits`, while fixed-height
+/// multi-section modals (Settings) supply their own pinned chrome and internal scroll region.
 @MainActor
 struct UtilityModalOverlay<BodyContent: View>: View {
     let kind: UtilityModalKind
@@ -12,7 +14,7 @@ struct UtilityModalOverlay<BodyContent: View>: View {
     let showsActivityDot: Bool
     let containerSize: CGSize
     let onDismiss: () -> Void
-    let content: () -> BodyContent
+    let content: (UtilityModalGeometry) -> BodyContent
 
     @Environment(\.notifdexAppearanceConfig) private var config
     @Environment(\.colorScheme) private var colorScheme
@@ -25,7 +27,7 @@ struct UtilityModalOverlay<BodyContent: View>: View {
         showsActivityDot: Bool = false,
         containerSize: CGSize,
         onDismiss: @escaping () -> Void,
-        @ViewBuilder content: @escaping () -> BodyContent
+        @ViewBuilder content: @escaping (UtilityModalGeometry) -> BodyContent
     ) {
         self.kind = kind
         self.badgeText = badgeText
@@ -61,31 +63,39 @@ struct UtilityModalOverlay<BodyContent: View>: View {
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 0) {
-                modalHeader(tokens: tokens, dark: dark)
+            if let fixedHeight = modalGeometry.fixedHeight {
+                content(modalGeometry)
+                    .frame(width: CGFloat(modalGeometry.width), height: CGFloat(fixedHeight))
+                    .notifdexGlassModal(cornerRadius: CGFloat(modalGeometry.cornerRadius))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("\(kind.title) modal")
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    modalHeader(tokens: tokens, dark: dark)
 
-                Rectangle()
-                    .fill(tokens.hairline)
-                    .frame(height: 0.5)
+                    Rectangle()
+                        .fill(tokens.hairline)
+                        .frame(height: 0.5)
 
-                ViewThatFits(in: .vertical) {
-                    content()
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    ScrollView {
-                        content()
+                    ViewThatFits(in: .vertical) {
+                        content(modalGeometry)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 16)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        ScrollView {
+                            content(modalGeometry)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 16)
+                        }
                     }
                 }
+                .frame(width: CGFloat(modalGeometry.width))
+                .frame(maxHeight: CGFloat(modalGeometry.maxHeight))
+                .notifdexGlassModal(cornerRadius: CGFloat(modalGeometry.cornerRadius))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(kind.title) modal")
             }
-            .frame(width: CGFloat(modalGeometry.width))
-            .frame(maxHeight: CGFloat(modalGeometry.maxHeight))
-            .notifdexGlassModal(cornerRadius: CGFloat(modalGeometry.cornerRadius))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(kind.title) modal")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -197,11 +197,12 @@ class AgentReadBoundaryContractTests(unittest.TestCase):
 
     def test_macos_local_agent_access_ui_is_wired_and_avoids_state_wrapper(self):
         view_src = (ROOT / "Sources/NotifdexApp/LocalAgentAccessView.swift").read_text()
+        modal_layout_src = (ROOT / "Sources/NotifdexCore/UtilityModalLayout.swift").read_text()
         app_src = "\n".join(
             (ROOT / "Sources/NotifdexApp" / name).read_text()
             for name in ("NotifdexApp.swift", "AppModel.swift", "SettingsModalView.swift")
         )
-        self.assertIn("Local Agent Access", view_src)
+        self.assertIn("Local Agent Access", modal_layout_src)
         self.assertIn("Copy MCP Config", view_src)
         self.assertNotIn("@State ", view_src)
         self.assertIn("LocalAgentAccessView(model: model)", app_src)

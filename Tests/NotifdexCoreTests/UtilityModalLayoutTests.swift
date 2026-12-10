@@ -2,34 +2,50 @@ import XCTest
 @testable import NotifdexCore
 
 final class UtilityModalLayoutTests: XCTestCase {
-    func testPreferredWidthsStayWithinCompactModalBand() {
-        for kind in UtilityModalKind.allCases {
-            XCTAssertGreaterThanOrEqual(kind.preferredWidth, 440, "\(kind.title) should be at least 440pt wide")
-            XCTAssertLessThanOrEqual(kind.preferredWidth, 560, "\(kind.title) should be at most 560pt wide")
-        }
+    func testPreferredWidthsStayWithinModalBand() {
+        XCTAssertEqual(UtilityModalKind.apps.preferredWidth, 460)
+        XCTAssertEqual(UtilityModalKind.settings.preferredWidth, 720)
         XCTAssertLessThan(UtilityModalKind.apps.preferredWidth, UtilityModalKind.settings.preferredWidth)
+        XCTAssertFalse(UtilityModalKind.apps.usesFixedHeight)
+        XCTAssertTrue(UtilityModalKind.settings.usesFixedHeight)
     }
 
-    func testWideWindowUsesPreferredCompactWidthInsteadOfFullWidth() {
+    func testWideWindowUsesPreferredWidthAndFixedHeightForSettings() {
         let apps = UtilityModalGeometry.resolve(for: .apps, containerWidth: 1440, containerHeight: 900)
         XCTAssertEqual(apps.width, 460)
         XCTAssertEqual(apps.maxHeight, 540)
+        XCTAssertNil(apps.fixedHeight)
+        XCTAssertNil(apps.sidebarWidth)
         XCTAssertEqual(apps.cornerRadius, 20)
 
         let settings = UtilityModalGeometry.resolve(for: .settings, containerWidth: 1440, containerHeight: 900)
-        XCTAssertEqual(settings.width, 560)
-        XCTAssertEqual(settings.maxHeight, 640)
+        XCTAssertEqual(settings.width, 720)
+        XCTAssertEqual(settings.maxHeight, 560)
+        XCTAssertEqual(settings.fixedHeight, 560)
+        XCTAssertEqual(settings.sidebarWidth, 148)
         XCTAssertEqual(settings.cornerRadius, 20)
     }
 
-    func testNarrowWindowClampsWidthAndHeightWithinInsets() {
+    func testNarrowWindowClampsWidthHeightAndCollapsesSettingsSidebar() {
         let apps = UtilityModalGeometry.resolve(for: .apps, containerWidth: 420, containerHeight: 500)
         XCTAssertEqual(apps.width, 372)
         XCTAssertEqual(apps.maxHeight, 428)
+        XCTAssertNil(apps.fixedHeight)
+        XCTAssertNil(apps.sidebarWidth)
 
         let settings = UtilityModalGeometry.resolve(for: .settings, containerWidth: 480, containerHeight: 600)
         XCTAssertEqual(settings.width, 432)
         XCTAssertEqual(settings.maxHeight, 528)
+        XCTAssertEqual(settings.fixedHeight, 528)
+        XCTAssertNil(settings.sidebarWidth, "Settings sidebar should collapse below 500pt resolved width")
+    }
+
+    func testSettingsTabsExposeDistinctPaneTitles() {
+        XCTAssertEqual(SettingsModalTab.recovery.paneTitle, "Recovery")
+        XCTAssertEqual(SettingsModalTab.sync.paneTitle, "iOS & iCloud Sync")
+        XCTAssertEqual(SettingsModalTab.storage.paneTitle, "Storage & Cleanup")
+        XCTAssertEqual(SettingsModalTab.agents.paneTitle, "Local Agent Access")
+        XCTAssertEqual(SettingsModalTab.general.paneTitle, "General")
     }
 
     func testTinyWindowNeverCollapsesBelowReadableFloor() {

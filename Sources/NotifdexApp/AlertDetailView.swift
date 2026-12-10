@@ -32,7 +32,7 @@ extension WorkflowView {
     func multiSelectionDetail(_ summary: InboxBulkActionSummary) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(summary.count) Alerts Selected")
+                Text(summary.count == 1 ? "1 Alert Selected" : "\(summary.count) Alerts Selected")
                     .font(.system(size: 20, weight: .regular, design: .serif))
                 Spacer()
                 Button("Clear") { model.clearSelection() }

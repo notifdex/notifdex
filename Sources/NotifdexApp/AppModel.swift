@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     @Published var sidebarCollapsed: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.sidebarCollapsed")
     @Published var inspectorAvailable = true
     @Published var inspectorToggleRequestID = 0
+    @Published var toggleReadRequestID = 0
     private var accessibilityPromptPolicy = AccessibilityPromptPolicy()
 
     var saving: Bool { savingCount > 0 }
@@ -244,6 +245,11 @@ final class AppModel: ObservableObject {
     func toggleInspector() {
         guard inspectorAvailable else { return }
         inspectorToggleRequestID += 1
+    }
+
+    func toggleSelectedRead() {
+        guard inspectorAvailable else { return }
+        toggleReadRequestID += 1
     }
 
     func setLogin(_ enabled: Bool) {

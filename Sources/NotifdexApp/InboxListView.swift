@@ -10,13 +10,10 @@ extension WorkflowView {
             if model.mode == .inbox && appModel.shouldShowOnboardingChecklist {
                 OnboardingChecklistView(appModel: appModel, model: model, tokens: themeTokens)
             }
-            if model.mode == .today {
-                Text("Open follow-ups · earliest due first")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             if model.mode == .people && model.peopleDisplayMode == .map {
                 PeopleMapView(model: model, tokens: themeTokens, ready: ready)
             } else {
+                triageActionStrip
                 entryList
                 if model.visibleEntries.count > model.limit {
                     if model.limit < 1000 { Button("Show more") { model.loadMore() } }
@@ -24,15 +21,6 @@ extension WorkflowView {
                 }
             }
         }
-        .overlay(alignment: .bottom) {
-            if model.isMultiSelecting, !(model.mode == .people && model.peopleDisplayMode == .map) {
-                floatingBulkActionBar
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.isMultiSelecting)
     }
 
     func filterBar(includeSearch: Bool) -> some View {
@@ -166,11 +154,14 @@ extension WorkflowView {
         let selection = Binding<Set<Int64>>(
             get: { model.selectedIDs.intersection(visibleIDs) },
             set: { next in
+                if next.count <= 1 && !model.isCheckboxSelectionMode {
+                    model.isCheckboxSelectionMode = false
+                }
                 model.selectedIDs = InboxSelectionState.reconciledSelection(
                     current: model.selectedIDs,
                     proposed: next,
                     visibleIDs: visibleIDs,
-                    retainsSingleMissingRow: model.mode.hasTriageControls
+                    retainsSingleMissingRow: model.mode.hasTriageControls && !model.isCheckboxSelectionMode
                 )
             }
         )
@@ -380,160 +371,53 @@ extension WorkflowView {
         }
     }
 
-    private var floatingBulkActionBar: some View {
-        let summary = model.selectedBulkSummary
-        let tokens = themeTokens
-        return HStack(spacing: 8) {
-            Text("\(summary.count) selected")
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-                .padding(.leading, 4)
-
-            Divider().frame(height: 14)
-
-            if model.mode == .today, summary.canMarkDone {
-                Button {
-                    model.completeFollowUps(summary.openFollowUpIDs)
-                } label: {
-                    Label("Done", systemImage: "checkmark.circle")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                .help(summary.markDoneTitle)
-                .disabled(!ready || model.busy)
-
-                Menu {
-                    ForEach(FollowUpSnoozePreset.allCases) { preset in
-                        Button(preset.title) {
-                            model.snoozeFollowUps(summary.openFollowUpIDs, preset: preset)
-                        }
-                    }
-                } label: {
-                    Label("Snooze", systemImage: "clock.arrow.circlepath")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help(summary.snoozeTitle)
-                .disabled(!ready || model.busy)
-
-                Divider().frame(height: 14)
-            }
-
-            Button {
-                model.setRead(summary.ids, read: summary.bulkReadTarget)
-            } label: {
-                Label(summary.bulkReadTarget ? "Read" : "Unread",
-                      systemImage: summary.bulkReadTarget ? "envelope.open" : "envelope.badge")
-                    .font(.system(size: 11.5, weight: .medium))
-            }
-            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-            .help(summary.bulkReadTarget ? summary.markReadTitle : summary.markUnreadTitle)
-            .disabled(!ready || model.busy || summary.isEmpty)
-
-            Button {
-                model.setFlag(summary.ids, flagged: summary.bulkFlagTarget)
-            } label: {
-                Label(summary.bulkFlagTarget ? "Flag" : "Unflag",
-                      systemImage: summary.bulkFlagTarget ? "flag" : "flag.slash")
-                    .font(.system(size: 11.5, weight: .medium))
-            }
-            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-            .help(summary.bulkFlagTarget ? summary.flagTitle : summary.unflagTitle)
-            .disabled(!ready || model.busy || summary.isEmpty)
-
-            Button {
-                model.setSaved(summary.ids, saved: summary.bulkSaveTarget)
-            } label: {
-                Label(summary.bulkSaveTarget ? "Save" : "Unsave",
-                      systemImage: summary.bulkSaveTarget ? "bookmark" : "bookmark.slash")
-                    .font(.system(size: 11.5, weight: .medium))
-            }
-            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-            .help(summary.bulkSaveTarget ? summary.saveTitle : summary.unsaveTitle)
-            .disabled(!ready || model.busy || summary.isEmpty)
-
-            if model.mode == .hidden {
-                if summary.canRestore {
-                    Button {
-                        model.restoreAlerts(summary.individuallyHiddenIDs)
-                    } label: {
-                        Label("Restore", systemImage: "arrow.uturn.backward")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                    .help(summary.restoreTitle)
-                    .disabled(!ready || model.busy)
-                }
-            } else {
-                Menu {
-                    Button(summary.hideTitle) { model.hideAlerts(summary.ids) }
-                    if summary.canHideByTitle {
-                        Button(summary.hideByTitleTitle) { model.reviewHideRules(summary.titleHideRules) }
-                    }
-                    if summary.canHideByBody {
-                        Button(summary.hideByBodyTitle) { model.reviewHideRules(summary.bodyHideRules) }
-                    }
-                } label: {
-                    Label("Hide", systemImage: "eye.slash")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Hide selected alerts or hide all matching their titles or bodies")
-                .disabled(!ready || model.busy || summary.isEmpty)
-            }
-
-            Divider().frame(height: 14)
-
-            Button {
-                model.clearSelection()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(4)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Clear selection")
-            .help("Clear selection (Esc)")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background {
-            Capsule(style: .continuous)
-                .fill(.regularMaterial)
-                .overlay {
-                    Capsule(style: .continuous)
-                        .strokeBorder(tokens.hairline, lineWidth: 0.75)
-                }
-                .shadow(color: Color.black.opacity(0.16), radius: 10, x: 0, y: 4)
-        }
-    }
-
     private func appSectionHeader(app: String, section: InboxPresentation.Section) -> some View {
         let hovered = model.hoveredAppSection == app
-        return Button {
-            model.toggleAppSection(app)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 12, height: 12, alignment: .center)
-                    .rotationEffect(.degrees(section.expanded ? 90 : 0))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: section.expanded)
-                Text(app)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text("\(section.rows.count)")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
+        let sectionUnreadCount = section.rows.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
+        return HStack(spacing: 4) {
+            Button {
+                model.toggleAppSection(app)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12, height: 12, alignment: .center)
+                        .rotationEffect(.degrees(section.expanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: section.expanded)
+                    Text(app)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(section.rows.count)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(AppGroupDisclosureButtonStyle(hovered: hovered, tokens: themeTokens))
+            .accessibilityLabel(section.disclosureAccessibilityLabel)
+            .accessibilityValue(section.disclosureAccessibilityValue)
+            .accessibilityHint(section.disclosureAccessibilityHint)
+            .accessibilityAddTraits(.isHeader)
+
+            if hovered, sectionUnreadCount > 0 {
+                Button {
+                    model.markAppSectionRead(app)
+                } label: {
+                    Label("Mark read", systemImage: "envelope.open")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                }
+                .buttonStyle(.borderless)
+                .fixedSize()
+                .disabled(!ready || model.busy)
+                .accessibilityLabel("Mark all \(app) alerts read")
+                .help("Mark all unread \(app) alerts as read")
             }
         }
-        .buttonStyle(AppGroupDisclosureButtonStyle(hovered: hovered, tokens: themeTokens))
         .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
         .onHover { inside in
             if inside {
@@ -542,15 +426,344 @@ extension WorkflowView {
                 model.hoveredAppSection = nil
             }
         }
-        .accessibilityLabel(section.disclosureAccessibilityLabel)
-        .accessibilityValue(section.disclosureAccessibilityValue)
-        .accessibilityHint(section.disclosureAccessibilityHint)
-        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var triageActionStrip: some View {
+        let tokens = themeTokens
+        let visibleRows = Array(model.visibleEntries.prefix(model.limit))
+        let visibleIDs = Set(visibleRows.map(\.id))
+        let allVisibleSelected = !visibleIDs.isEmpty && visibleIDs.isSubset(of: model.selectedIDs)
+        let summary = model.selectedBulkSummary
+        let canMarkAllScopedRead = model.supportsScopedMarkAllRead
+            && (!model.mode.hasTriageControls || model.readFilter != .read)
+            && model.scopedUnreadCount > 0
+        let showPaginationBridge = model.isMultiSelecting
+            && allVisibleSelected
+            && model.visibleEntries.count > model.limit
+            && canMarkAllScopedRead
+            && model.scopedUnreadCount > model.limit
+
+        return VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                selectAllCheckboxButton(tokens: tokens)
+
+                if model.isMultiSelecting {
+                    Text("\(summary.count) selected")
+                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.primary)
+
+                    Divider().frame(height: 13)
+
+                    if model.mode == .today, summary.canMarkDone {
+                        Button {
+                            model.completeFollowUps(summary.openFollowUpIDs)
+                        } label: {
+                            Label("Done", systemImage: "checkmark.circle")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                        .help(summary.markDoneTitle)
+                        .disabled(!ready || model.busy)
+
+                        Menu {
+                            ForEach(FollowUpSnoozePreset.allCases) { preset in
+                                Button(preset.title) {
+                                    model.snoozeFollowUps(summary.openFollowUpIDs, preset: preset)
+                                }
+                            }
+                        } label: {
+                            Label("Snooze", systemImage: "clock.arrow.circlepath")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help(summary.snoozeTitle)
+                        .disabled(!ready || model.busy)
+
+                        Divider().frame(height: 13)
+                    }
+
+                    if model.mode == .hidden, summary.canRestore {
+                        Button {
+                            model.restoreAlerts(summary.individuallyHiddenIDs)
+                        } label: {
+                            Label("Restore", systemImage: "arrow.uturn.backward")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                        .help(summary.restoreTitle)
+                        .disabled(!ready || model.busy)
+                    }
+
+                    if model.mode == .saved {
+                        Button {
+                            model.setSaved(summary.ids, saved: summary.bulkSaveTarget)
+                        } label: {
+                            Label(
+                                summary.bulkSaveTarget ? "Save" : "Unsave",
+                                systemImage: summary.bulkSaveTarget ? "bookmark" : "bookmark.slash"
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .help(summary.bulkSaveTarget ? summary.saveTitle : summary.unsaveTitle)
+                        .disabled(!ready || model.busy || summary.isEmpty)
+                    }
+
+                    Button {
+                        model.setRead(summary.ids, read: summary.bulkReadTarget)
+                    } label: {
+                        Label(
+                            summary.bulkReadTarget ? "Read" : "Unread",
+                            systemImage: summary.bulkReadTarget ? "envelope.open" : "envelope.badge"
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    .help(summary.bulkReadTarget ? summary.markReadTitle : summary.markUnreadTitle)
+                    .disabled(!ready || model.busy || summary.isEmpty)
+
+                    Button {
+                        model.setFlag(summary.ids, flagged: summary.bulkFlagTarget)
+                    } label: {
+                        Label(
+                            summary.bulkFlagTarget ? "Flag" : "Unflag",
+                            systemImage: summary.bulkFlagTarget ? "flag" : "flag.slash"
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    .help(summary.bulkFlagTarget ? summary.flagTitle : summary.unflagTitle)
+                    .disabled(!ready || model.busy || summary.isEmpty)
+
+                    if model.mode != .saved {
+                        Button {
+                            model.setSaved(summary.ids, saved: summary.bulkSaveTarget)
+                        } label: {
+                            Label(
+                                summary.bulkSaveTarget ? "Save" : "Unsave",
+                                systemImage: summary.bulkSaveTarget ? "bookmark" : "bookmark.slash"
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .help(summary.bulkSaveTarget ? summary.saveTitle : summary.unsaveTitle)
+                        .disabled(!ready || model.busy || summary.isEmpty)
+                    }
+
+                    if model.mode != .today && model.mode != .hidden {
+                        Menu {
+                            ForEach(FollowUpSchedulePreset.allCases) { preset in
+                                Button(preset.title) {
+                                    model.scheduleFollowUps(summary.ids, preset: preset)
+                                }
+                            }
+                        } label: {
+                            Label("Follow Up", systemImage: "calendar.badge.plus")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help(summary.followUpMenuTitle)
+                        .disabled(!ready || model.busy || summary.isEmpty)
+                    }
+
+                    if model.mode != .hidden {
+                        Button {
+                            model.hideAlerts(summary.ids)
+                        } label: {
+                            Label("Hide", systemImage: "eye.slash")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .help(summary.hideTitle)
+                        .disabled(!ready || model.busy || summary.isEmpty)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Menu {
+                        if summary.canMarkRead, summary.canMarkUnread {
+                            Button(summary.markUnreadTitle) {
+                                model.setRead(summary.ids, read: false)
+                            }
+                        }
+                        if model.mode != .today && model.mode != .hidden, summary.canMarkDone {
+                            Button(summary.markDoneTitle) {
+                                model.completeFollowUps(summary.openFollowUpIDs)
+                            }
+                        }
+                        if model.mode != .hidden {
+                            if summary.canHideByTitle {
+                                Button(summary.hideByTitleTitle) {
+                                    model.reviewHideRules(summary.titleHideRules)
+                                }
+                            }
+                            if summary.canHideByBody {
+                                Button(summary.hideByBodyTitle) {
+                                    model.reviewHideRules(summary.bodyHideRules)
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Clear selection") { model.clearSelection() }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .rotationEffect(.degrees(90))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(!ready || model.busy)
+                    .accessibilityLabel("More bulk actions")
+                    .help("More actions for selected alerts")
+                } else {
+                    if model.mode == .today {
+                        Divider().frame(height: 13)
+                        Text("Open follow-ups · earliest due first")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    if model.mode == .hidden, !model.rules.isEmpty {
+                        Divider().frame(height: 13)
+                        hideRules
+                    }
+
+                    if canMarkAllScopedRead {
+                        Divider().frame(height: 13)
+                        Button {
+                            model.markAllScopedRead()
+                        } label: {
+                            Label(model.scopedMarkAllReadTitle, systemImage: "envelope.open")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .fixedSize()
+                        .disabled(!ready || model.busy)
+                        .help("Mark all unread alerts in the current view as read")
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Menu {
+                        if canMarkAllScopedRead {
+                            Button(model.scopedMarkAllReadTitle) {
+                                model.markAllScopedRead()
+                            }
+                            Divider()
+                        }
+                        Button("Select all unread") {
+                            model.selectByPreset(.unread)
+                        }
+                        .disabled(visibleRows.allSatisfy(\.isRead))
+                        if model.mode != .flagged && model.mode != .hidden {
+                            Button("Select all flagged") {
+                                model.selectByPreset(.flagged)
+                            }
+                            .disabled(visibleRows.allSatisfy { !$0.isFlagged })
+                        }
+                        if model.mode.hasTriageControls, model.inboxPresentation.order == .byApp, !visibleRows.isEmpty {
+                            Divider()
+                            if model.inboxPresentation.hasCollapsedApps {
+                                Button("Expand all app groups") {
+                                    model.expandAllAppSections()
+                                }
+                            }
+                            Button("Collapse all app groups") {
+                                model.collapseAllAppSections()
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .rotationEffect(.degrees(90))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(!ready || model.busy || visibleRows.isEmpty)
+                    .accessibilityLabel("More list actions")
+                    .help("More list actions")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+
+            if showPaginationBridge {
+                HStack(spacing: 8) {
+                    Text("All \(visibleRows.count) visible alerts are selected.")
+                        .foregroundStyle(.secondary)
+                    Button("Mark all \(model.scopedUnreadCount) unread as read") {
+                        model.markAllScopedRead()
+                    }
+                    .buttonStyle(.link)
+                    .disabled(!ready || model.busy)
+                    Spacer()
+                }
+                .font(.caption)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(tokens.hairline).frame(height: 0.5)
+        }
+    }
+
+    private func selectAllCheckboxButton(tokens: ThemeTokens) -> some View {
+        let visibleIDs = Set(model.visibleEntries.prefix(model.limit).map(\.id))
+        let selectedVisibleCount = model.selectedIDs.intersection(visibleIDs).count
+        let allSelected = !visibleIDs.isEmpty && selectedVisibleCount == visibleIDs.count
+        let someSelected = selectedVisibleCount > 0 && !allSelected
+        let symbol = allSelected ? "checkmark.square.fill" : (someSelected ? "minus.square.fill" : "square")
+        let willClear = selectedVisibleCount > 0
+        let presets: [InboxSelectionPreset] = (model.mode == .flagged || model.mode == .hidden)
+            ? [.all, .none, .unread, .read]
+            : InboxSelectionPreset.allCases
+        return HStack(spacing: 2) {
+            Button {
+                model.toggleSelectAllVisible()
+            } label: {
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(allSelected || someSelected ? tokens.accent : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!ready || model.busy || visibleIDs.isEmpty)
+            .accessibilityLabel(willClear ? "Deselect all alerts" : "Select all visible alerts")
+            .help(willClear ? "Deselect all" : "Select all visible alerts")
+
+            Menu {
+                ForEach(presets) { preset in
+                    Button(preset.title) {
+                        model.selectByPreset(preset)
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, height: 16)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(!ready || model.busy || visibleIDs.isEmpty)
+            .accessibilityLabel("Selection options")
+            .help("Select by status")
+        }
     }
 
     private func listedRows(_ rows: [InboxEntry]) -> some View {
         ForEach(rows) { row in
-            entryRow(row, showActions: model.mode.hasTriageControls)
+            entryRow(row)
                 .notifdexAlertSelection(model.selectedIDs.contains(row.id))
                 .listRowBackground(Color.clear)
                 .tag(row.id)
@@ -576,90 +789,209 @@ extension WorkflowView {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    func entryRow(_ entry: InboxEntry, showActions: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                if !entry.isRead {
-                    Circle()
-                        .fill(themeTokens.accent)
-                        .frame(width: 5, height: 5)
-                        .accessibilityLabel("Unread")
+    func entryRow(_ entry: InboxEntry) -> some View {
+        let isHovered = model.hoveredRowID == entry.id
+        let isChecked = model.selectedIDs.contains(entry.id) && (model.isCheckboxSelectionMode || model.isMultiSelecting)
+        let showsFlagToggle = model.mode != .hidden
+        return HStack(alignment: .top, spacing: 8) {
+            HStack(spacing: 4) {
+                Button {
+                    let extendingRange = NSEvent.modifierFlags.contains(.shift)
+                    model.toggleRowChecked(entry.id, extendingRange: extendingRange)
+                } label: {
+                    Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 13.5, weight: .regular))
+                        .foregroundStyle(
+                            isChecked
+                                ? themeTokens.accent
+                                : Color.secondary.opacity(isHovered ? 0.75 : 0.32)
+                        )
+                        .frame(width: 16, height: 18)
                 }
-                Text(entry.title.isEmpty ? "Notification" : entry.title)
-                    .font(.system(size: 13.5, weight: entry.isRead ? .regular : .medium))
-                    .foregroundStyle(entry.isRead ? Color.secondary : Color.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Group {
-                    if model.mode == .today, let due = entry.dueAt {
-                        Text(Date(timeIntervalSince1970: due).formatted(date: .abbreviated, time: .shortened))
-                    } else {
-                        Text(Date(timeIntervalSince1970: entry.capturedAt).formatted(date: .abbreviated, time: .shortened))
-                    }
-                }
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.tertiary)
-            }
-            if !entry.body.isEmpty {
-                Text(entry.body)
-                    .font(.system(size: 12.5))
-                    .lineSpacing(2)
-                    .lineLimit(2)
-                    .foregroundStyle(entry.isRead ? Color.secondary.opacity(0.68) : Color.primary.opacity(0.76))
-            }
-            HStack(spacing: 8) {
-                Text(entry.app)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                if let badges = model.provenanceBadgesByID[entry.id],
-                   badges.count > 1 || badges.contains("iPhone") {
-                    Text("· \(badges.joined(separator: " + "))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                }
-                if entry.personID != nil, !entry.personName.isEmpty {
-                    let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if entry.personName.caseInsensitiveCompare(trimmedTitle) != .orderedSame {
-                        Text("· \(entry.personName)")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(themeTokens.accent)
-                            .lineLimit(1)
-                    } else {
-                        Image(systemName: "person.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(themeTokens.accent.opacity(0.75))
-                            .accessibilityLabel("Linked to \(entry.personName)")
-                    }
-                }
-                Spacer()
-                if entry.saved {
-                    Image(systemName: "bookmark.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(themeTokens.accent)
-                        .accessibilityLabel("Saved")
-                }
-                if showActions {
+                .buttonStyle(.borderless)
+                .disabled(!ready || model.busy)
+                .accessibilityLabel(isChecked ? "Deselect alert" : "Select alert")
+                .help(isChecked ? "Deselect alert" : "Select alert (Shift-click for range)")
+
+                if showsFlagToggle {
                     Button {
                         model.edit { try $0.setFlag(entry.id, flagged: !entry.isFlagged) }
                     } label: {
                         Image(systemName: entry.isFlagged ? "flag.fill" : "flag")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(entry.isFlagged ? themeTokens.accent : Color.secondary.opacity(0.7))
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(
+                                entry.isFlagged
+                                    ? themeTokens.accent
+                                    : Color.secondary.opacity(isHovered ? 0.75 : 0.32)
+                            )
+                            .frame(width: 16, height: 18)
                     }
                     .buttonStyle(.borderless)
+                    .disabled(!ready || model.busy)
                     .accessibilityLabel(entry.isFlagged ? "Remove flag" : "Flag alert")
                     .help(entry.isFlagged ? "Remove flag" : "Flag alert")
-                    .disabled(!ready || model.busy)
-                    hideMenu(entry)
-                } else if entry.isFlagged {
-                    Image(systemName: "flag.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(themeTokens.accent)
-                        .accessibilityLabel("Flagged")
+                }
+            }
+            .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if !entry.isRead {
+                        Circle()
+                            .fill(themeTokens.accent)
+                            .frame(width: 5, height: 5)
+                            .accessibilityLabel("Unread")
+                    }
+                    Text(entry.title.isEmpty ? "Notification" : entry.title)
+                        .font(.system(size: 13.5, weight: entry.isRead ? .regular : .medium))
+                        .foregroundStyle(entry.isRead ? Color.secondary : Color.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if isHovered {
+                        HStack(spacing: 8) {
+                            if model.mode == .today, entry.dueAt != nil, !entry.done {
+                                Button {
+                                    model.completeFollowUps([entry.id])
+                                } label: {
+                                    Image(systemName: "checkmark.circle")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(themeTokens.accent)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Mark Done")
+                                .help("Mark follow-up done")
+                                .disabled(!ready || model.busy)
+
+                                Menu {
+                                    ForEach(FollowUpSnoozePreset.allCases) { preset in
+                                        Button(preset.title) {
+                                            model.snoozeFollowUps([entry.id], preset: preset)
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(Color.secondary.opacity(0.9))
+                                }
+                                .menuStyle(.borderlessButton)
+                                .menuIndicator(.hidden)
+                                .fixedSize()
+                                .accessibilityLabel("Snooze follow-up")
+                                .help("Snooze follow-up")
+                                .disabled(!ready || model.busy)
+                            }
+
+                            if model.mode == .hidden, entry.individuallyHidden {
+                                Button {
+                                    model.restoreAlerts([entry.id])
+                                } label: {
+                                    Image(systemName: "arrow.uturn.backward")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(themeTokens.accent)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Restore alert")
+                                .help("Restore alert")
+                                .disabled(!ready || model.busy)
+                            }
+
+                            Button {
+                                model.toggleRowReadInPlace(entry)
+                            } label: {
+                                Image(systemName: entry.isRead ? "envelope.badge" : "envelope.open")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(Color.secondary.opacity(0.9))
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(entry.isRead ? "Mark as unread" : "Mark as read")
+                            .help(entry.isRead ? "Mark as unread" : "Mark as read")
+                            .disabled(!ready || model.busy)
+
+                            if model.mode != .hidden && model.mode != .today {
+                                Button {
+                                    model.toggleRowSavedInPlace(entry)
+                                } label: {
+                                    Image(systemName: entry.saved ? "bookmark.fill" : "bookmark")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(entry.saved ? themeTokens.accent : Color.secondary.opacity(0.9))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(entry.saved ? "Remove from Saved" : "Save for later")
+                                .help(entry.saved ? "Remove from Saved" : "Save for later")
+                                .disabled(!ready || model.busy)
+                            }
+
+                            if model.mode != .hidden {
+                                hideMenu(entry)
+                            }
+                        }
+                    } else {
+                        Group {
+                            if model.mode == .today, let due = entry.dueAt {
+                                Text(Date(timeIntervalSince1970: due).formatted(date: .abbreviated, time: .shortened))
+                            } else {
+                                Text(Date(timeIntervalSince1970: entry.capturedAt).formatted(date: .abbreviated, time: .shortened))
+                            }
+                        }
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    }
+                }
+                if !entry.body.isEmpty {
+                    Text(entry.body)
+                        .font(.system(size: 12.5))
+                        .lineSpacing(2)
+                        .lineLimit(2)
+                        .foregroundStyle(entry.isRead ? Color.secondary.opacity(0.68) : Color.primary.opacity(0.76))
+                }
+                HStack(spacing: 8) {
+                    Text(entry.app)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    if let badges = model.provenanceBadgesByID[entry.id],
+                       badges.count > 1 || badges.contains("iPhone") {
+                        Text("· \(badges.joined(separator: " + "))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                    if entry.personID != nil, !entry.personName.isEmpty {
+                        let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if entry.personName.caseInsensitiveCompare(trimmedTitle) != .orderedSame {
+                            Text("· \(entry.personName)")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(themeTokens.accent)
+                                .lineLimit(1)
+                        } else {
+                            Image(systemName: "person.fill")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(themeTokens.accent.opacity(0.75))
+                                .accessibilityLabel("Linked to \(entry.personName)")
+                        }
+                    }
+                    Spacer()
+                    if entry.saved {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(themeTokens.accent)
+                            .accessibilityLabel("Saved")
+                    }
+                    if !showsFlagToggle, entry.isFlagged {
+                        Image(systemName: "flag.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(themeTokens.accent)
+                            .accessibilityLabel("Flagged")
+                    }
                 }
             }
         }
         .padding(.vertical, 8)
+        .onHover { inside in
+            if inside {
+                model.hoveredRowID = entry.id
+            } else if model.hoveredRowID == entry.id {
+                model.hoveredRowID = nil
+            }
+        }
     }
 
     func hideMenu(_ entry: InboxEntry) -> some View {
@@ -676,10 +1008,14 @@ extension WorkflowView {
                 }
             }
         } label: {
-            Label("Hide", systemImage: "eye.slash")
+            Image(systemName: "eye.slash")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.secondary.opacity(0.9))
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .accessibilityLabel("Hide alert")
         .help("Hide this alert or hide all matching its title or body")
         .disabled(!ready || model.busy)
     }

@@ -220,11 +220,113 @@ public struct InboxBulkActionSummary: Equatable, Sendable {
     public var bulkSaveTarget: Bool { unsavedCount > 0 }
 }
 
+/// Gmail-style quick selection presets for the Select-All dropdown menu.
+public enum InboxSelectionPreset: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case all
+    case none
+    case unread
+    case read
+    case flagged
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: "All"
+        case .none: "None"
+        case .unread: "Unread"
+        case .read: "Read"
+        case .flagged: "Flagged"
+        }
+    }
+
+    public func matchingIDs(in entries: [InboxEntry]) -> Set<Int64> {
+        switch self {
+        case .all: Set(entries.map(\.id))
+        case .none: []
+        case .unread: Set(entries.filter { !$0.isRead }.map(\.id))
+        case .read: Set(entries.filter(\.isRead).map(\.id))
+        case .flagged: Set(entries.filter(\.isFlagged).map(\.id))
+        }
+    }
+}
+
 /// Pure helpers for deterministic multi-select reconciliation in the alert list.
 public enum InboxSelectionState {
-    /// Auto-mark-read only fires when a single alert is selected.
-    public static func autoMarkReadID(for selection: Set<Int64>) -> Int64? {
-        selection.count == 1 ? selection.first : nil
+    /// Gmail-style master checkbox toggle: if any visible alert is currently selected
+    /// (partial or full), clicking clears selection; if none are selected, it selects all visible.
+    public static func toggledSelectAll(
+        current: Set<Int64>,
+        visibleIDs: Set<Int64>
+    ) -> Set<Int64> {
+        guard !visibleIDs.isEmpty else { return [] }
+        return current.intersection(visibleIDs).isEmpty ? visibleIDs : []
+    }
+
+    /// Toggles a row checkbox, or extends the checked range from `anchorID` to `clickedID`
+    /// when `extendingRange` (Shift+Click) is true and both endpoints exist in `orderedIDs`.
+    public static func toggledCheckboxSelection(
+        current: Set<Int64>,
+        clickedID: Int64,
+        anchorID: Int64?,
+        orderedIDs: [Int64],
+        extendingRange: Bool
+    ) -> (selection: Set<Int64>, nextAnchor: Int64?) {
+        if extendingRange,
+           let anchorID,
+           let startIndex = orderedIDs.firstIndex(of: anchorID),
+           let endIndex = orderedIDs.firstIndex(of: clickedID) {
+            let lower = min(startIndex, endIndex)
+            let upper = max(startIndex, endIndex)
+            var next = current
+            for id in orderedIDs[lower...upper] {
+                next.insert(id)
+            }
+            return (next, clickedID)
+        }
+        var next = current
+        if next.contains(clickedID) {
+            next.remove(clickedID)
+            return (next, next.isEmpty ? nil : anchorID)
+        } else {
+            next.insert(clickedID)
+            return (next, clickedID)
+        }
+    }
+
+    /// Auto-mark-read only fires when a single alert is selected outside checkbox batch-selection mode.
+    public static func autoMarkReadID(
+        for selection: Set<Int64>,
+        isCheckboxSelectionMode: Bool = false
+    ) -> Int64? {
+        guard !isCheckboxSelectionMode else { return nil }
+        return selection.count == 1 ? selection.first : nil
+    }
+
+    /// Removes marked-read alert IDs from selection when they leave the Unread view.
+    public static func pruningAfterMarkingRead(
+        selection: Set<Int64>,
+        markedReadIDs: [Int64],
+        readFilter: InboxQuery.ReadFilter
+    ) -> Set<Int64> {
+        guard readFilter == .unread, !selection.isEmpty, !markedReadIDs.isEmpty else { return selection }
+        return selection.subtracting(markedReadIDs)
+    }
+
+    /// Formats a concise, scope-aware label for the "Mark all read" header action.
+    public static func markAllReadButtonTitle(
+        unreadCount: Int,
+        app: String?,
+        search: String
+    ) -> String {
+        let trimmedSearch = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSearch.isEmpty {
+            return "Mark \(unreadCount) matching read"
+        }
+        if let app, !app.isEmpty {
+            return "Mark \(unreadCount) \(app) read"
+        }
+        return "Mark all read (\(unreadCount))"
     }
 
     /// Preserves the open single-alert detail in Inbox/Flagged when SwiftUI

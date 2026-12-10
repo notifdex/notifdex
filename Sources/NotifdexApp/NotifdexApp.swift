@@ -91,6 +91,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             viewMenu.addItem(inspectorItem)
         }
 
+        let hasToggleReadShortcut = viewMenu.items.contains {
+            $0.action == #selector(toggleSelectedReadAction(_:))
+        }
+        if !hasToggleReadShortcut {
+            viewMenu.addItem(.separator())
+            let readItem = NSMenuItem(
+                title: "Mark Read / Unread",
+                action: #selector(toggleSelectedReadAction(_:)),
+                keyEquivalent: "u"
+            )
+            readItem.keyEquivalentModifierMask = [.command, .shift]
+            readItem.target = self
+            viewMenu.addItem(readItem)
+        }
+
         if existingViewMenu == nil {
             let viewMenuItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
             viewMenuItem.submenu = viewMenu
@@ -141,6 +156,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.toggleInspector()
     }
 
+    @objc private func toggleSelectedReadAction(_ sender: Any?) {
+        AppModel.shared.toggleSelectedRead()
+    }
+
+    @objc private func openSettingsAction(_ sender: Any?) {
+        showAppCenter()
+        AppModel.shared.openSettings(tab: .recovery)
+    }
+
+    /// Rewires the default SwiftUI "Settings…" (Cmd+,) menu item to open Notifdex's
+    /// in-app Settings modal instead of the placeholder SwiftUI Settings scene (#261).
+    private func ensureSettingsMenuAction() {
+        guard let appMenu = NSApp.mainMenu?.items.first?.submenu else { return }
+        for item in appMenu.items where item.keyEquivalent == "," {
+            item.target = self
+            item.action = #selector(openSettingsAction(_:))
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
         smokeTrace("application did finish launching")
@@ -153,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         ensureCloseWindowShortcut()
         ensureViewMenuShortcuts()
+        ensureSettingsMenuAction()
         ensureHelpMenuSupportLinks()
         if CommandLine.arguments.contains("--smoke-test") {
             DispatchQueue.main.async { [weak self] in
@@ -235,7 +270,7 @@ struct NotifdexApp: App {
 
     var body: some Scene {
         Settings {
-            EmptyView()
+            SuppressEmptySettingsWindowView()
         }
     }
 
@@ -393,6 +428,25 @@ struct AppCenter: View {
             appearance.importBackdrop(result)
         }
     }
+}
+
+/// Immediately closes any placeholder SwiftUI Settings window if macOS auto-opens or
+/// restores the scene on launch/reopen (#261).
+private struct SuppressEmptySettingsWindowView: NSViewRepresentable {
+    final class CloserView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.alphaValue = 0
+            DispatchQueue.main.async {
+                window.orderOut(nil)
+                window.close()
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> CloserView { CloserView() }
+    func updateNSView(_ nsView: CloserView, context: Context) {}
 }
 #else
 @main

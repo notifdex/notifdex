@@ -130,6 +130,22 @@ enum InboxHide: Equatable {
     }
 }
 
+struct InboxBulkReadUndo: Equatable {
+    let transitionedIDs: [Int64]
+    let displayCount: Int
+    let scopeLabel: String?
+
+    var message: String {
+        let count = max(1, displayCount)
+        if let scopeLabel, !scopeLabel.isEmpty {
+            return count == 1
+                ? "Marked 1 \(scopeLabel) alert as read."
+                : "Marked \(count) \(scopeLabel) alerts as read."
+        }
+        return count == 1 ? "Marked alert as read." : "Marked \(count) alerts as read."
+    }
+}
+
 @MainActor
 final class WorkflowModel: ObservableObject {
     @Published var mode: WorkflowMode = .inbox
@@ -143,11 +159,14 @@ final class WorkflowModel: ObservableObject {
     @Published var showingNewWorkspace = false
     @Published var workspaceName = ""
     @Published var selectedIDs: Set<Int64> = []
+    @Published var isCheckboxSelectionMode = false
+    @Published var lastCheckedAnchorID: Int64?
     @Published var inspectorPane = InspectorPaneState()
     @Published var inboxDetailWidth: CGFloat?
     @Published var hoveredMode: WorkflowMode?
     @Published var hoveredUtilityModal: UtilityModalKind?
     @Published var hoveredAppSection: String?
+    @Published var hoveredRowID: Int64?
     @Published var hoveringDivider = false
     @Published var draggingDivider = false
     @Published var name = ""
@@ -180,6 +199,8 @@ final class WorkflowModel: ObservableObject {
     @Published private(set) var provenanceBadgesByID: [Int64: [String]] = [:]
     @Published private(set) var rules: [InboxFilter] = []
     @Published private(set) var lastHide: InboxHide?
+    @Published private(set) var lastBulkRead: InboxBulkReadUndo?
+    @Published private(set) var scopedUnreadCount = 0
     @Published private(set) var loadedQuery: InboxQuery?
     @Published private var loadedAlert: InboxEntry?
     @Published private(set) var people: [PersonRecord] = []
@@ -249,6 +270,53 @@ final class WorkflowModel: ObservableObject {
         self.onLocalChange = onLocalChange
     }
 
+    var supportsScopedMarkAllRead: Bool {
+        switch mode {
+        case .inbox, .flagged, .saved, .today: true
+        case .people: person != nil && peopleDisplayMode == .list
+        case .hidden, .notes, .docs: false
+        }
+    }
+
+    var scopedMarkAllReadTitle: String {
+        let trimmedSearch = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSearch.isEmpty {
+            return InboxSelectionState.markAllReadButtonTitle(
+                unreadCount: scopedUnreadCount,
+                app: nil,
+                search: trimmedSearch
+            )
+        }
+        switch mode {
+        case .inbox, .flagged:
+            return InboxSelectionState.markAllReadButtonTitle(
+                unreadCount: scopedUnreadCount,
+                app: app,
+                search: ""
+            )
+        case .saved:
+            return InboxSelectionState.markAllReadButtonTitle(
+                unreadCount: scopedUnreadCount,
+                app: app ?? "Saved",
+                search: ""
+            )
+        case .today:
+            return InboxSelectionState.markAllReadButtonTitle(
+                unreadCount: scopedUnreadCount,
+                app: "Today",
+                search: ""
+            )
+        case .people:
+            let personName = visiblePeople.first(where: { $0.id == person })?.name
+            return InboxSelectionState.markAllReadButtonTitle(
+                unreadCount: scopedUnreadCount,
+                app: personName,
+                search: ""
+            )
+        case .hidden, .notes, .docs:
+            return ""
+        }
+    }
     var scope: InboxQuery.Scope {
         switch mode {
         case .inbox, .saved: return .inbox(app: app, saved: mode == .saved)
@@ -281,11 +349,21 @@ final class WorkflowModel: ObservableObject {
     }
 
     var selected: Int64? {
-        get { InboxSelectionState.autoMarkReadID(for: selectedIDs) }
-        set { selectedIDs = newValue.map { [$0] } ?? [] }
+        get {
+            InboxSelectionState.autoMarkReadID(
+                for: selectedIDs,
+                isCheckboxSelectionMode: isCheckboxSelectionMode
+            )
+        }
+        set {
+            isCheckboxSelectionMode = false
+            selectedIDs = newValue.map { [$0] } ?? []
+        }
     }
 
-    var isMultiSelecting: Bool { selectedIDs.count > 1 }
+    var isMultiSelecting: Bool {
+        selectedIDs.count > 1 || (isCheckboxSelectionMode && !selectedIDs.isEmpty)
+    }
 
     var selectedEntries: [InboxEntry] {
         InboxSelectionState.resolveTargets(ids: selectedIDs, visibleEntries: visibleEntries)
@@ -296,10 +374,63 @@ final class WorkflowModel: ObservableObject {
     }
 
     func clearSelection() {
+        isCheckboxSelectionMode = false
+        lastCheckedAnchorID = nil
         selectedIDs.removeAll()
     }
 
+    func toggleRowChecked(_ id: Int64, extendingRange: Bool = false) {
+        let orderedIDs = visibleEntries.prefix(limit).map(\.id)
+        let baseSelection: Set<Int64> = (isCheckboxSelectionMode || selectedIDs.count > 1) ? selectedIDs : []
+        let result = InboxSelectionState.toggledCheckboxSelection(
+            current: baseSelection,
+            clickedID: id,
+            anchorID: lastCheckedAnchorID,
+            orderedIDs: orderedIDs,
+            extendingRange: extendingRange
+        )
+        selectedIDs = result.selection
+        lastCheckedAnchorID = result.nextAnchor
+        isCheckboxSelectionMode = !result.selection.isEmpty
+    }
+
+    func selectByPreset(_ preset: InboxSelectionPreset) {
+        let visible = Array(visibleEntries.prefix(limit))
+        let matched = preset.matchingIDs(in: visible)
+        guard !matched.isEmpty else {
+            clearSelection()
+            return
+        }
+        isCheckboxSelectionMode = true
+        lastCheckedAnchorID = nil
+        selectedIDs = matched
+    }
+
+    func toggleSelectAllVisible() {
+        let visibleIDs = Set(visibleEntries.prefix(limit).map(\.id))
+        let next = InboxSelectionState.toggledSelectAll(current: selectedIDs, visibleIDs: visibleIDs)
+        if next.isEmpty {
+            clearSelection()
+        } else {
+            isCheckboxSelectionMode = true
+            lastCheckedAnchorID = nil
+            selectedIDs = next
+        }
+    }
+
+    func expandAllAppSections() {
+        inboxPresentation.expandAll()
+    }
+
+    func collapseAllAppSections() {
+        let visibleApps = Array(Set(visibleEntries.prefix(limit).map(\.app)))
+        inboxPresentation.collapseAll(apps: visibleApps)
+        clearSelectionIfCollapsed()
+    }
+
     func dismissInspector() {
+        isCheckboxSelectionMode = false
+        lastCheckedAnchorID = nil
         let nextSelection = inspectorPane.dismiss(
             isPeopleMode: mode == .people,
             currentSelection: selectedIDs
@@ -374,7 +505,15 @@ final class WorkflowModel: ObservableObject {
             }()
             let workspaceState = (options: try store.workspaces(), people: scopedPeople, memberships: membership)
             let snapshot = isPeople ? try store.relationshipNetworkSnapshot(window: relationshipWindow) : nil
-            let contactExtras = (allIdentities: allIdentities, inlineMatch: inlineMatch, badgesByID: badgesByID, snapshot: snapshot)
+            let countsUnread = mode != .hidden && (!isPeople || visiblePerson != nil)
+            let unreadCount = countsUnread ? try store.countUnread(matching: query) : 0
+            let contactExtras = (
+                allIdentities: allIdentities,
+                inlineMatch: inlineMatch,
+                badgesByID: badgesByID,
+                snapshot: snapshot,
+                unreadCount: unreadCount
+            )
             return (entries, allPeople, card, identities, timeline, try store.inboxFilters(),
                     matches, notes, alert, assignment, workspaceState, contactExtras)
         }, completion: { [weak self] result in
@@ -385,6 +524,7 @@ final class WorkflowModel: ObservableObject {
                 self.loadedQuery = query
                 self.entries = value.0
                 self.provenanceBadgesByID = value.11.badgesByID
+                self.scopedUnreadCount = value.11.unreadCount
                 self.people = value.1
                 self.cardID = value.2
                 self.identities = value.3
@@ -411,13 +551,18 @@ final class WorkflowModel: ObservableObject {
                 if isPeople, person != nil, value.2 == nil { self.person = nil }
                 if isPeople, query.workspaceID != nil, selected != nil, value.8 == nil { self.selected = nil }
                 if keepsOpenDetail, selected != nil, value.8 == nil { self.selected = nil }
-                if (!keepsOpenDetail && !self.selectedIDs.isEmpty) || self.selectedIDs.count > 1 {
+                if (!keepsOpenDetail && !self.selectedIDs.isEmpty)
+                    || self.selectedIDs.count > 1
+                    || self.isCheckboxSelectionMode {
                     let liveIDs = Set(value.0.map(\.id))
                     let pruned = InboxSelectionState.pruningUnavailable(
                         selection: self.selectedIDs,
                         visibleIDs: liveIDs
                     )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
+                }
+                if self.selectedIDs.isEmpty {
+                    self.isCheckboxSelectionMode = false
                 }
             case .failure(let error): self.error = String(describing: error)
             }
@@ -642,8 +787,214 @@ final class WorkflowModel: ObservableObject {
     }
 
     func setRead(_ ids: [Int64], read: Bool) {
-        guard !ids.isEmpty else { return }
-        edit { try $0.setRead(ids, read: read) }
+        guard !ids.isEmpty, !busy else { return }
+        busy = true
+        error = nil
+        let activeReadFilter = readFilter
+        worker.withStore({ store in
+            try store.setReadReturningTransitioned(ids, read: read)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let transitioned):
+                if read, !transitioned.isEmpty {
+                    let pruned = InboxSelectionState.pruningAfterMarkingRead(
+                        selection: self.selectedIDs,
+                        markedReadIDs: transitioned,
+                        readFilter: activeReadFilter
+                    )
+                    if pruned != self.selectedIDs { self.selectedIDs = pruned }
+                    if self.selectedIDs.isEmpty { self.isCheckboxSelectionMode = false }
+                    if ids.count > 1 || activeReadFilter == .unread {
+                        self.lastBulkRead = InboxBulkReadUndo(
+                            transitionedIDs: transitioned,
+                            displayCount: min(ids.count, transitioned.count),
+                            scopeLabel: nil
+                        )
+                    }
+                }
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error):
+                self.error = String(describing: error)
+            }
+        })
+    }
+
+    func toggleRowReadInPlace(_ entry: InboxEntry) {
+        guard !busy else { return }
+        let targetRead = !entry.isRead
+        busy = true
+        error = nil
+        let activeReadFilter = readFilter
+        worker.withStore({ store in
+            try store.setReadReturningTransitioned([entry.id], read: targetRead)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let transitioned):
+                guard !transitioned.isEmpty else {
+                    self.load(query: self.query)
+                    return
+                }
+                if targetRead {
+                    let pruned = InboxSelectionState.pruningAfterMarkingRead(
+                        selection: self.selectedIDs,
+                        markedReadIDs: transitioned,
+                        readFilter: activeReadFilter
+                    )
+                    if pruned != self.selectedIDs { self.selectedIDs = pruned }
+                    if self.selectedIDs.isEmpty {
+                        self.isCheckboxSelectionMode = false
+                        self.lastCheckedAnchorID = nil
+                    }
+                    self.lastBulkRead = InboxBulkReadUndo(
+                        transitionedIDs: transitioned,
+                        displayCount: 1,
+                        scopeLabel: nil
+                    )
+                }
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error):
+                self.error = String(describing: error)
+            }
+        })
+    }
+
+    func toggleRowSavedInPlace(_ entry: InboxEntry) {
+        edit { try $0.setSaved(entry.id, saved: !entry.saved) }
+    }
+
+    func markAllScopedRead() {
+        guard supportsScopedMarkAllRead, scopedUnreadCount > 0, !busy else { return }
+        busy = true
+        error = nil
+        let targetQuery = query
+        let expectedCount = scopedUnreadCount
+        let trimmedSearch = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scopeLabel: String? = {
+            guard trimmedSearch.isEmpty else { return nil }
+            switch mode {
+            case .inbox, .flagged: return app
+            case .saved: return app ?? "Saved"
+            case .today: return "Today"
+            case .people: return visiblePeople.first(where: { $0.id == person })?.name
+            case .hidden, .notes, .docs: return nil
+            }
+        }()
+        let activeReadFilter = mode.hasTriageControls ? readFilter : .all
+        worker.withStore({ store in
+            try store.markAllRead(matching: targetQuery)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let transitioned):
+                guard !transitioned.isEmpty else {
+                    self.load(query: self.query)
+                    return
+                }
+                let pruned = InboxSelectionState.pruningAfterMarkingRead(
+                    selection: self.selectedIDs,
+                    markedReadIDs: transitioned,
+                    readFilter: activeReadFilter
+                )
+                if pruned != self.selectedIDs { self.selectedIDs = pruned }
+                if self.selectedIDs.isEmpty { self.isCheckboxSelectionMode = false }
+                if let open = self.loadedAlert, transitioned.contains(open.id), activeReadFilter == .unread {
+                    self.loadedAlert = nil
+                }
+                self.lastBulkRead = InboxBulkReadUndo(
+                    transitionedIDs: transitioned,
+                    displayCount: min(expectedCount, transitioned.count),
+                    scopeLabel: scopeLabel
+                )
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error):
+                self.error = String(describing: error)
+            }
+        })
+    }
+
+    func markAppSectionRead(_ appName: String) {
+        guard mode.hasTriageControls, !busy else { return }
+        busy = true
+        error = nil
+        let sectionScope: InboxQuery.Scope = mode == .flagged
+            ? .flagged(app: appName)
+            : .inbox(app: appName, saved: false)
+        let targetQuery = InboxQuery(
+            scope: sectionScope,
+            search: search,
+            limit: limit + 1,
+            readFilter: .unread,
+            order: captureOrder
+        )
+        let activeReadFilter = readFilter
+        worker.withStore({ store in
+            let count = try store.countUnread(matching: targetQuery)
+            let transitioned = try store.markAllRead(matching: targetQuery)
+            return (count, transitioned)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let value):
+                guard !value.1.isEmpty else {
+                    self.load(query: self.query)
+                    return
+                }
+                let pruned = InboxSelectionState.pruningAfterMarkingRead(
+                    selection: self.selectedIDs,
+                    markedReadIDs: value.1,
+                    readFilter: activeReadFilter
+                )
+                if pruned != self.selectedIDs { self.selectedIDs = pruned }
+                if self.selectedIDs.isEmpty { self.isCheckboxSelectionMode = false }
+                if let open = self.loadedAlert, value.1.contains(open.id), activeReadFilter == .unread {
+                    self.loadedAlert = nil
+                }
+                self.lastBulkRead = InboxBulkReadUndo(
+                    transitionedIDs: value.1,
+                    displayCount: max(1, value.0),
+                    scopeLabel: appName
+                )
+                self.load(query: self.query)
+                self.onLocalChange?()
+            case .failure(let error):
+                self.error = String(describing: error)
+            }
+        })
+    }
+
+    func undoLastBulkRead() {
+        guard let undo = lastBulkRead, !undo.transitionedIDs.isEmpty, !busy else { return }
+        let ids = undo.transitionedIDs
+        edit({ store in
+            _ = try store.setReadReturningTransitioned(ids, read: false)
+        }, then: { [weak self] in
+            if self?.lastBulkRead == undo {
+                self?.lastBulkRead = nil
+            }
+        })
+    }
+
+    func dismissBulkReadUndo() {
+        lastBulkRead = nil
+    }
+
+    func toggleSelectedReadState() {
+        guard !mode.isLibrary else { return }
+        let summary = selectedBulkSummary
+        if !summary.isEmpty {
+            setRead(summary.ids, read: summary.bulkReadTarget)
+        } else if let open = alert {
+            setRead([open.id], read: !open.isRead)
+        }
     }
 
     func setFlag(_ ids: [Int64], flagged: Bool) {

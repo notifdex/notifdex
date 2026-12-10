@@ -731,7 +731,42 @@ public extension CaptureStore {
         return try inboxRows(lookup, selectedID: id, forceExcludeHidden: false).first
     }
 
-    private func inboxRows(_ query: InboxQuery, selectedID: Int64?, forceExcludeHidden: Bool) throws -> [InboxEntry] {
+    /// Counts distinct (cross-device-collapsed) unread alerts matching `query`'s scope and search,
+    /// ignoring `query.limit` and `query.readFilter`.
+    func countUnread(matching query: InboxQuery, excludeHidden: Bool = false) throws -> Int {
+        var unreadQuery = query
+        unreadQuery.readFilter = .unread
+        let rawEntries = try inboxRows(unreadQuery, selectedID: nil, forceExcludeHidden: excludeHidden, unbounded: true)
+        guard !rawEntries.isEmpty else { return 0 }
+        let provenance = try provenanceByObservationID(for: rawEntries.map(\.id))
+        return HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance).count
+    }
+
+    /// Atomically marks all unread alerts matching `query`'s scope and search as read (ignoring
+    /// `query.limit` and `query.readFilter`), propagating across cross-device twins and bumping
+    /// `workflow_version` once per distinct transitioned alert. Returns the exact observation IDs
+    /// that transitioned from unread to read so Undo only restores those rows.
+    @discardableResult
+    func markAllRead(matching query: InboxQuery, excludeHidden: Bool = false) throws -> [Int64] {
+        try transaction(operation: "mark_all_read") {
+            var unreadQuery = query
+            unreadQuery.readFilter = .unread
+            let unreadIDs = try inboxRows(
+                unreadQuery,
+                selectedID: nil,
+                forceExcludeHidden: excludeHidden,
+                unbounded: true
+            ).map(\.id)
+            return try applySetReadReturningTransitioned(unreadIDs, read: true)
+        }
+    }
+
+    private func inboxRows(
+        _ query: InboxQuery,
+        selectedID: Int64?,
+        forceExcludeHidden: Bool,
+        unbounded: Bool = false
+    ) throws -> [InboxEntry] {
         var filters: [String] = []
         var arguments: [String?] = []
         let app = Self.appCategory
@@ -822,6 +857,8 @@ public extension CaptureStore {
         case .followUps: order = "w.due_at, o.id DESC"
         default: order = "o.id DESC"
         }
+        let limitClause = unbounded ? "" : " LIMIT ?"
+        let numbers: [Double] = unbounded ? [] : [Double(max(1, min(query.limit, 1001)))]
         return try readRows("""
             SELECT o.id, \(app), o.title, o.subtitle, o.body, o.captured_at,
                    w.saved, w.due_at, w.done, p.id, p.display_name,
@@ -835,8 +872,8 @@ public extension CaptureStore {
               AND o.id > m.after_observation_id AND NOT (\(Self.matchConflict))
               AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
             LEFT JOIN people p ON p.id = coalesce(l.person_id, m.person_id)
-            \(whereClause) ORDER BY \(order) LIMIT ?
-            """, strings: arguments, numbers: [Double(max(1, min(query.limit, 1001)))]) { row in
+            \(whereClause) ORDER BY \(order)\(limitClause)
+            """, strings: arguments, numbers: numbers) { row in
                 InboxEntry(id: sqlite3_column_int64(row, 0), app: columnString(row, 1),
                            title: columnString(row, 2), subtitle: columnString(row, 3),
                            body: columnString(row, 4), capturedAt: sqlite3_column_double(row, 5),
@@ -870,12 +907,65 @@ public extension CaptureStore {
     }
 
     func setRead(_ observations: [Int64], read: Bool) throws {
-        guard !observations.isEmpty else { return }
-        try transaction(operation: "bulk_set_read") {
-            for observation in observations {
-                try setRead(observation, read: read)
+        _ = try setReadReturningTransitioned(observations, read: read)
+    }
+
+    /// Atomically updates read state for `observations` and their deduplicated cross-device twins,
+    /// touching and bumping `workflow_version` only once per observation whose read state actually
+    /// changed. Returns the exact observation IDs that transitioned.
+    @discardableResult
+    func setReadReturningTransitioned(_ observations: [Int64], read: Bool) throws -> [Int64] {
+        guard !observations.isEmpty else { return [] }
+        return try transaction(operation: "bulk_set_read") {
+            try applySetReadReturningTransitioned(observations, read: read)
+        }
+    }
+
+    private func applySetReadReturningTransitioned(_ observations: [Int64], read: Bool) throws -> [Int64] {
+        guard !observations.isEmpty else { return [] }
+        var seen = Set<Int64>()
+        var expanded: [Int64] = []
+        expanded.reserveCapacity(observations.count)
+        for observation in observations {
+            if seen.insert(observation).inserted {
+                expanded.append(observation)
+            }
+            for twinID in (try? crossDeviceTwinIDs(for: observation)) ?? [] {
+                if seen.insert(twinID).inserted {
+                    expanded.append(twinID)
+                }
             }
         }
+        guard !expanded.isEmpty else { return [] }
+
+        var currentlyRead = Set<Int64>()
+        let batchSize = 500
+        var start = 0
+        while start < expanded.count {
+            let end = min(start + batchSize, expanded.count)
+            let batch = expanded[start..<end]
+            let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ", ")
+            let ids = try readRows(
+                "SELECT observation_id FROM read_observations WHERE observation_id IN (\(placeholders))",
+                strings: batch.map(String.init)
+            ) { sqlite3_column_int64($0, 0) }
+            currentlyRead.formUnion(ids)
+            start = end
+        }
+
+        let transitioned = expanded.filter { id in
+            read ? !currentlyRead.contains(id) : currentlyRead.contains(id)
+        }
+        guard !transitioned.isEmpty else { return [] }
+
+        let sql = read
+            ? "INSERT INTO read_observations VALUES (?) ON CONFLICT DO NOTHING"
+            : "DELETE FROM read_observations WHERE observation_id = ?"
+        for id in transitioned {
+            try execute(sql, strings: [String(id)])
+            try? bumpExistingSyncWorkflowVersion(for: id)
+        }
+        return transitioned
     }
 
     func setFlag(_ observation: Int64, flagged: Bool) throws {

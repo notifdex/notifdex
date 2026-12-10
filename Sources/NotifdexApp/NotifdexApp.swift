@@ -162,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsAction(_ sender: Any?) {
         showAppCenter()
-        AppModel.shared.openSettings(tab: .recovery)
+        AppModel.shared.openUtilityModal(.settings)
     }
 
     /// Rewires the default SwiftUI "Settings…" (Cmd+,) menu item to open Notifdex's
@@ -420,7 +420,14 @@ struct AppCenter: View {
             total: model.state.total,
             apps: model.state.summaries.map(\.appLabel),
             appsView: { AppsModalView(model: model) },
-            settingsView: { SettingsModalView(model: model) }
+            settingsView: { modalGeometry, showsActivityDot, onDismiss in
+                SettingsModalView(
+                    model: model,
+                    geometry: modalGeometry,
+                    showsActivityDot: showsActivityDot,
+                    onDismiss: onDismiss
+                )
+            }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.notifdexAppearanceConfig, config)

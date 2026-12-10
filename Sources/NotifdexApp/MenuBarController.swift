@@ -224,6 +224,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         menu.addItem(.separator())
 
+        let appSettingsItem = NSMenuItem(title: "Settings…", action: #selector(openAppSettingsAction), keyEquivalent: ",")
+        appSettingsItem.target = self
+        menu.addItem(appSettingsItem)
+
         let settingsItem = NSMenuItem(title: "Menu Bar Settings…", action: #selector(openMenuBarSettingsAction), keyEquivalent: "")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -265,6 +269,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     @objc private func togglePrivacyAction() {
         appearance.menuBarHidePreviews.toggle()
+    }
+
+    @objc private func openAppSettingsAction() {
+        model.openFromMenuBar(.settings)
     }
 
     @objc private func openMenuBarSettingsAction() {

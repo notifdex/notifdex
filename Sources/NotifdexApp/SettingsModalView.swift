@@ -5,30 +5,27 @@ import SwiftUI
 @MainActor
 struct SettingsModalView: View {
     @ObservedObject var model: AppModel
+    let geometry: UtilityModalGeometry
+    let showsActivityDot: Bool
+    let onDismiss: () -> Void
+
     @Environment(\.notifdexAppearanceConfig) private var appearanceConfig
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var dark: Bool { colorScheme == .dark }
 
     private var tokens: ThemeTokens {
-        ThemeTokens(theme: appearanceConfig.colorTheme, dark: colorScheme == .dark)
+        ThemeTokens(theme: appearanceConfig.colorTheme, dark: dark)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            tabBar
-
-            Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
-
-            switch model.settingsTab {
-            case .recovery:
-                recoveryTab
-            case .sync:
-                syncTab
-            case .storage:
-                StorageManagementView(model: model)
-            case .agents:
-                LocalAgentAccessView(model: model)
-            case .general:
-                generalTab
+        Group {
+            if let sidebarWidth = geometry.sidebarWidth {
+                twoColumnLayout(sidebarWidth: CGFloat(sidebarWidth))
+            } else {
+                compactPinnedLayout
             }
         }
         .onAppear {
@@ -39,25 +36,168 @@ struct SettingsModalView: View {
         }
     }
 
-    private var tabBar: some View {
+    private func twoColumnLayout(sidebarWidth: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 7) {
+                    Image(systemName: UtilityModalKind.settings.symbol)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(tokens.accent)
+                    Text("Settings")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                        .tracking(0.5)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 15)
+                .padding(.bottom, 10)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsModalTab.allCases) { tab in
+                        sidebarTabButton(tab)
+                    }
+                }
+                .padding(.horizontal, 8)
+
+                Spacer(minLength: 0)
+            }
+            .frame(width: sidebarWidth)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
+            .background(sidebarBackground)
+
+            Rectangle()
+                .fill(tokens.hairline)
+                .frame(width: 0.5)
+
+            VStack(alignment: .leading, spacing: 0) {
+                paneHeader(title: model.settingsTab.paneTitle)
+
+                Rectangle()
+                    .fill(tokens.hairline)
+                    .frame(height: 0.5)
+
+                scrollablePaneBody
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var compactPinnedLayout: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            paneHeader(title: model.settingsTab.paneTitle)
+
+            compactTabStrip
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+
+            Rectangle()
+                .fill(tokens.hairline)
+                .frame(height: 0.5)
+
+            scrollablePaneBody
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var sidebarBackground: Color {
+        if reduceTransparency || contrast == .increased {
+            return tokens.subtleFill
+        }
+        return dark ? Color.black.opacity(0.16) : Color.black.opacity(0.03)
+    }
+
+    private func paneHeader(title: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(title)
+                .font(.system(size: 16, weight: .regular, design: .serif))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Button {
+                onDismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .background {
+                        Circle()
+                            .fill(tokens.subtleFill)
+                            .overlay {
+                                Circle().strokeBorder(tokens.hairline, lineWidth: 0.5)
+                            }
+                    }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Settings")
+            .help("Close Settings (Esc)")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+
+    private func sidebarTabButton(_ tab: SettingsModalTab) -> some View {
+        let selected = model.settingsTab == tab
+        return Button {
+            model.selectSettingsTab(tab)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? tokens.accent : Color.secondary)
+                    .frame(width: 16, alignment: .center)
+                Text(tab.title)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                Spacer(minLength: 4)
+                if tab == .recovery && showsActivityDot {
+                    Circle()
+                        .fill(tokens.accent)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(tokens.selectionFill)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(tokens.hairline, lineWidth: 0.5)
+                        }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var compactTabStrip: some View {
         HStack(spacing: 4) {
             ForEach(SettingsModalTab.allCases) { tab in
                 let selected = model.settingsTab == tab
                 Button {
                     model.selectSettingsTab(tab)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: tab.symbol)
-                            .font(.system(size: 11.5, weight: selected ? .medium : .regular))
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
                         Text(tab.title)
-                            .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
                     }
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
                     .background {
                         if selected {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(tokens.selectionFill)
                         }
                     }
@@ -70,25 +210,48 @@ struct SettingsModalView: View {
         }
     }
 
+    private var scrollablePaneBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                switch model.settingsTab {
+                case .recovery:
+                    recoveryTab
+                case .sync:
+                    syncTab
+                case .storage:
+                    StorageManagementView(model: model)
+                case .agents:
+                    LocalAgentAccessView(model: model)
+                case .general:
+                    generalTab
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+        }
+    }
+
     private var recoveryTab: some View {
         let summary = model.recoveryPresentation
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 7) {
                         Circle()
                             .fill(toneColor(summary.tone))
                             .frame(width: 7, height: 7)
                         Text(summary.headline)
-                            .font(.system(size: 16, weight: .regular, design: .serif))
+                            .font(.system(size: 15, weight: .regular, design: .serif))
                     }
                     Text(summary.detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 12)
-                VStack(alignment: .trailing, spacing: 6) {
+
+                HStack(spacing: 8) {
                     Button(model.state.recovering ? "Checking…" : summary.actionTitle) {
                         model.worker.recoverNow()
                     }
@@ -101,68 +264,95 @@ struct SettingsModalView: View {
                         }
                         .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                     }
-                }
-            }
-            .padding(12)
-            .notifdexSurface(.card)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: model.state.recoveryMode == .silentDatabase ? "checkmark.shield.fill" : "eye")
-                        .font(.system(size: 13))
-                        .foregroundStyle(model.state.recoveryMode == .silentDatabase ? Color(red: 0.34, green: 0.68, blue: 0.54) : tokens.accent)
-                    Text(model.state.recoveryMode == .silentDatabase
-                         ? "Silent Recovery active (Full Disk Access)"
-                         : "Visual Recovery active (Accessibility only)")
-                        .font(.callout.weight(.medium))
                     Spacer(minLength: 0)
                 }
-
-                if model.state.recoveryMode == .silentDatabase {
-                    Text("Reads retained macOS notifications silently in the background—including rolled-up stacks—without opening Notification Center or interrupting your work.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Works without Full Disk Access. Briefly opens Notification Center when scanning, and some rolled-up stacks may need a click. Opening Notification Center yourself also captures revealed alerts automatically.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(alignment: .center, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Want invisible background recovery?")
-                                .font(.caption.weight(.semibold))
-                            Text("Grant optional Full Disk Access so Notifdex can read missed alerts silently without opening Notification Center.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 8)
-                        Button("Full Disk Access") {
-                            model.openFullDiskAccessSettings()
-                        }
-                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                    }
-                    .padding(10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(tokens.subtleFill)
-                    )
-                }
             }
+            .padding(14)
+            .notifdexSurface(.card)
 
-            Toggle(model.state.recoveryMode == .silentDatabase
-                   ? "Automatically check for missed alerts after launch and wake"
-                   : "Automatically scan when idle after launch, wake, or enabling an app",
-                   isOn: Binding(
-                    get: { model.state.settings?.automaticRecovery ?? false },
-                    set: { enabled in model.change { $0.automaticRecovery = enabled } }
-                   ))
-            .toggleStyle(.switch)
-            .disabled(!model.state.ready || model.saving)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Image(systemName: model.state.recoveryMode == .silentDatabase ? "checkmark.shield.fill" : "eye")
+                            .font(.system(size: 13))
+                            .foregroundStyle(model.state.recoveryMode == .silentDatabase ? Color(red: 0.34, green: 0.68, blue: 0.54) : tokens.accent)
+                        Text(model.state.recoveryMode == .silentDatabase
+                             ? "Silent Recovery active (Full Disk Access)"
+                             : "Visual Recovery active (Accessibility only)")
+                            .font(.callout.weight(.medium))
+                        Spacer(minLength: 0)
+                    }
 
-            Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 0.5)
+                    if model.state.recoveryMode == .silentDatabase {
+                        Text("Reads retained macOS notifications silently in the background—including rolled-up stacks—without opening Notification Center or interrupting your work.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Works without Full Disk Access. Briefly opens Notification Center when scanning, and some rolled-up stacks may need a click. Opening Notification Center yourself also captures revealed alerts automatically.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Want invisible background recovery?")
+                                    .font(.caption.weight(.semibold))
+                                Text("Grant optional Full Disk Access to read missed alerts silently without opening Notification Center.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineSpacing(1.5)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            Button("Full Disk Access") {
+                                model.openFullDiskAccessSettings()
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                            .fixedSize()
+                        }
+                        .padding(11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(tokens.subtleFill)
+                        )
+                    }
+                }
+                .padding(14)
+
+                Rectangle().fill(tokens.hairline).frame(height: 0.5)
+
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.state.recoveryMode == .silentDatabase
+                             ? "Automatic background recovery"
+                             : "Automatic idle recovery")
+                            .font(.callout)
+                        Text(model.state.recoveryMode == .silentDatabase
+                             ? "Check for missed alerts automatically after launch and wake."
+                             : "Scan when idle after launch, wake, or enabling an app.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle(model.state.recoveryMode == .silentDatabase
+                           ? "Automatically check for missed alerts after launch and wake"
+                           : "Automatically scan when idle after launch, wake, or enabling an app",
+                           isOn: Binding(
+                            get: { model.state.settings?.automaticRecovery ?? false },
+                            set: { enabled in model.change { $0.automaticRecovery = enabled } }
+                           ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .disabled(!model.state.ready || model.saving)
+                }
+                .padding(14)
+            }
+            .notifdexSurface(.card)
 
             DisclosureGroup("Diagnostics & technical details", isExpanded: $model.showingRecoveryDiagnostics) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -170,6 +360,7 @@ struct SettingsModalView: View {
                         Text(model.state.recoveryStatus)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
                             .textSelection(.enabled)
                     }
                     if let blocker = model.state.recoveryBlocker {
@@ -177,6 +368,7 @@ struct SettingsModalView: View {
                             Text(blocker)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
                                 .textSelection(.enabled)
                         }
                     }
@@ -192,63 +384,78 @@ struct SettingsModalView: View {
                             Text(issue)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
                                 .textSelection(.enabled)
                         }
                     }
                     Text("Cleared, hidden, or undelivered alerts may be unavailable. A completed scan leaves upstream delivery coverage unknown.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineSpacing(1.5)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.top, 8)
+                .padding(.top, 10)
             }
             .font(.callout)
+            .padding(14)
+            .notifdexSurface(.card)
         }
     }
 
     private var syncTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("iOS & iCloud Sync")
-                        .font(.system(size: 16, weight: .regular, design: .serif))
-                    Text("Opt-in private CloudKit sync between macOS and Notifdex iOS. Alerts, read/flag/save states, hide rules, people, workspaces, and notes sync automatically; locally hidden Mac alert text and per-device capture/window settings stay local.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 16)
-                if !model.syncPaired {
-                    Button("Enable & Pair") {
-                        model.enableCloudKitSync()
-                    }
-                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                } else {
-                    Button(model.syncBusy ? "Syncing…" : "Sync Now") {
-                        model.syncNowWithCloudKit()
-                    }
-                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                    .disabled(model.syncBusy)
-                }
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Opt-in private CloudKit sync between macOS and Notifdex iOS. Alerts, read/flag/save states, hide rules, people, workspaces, and notes sync automatically; locally hidden Mac alert text and per-device capture/window settings stay local.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
 
-            LabeledContent("Sync status") {
-                Text(model.syncPaired ? (model.autoSyncEnabled ? "Paired · Auto-sync on" : "Paired · Manual only") : "Local-only")
-                    .foregroundStyle(.secondary)
-            }
-            if model.syncPaired {
-                Toggle("Automatic iCloud Sync", isOn: Binding(
-                    get: { model.autoSyncEnabled },
-                    set: { enabled in model.setAutoSyncEnabled(enabled) }
-                ))
-                .toggleStyle(.switch)
-                if let lastSyncedAt = model.lastSyncedAt {
-                    LabeledContent("Last synced") {
-                        Text(lastSyncedAt.formatted(date: .omitted, time: .standard))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Sync status")
+                            .font(.callout)
+                        Text(model.syncPaired ? (model.autoSyncEnabled ? "Paired · Auto-sync on" : "Paired · Manual only") : "Local-only")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    Spacer(minLength: 12)
+                    if !model.syncPaired {
+                        Button("Enable & Pair") {
+                            model.enableCloudKitSync()
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    } else {
+                        Button(model.syncBusy ? "Syncing…" : "Sync Now") {
+                            model.syncNowWithCloudKit()
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                        .disabled(model.syncBusy)
+                    }
+                }
+                .padding(14)
+
+                if model.syncPaired {
+                    Rectangle().fill(tokens.hairline).frame(height: 0.5)
+                    Toggle("Automatic iCloud Sync", isOn: Binding(
+                        get: { model.autoSyncEnabled },
+                        set: { enabled in model.setAutoSyncEnabled(enabled) }
+                    ))
+                    .toggleStyle(.switch)
+                    .padding(14)
+
+                    if let lastSyncedAt = model.lastSyncedAt {
+                        Rectangle().fill(tokens.hairline).frame(height: 0.5)
+                        LabeledContent("Last synced") {
+                            Text(lastSyncedAt.formatted(date: .omitted, time: .standard))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(14)
+                    }
                 }
             }
+            .notifdexSurface(.card)
+
             if let syncMessage = model.syncMessage {
                 Text(syncMessage)
                     .font(.caption)
@@ -269,57 +476,79 @@ struct SettingsModalView: View {
                         Text(hint)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineSpacing(1.5)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(14)
                 .notifdexSurface(.card)
             }
-            ForEach(model.syncDevices) { device in
-                HStack {
-                    Text("\(device.displayName) (\(device.platform.displayLabel) · \(device.status.rawValue))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if device.status == .paired {
-                        Button("Revoke") {
-                            model.revokeSyncDevice(device.deviceID)
+
+            if !model.syncDevices.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(model.syncDevices.enumerated()), id: \.element.id) { index, device in
+                        if index > 0 {
+                            Rectangle().fill(tokens.hairline).frame(height: 0.5)
                         }
-                        .font(.caption)
+                        HStack {
+                            Text("\(device.displayName) (\(device.platform.displayLabel) · \(device.status.rawValue))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if device.status == .paired {
+                                Button("Revoke") {
+                                    model.revokeSyncDevice(device.deviceID)
+                                }
+                                .font(.caption)
+                            }
+                        }
+                        .padding(14)
                     }
                 }
+                .notifdexSurface(.card)
             }
         }
     }
 
     private var generalTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("General")
-                .font(.system(size: 16, weight: .regular, design: .serif))
-            Toggle("Launch at login", isOn: Binding(
-                get: { model.loginEnabled },
-                set: { enabled in model.setLogin(enabled) }
-            ))
-            .toggleStyle(.switch)
-            .disabled(model.loginPending)
-            if model.loginPending {
-                Text("Updating login item…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            LabeledContent("Local data folder") {
-                Button("Show in Finder") {
-                    model.revealDataFolder()
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Launch at login", isOn: Binding(
+                        get: { model.loginEnabled },
+                        set: { enabled in model.setLogin(enabled) }
+                    ))
+                    .toggleStyle(.switch)
+                    .disabled(model.loginPending)
+                    if model.loginPending {
+                        Text("Updating login item…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                .padding(14)
+
+                Rectangle().fill(tokens.hairline).frame(height: 0.5)
+
+                LabeledContent("Local data folder") {
+                    Button("Show in Finder") {
+                        model.revealDataFolder()
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                }
+                .padding(14)
+
+                Rectangle().fill(tokens.hairline).frame(height: 0.5)
+
+                LabeledContent("Saved source identity") {
+                    Text(model.state.settings?.sourceID ?? "pending")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                .padding(14)
             }
-            LabeledContent("Saved source identity") {
-                Text(model.state.settings?.sourceID ?? "pending")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
+            .notifdexSurface(.card)
         }
     }
 

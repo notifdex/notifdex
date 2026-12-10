@@ -7,74 +7,92 @@ struct StorageManagementView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Storage & Cleanup")
-                        .font(.system(size: 16, weight: .regular, design: .serif))
-                    Text("Review local database space and safely clear older notifications while keeping people, notes, workspaces, and hide rules.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 16)
-                Button(model.storageBusy ? "Calculating…" : "Refresh") {
-                    model.refreshStorageUsage()
-                }
-                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                .disabled(model.storageBusy || !model.state.ready)
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Review local database space and safely clear older notifications while keeping people, notes, workspaces, and hide rules.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
 
             if let report = model.storageReport {
-                LabeledContent("Total storage used") {
-                    Text(report.formattedTotalSize)
-                        .fontWeight(.medium)
-                        .monospacedDigit()
-                }
-                LabeledContent("Stored notifications") {
-                    Text("\(report.observationCount.formatted()) (\(report.protectedObservationCount.formatted()) saved, flagged, follow-up, or linked)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                LabeledContent("History range") {
-                    Text(historyRangeText(oldest: report.oldestObservationAt, newest: report.newestObservationAt))
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("Last calculated") {
-                    Text(Date(timeIntervalSince1970: report.calculatedAt), style: .relative)
-                        .foregroundStyle(.secondary)
-                }
-
-                DisclosureGroup("Storage breakdown", isExpanded: $model.showingStorageBreakdown) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        LabeledContent("Notification content & payloads") {
-                            Text(report.formattedContentAndPayloads).foregroundStyle(.secondary).monospacedDigit()
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .center, spacing: 12) {
+                        LabeledContent("Total storage used") {
+                            Text(report.formattedTotalSize)
+                                .fontWeight(.medium)
+                                .monospacedDigit()
                         }
-                        LabeledContent("Records & metadata") {
-                            Text(report.formattedRecordsAndMetadata).foregroundStyle(.secondary).monospacedDigit()
+                        Button(model.storageBusy ? "Calculating…" : "Refresh") {
+                            model.refreshStorageUsage()
                         }
-                        LabeledContent("Media & attachments") {
-                            Text(report.formattedAttachmentsAndMedia).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                        LabeledContent("Indexes & database overhead") {
-                            Text(report.formattedIndexesAndOverhead).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                        HStack {
-                            Text("Includes SQLite WAL/SHM sidecars (\(StorageUsageReport.formatBytes(report.walBytes + report.shmBytes))) and \(report.formattedFreelistSize) reclaimable pages.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Compact database") {
-                                model.compactStorageDatabase()
-                            }
-                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                            .disabled(model.storageBusy || !model.state.ready)
-                        }
-                        .padding(.top, 4)
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .disabled(model.storageBusy || !model.state.ready)
+                        .fixedSize()
                     }
-                    .padding(.top, 6)
+                    .padding(14)
+
+                    Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+
+                    LabeledContent("Stored notifications") {
+                        Text("\(report.observationCount.formatted()) (\(report.protectedObservationCount.formatted()) protected)")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .padding(14)
+
+                    Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+
+                    LabeledContent("History range") {
+                        Text(historyRangeText(oldest: report.oldestObservationAt, newest: report.newestObservationAt))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(14)
+
+                    Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+
+                    LabeledContent("Last calculated") {
+                        Text(Date(timeIntervalSince1970: report.calculatedAt), style: .relative)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(14)
+
+                    Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+
+                    DisclosureGroup("Storage breakdown", isExpanded: $model.showingStorageBreakdown) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            LabeledContent("Notification content & payloads") {
+                                Text(report.formattedContentAndPayloads).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            LabeledContent("Records & metadata") {
+                                Text(report.formattedRecordsAndMetadata).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            LabeledContent("Media & attachments") {
+                                Text(report.formattedAttachmentsAndMedia).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            LabeledContent("Indexes & database overhead") {
+                                Text(report.formattedIndexesAndOverhead).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            HStack(spacing: 12) {
+                                Text("Includes SQLite WAL/SHM sidecars (\(StorageUsageReport.formatBytes(report.walBytes + report.shmBytes))) and \(report.formattedFreelistSize) reclaimable pages.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Button("Compact database") {
+                                    model.compactStorageDatabase()
+                                }
+                                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                                .disabled(model.storageBusy || !model.state.ready)
+                                .fixedSize()
+                            }
+                            .padding(.top, 4)
+                        }
+                        .padding(.top, 10)
+                    }
+                    .font(.callout)
+                    .padding(14)
                 }
-                .font(.callout)
+                .notifdexSurface(.card)
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) {
@@ -92,7 +110,7 @@ struct StorageManagementView: View {
                         .pickerStyle(.menu)
                         .disabled(model.storageBusy)
 
-                        Spacer()
+                        Spacer(minLength: 8)
 
                         Button("Review & Clean Up…") {
                             model.requestCleanupConfirmation(for: model.selectedCleanupPeriod)
@@ -103,12 +121,14 @@ struct StorageManagementView: View {
                                 || !model.state.ready
                                 || (model.storagePreview?.removableObservationCount ?? 0) == 0
                         )
+                        .fixedSize()
                     }
 
                     if let preview = model.storagePreview {
                         Text(previewSummaryText(preview))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineSpacing(1.5)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -122,7 +142,7 @@ struct StorageManagementView: View {
                     }
                     .padding(.top, 2)
                 }
-                .padding(12)
+                .padding(14)
                 .notifdexSurface(.card)
             } else {
                 Text(model.storageBusy ? "Calculating local storage usage…" : "Storage usage will appear once the database is ready.")

@@ -15,7 +15,7 @@ public enum UtilityModalKind: String, CaseIterable, Hashable, Identifiable, Send
         case .apps:
             "Choose which macOS & iPhone apps Notifdex collects."
         case .settings:
-            "Missed-alert recovery, iCloud sync, storage, agents, and startup."
+            "Recovery, sync, storage, agents, appearance, shortcuts, and general."
         }
     }
 
@@ -67,6 +67,8 @@ public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Send
     case sync = "Sync"
     case storage = "Storage"
     case agents = "Agents"
+    case appearance = "Appearance"
+    case shortcuts = "Shortcuts"
     case general = "General"
 
     public var id: String { rawValue }
@@ -80,6 +82,8 @@ public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Send
         case .sync: "iOS & iCloud Sync"
         case .storage: "Storage & Cleanup"
         case .agents: "Local Agent Access"
+        case .appearance: "Appearance"
+        case .shortcuts: "Keyboard Shortcuts"
         case .general: "General"
         }
     }
@@ -90,6 +94,8 @@ public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Send
         case .sync: "icloud"
         case .storage: "internaldrive"
         case .agents: "terminal"
+        case .appearance: "paintpalette"
+        case .shortcuts: "keyboard"
         case .general: "switch.2"
         }
     }

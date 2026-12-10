@@ -457,6 +457,17 @@ private final class AppCenterWindow: NSWindow {
     var onTitlebarMouseDown: ((NSEvent) -> Bool)?
     var onZoomRequested: (() -> Void)?
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if event.type == .keyDown,
+           modifiers == .command,
+           event.charactersIgnoringModifiers == "/" {
+            AppModel.shared.toggleKeyboardShortcuts()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown,
            !event.modifierFlags.contains(.control),

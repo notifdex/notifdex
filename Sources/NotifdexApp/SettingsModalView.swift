@@ -180,33 +180,34 @@ struct SettingsModalView: View {
     }
 
     private var compactTabStrip: some View {
-        HStack(spacing: 4) {
-            ForEach(SettingsModalTab.allCases) { tab in
-                let selected = model.settingsTab == tab
-                Button {
-                    model.selectSettingsTab(tab)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: tab.symbol)
-                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                        Text(tab.title)
-                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                    }
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(tokens.selectionFill)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(SettingsModalTab.allCases) { tab in
+                    let selected = model.settingsTab == tab
+                    Button {
+                        model.selectSettingsTab(tab)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: tab.symbol)
+                                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                            Text(tab.title)
+                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
                         }
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(tokens.selectionFill)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -222,6 +223,13 @@ struct SettingsModalView: View {
                     StorageManagementView(model: model)
                 case .agents:
                     LocalAgentAccessView(model: model)
+                case .appearance:
+                    AppearanceStudioView(
+                        appearance: model.appearance,
+                        dataDirectory: model.worker.directory
+                    )
+                case .shortcuts:
+                    KeyboardShortcutsReferenceList(compact: true)
                 case .general:
                     generalTab
                 }

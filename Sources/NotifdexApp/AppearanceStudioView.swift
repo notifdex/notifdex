@@ -18,13 +18,9 @@ struct AppearanceStudioView: View {
         let tokens = ThemeTokens(theme: appearance.colorTheme, dark: dark)
 
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Appearance")
-                    .font(.system(size: 17, weight: .regular, design: .serif))
-                Text(appearance.surfaceMode.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(appearance.surfaceMode.subtitle)
+                .font(.callout)
+                .foregroundStyle(.secondary)
 
             if reduceTransparency || contrast == .increased {
                 Text("System Reduce Transparency or Increase Contrast is enabled, so glass surfaces fall back to solid.")
@@ -219,8 +215,7 @@ struct AppearanceStudioView: View {
                 }
             }
         }
-        .padding(18)
-        .frame(width: 310)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func surfaceTab(_ mode: AppSurfaceMode, selected: Bool, tokens: ThemeTokens) -> some View {

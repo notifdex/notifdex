@@ -96,7 +96,7 @@ class AppCenterLayoutContractTests(unittest.TestCase):
 
         workspace_modes = ("inbox", "people", "notes")
         utility_modals = ("apps", "settings")
-        settings_tabs = ("recovery", "sync", "storage", "agents", "general")
+        settings_tabs = ("recovery", "sync", "storage", "agents", "appearance", "shortcuts", "general")
         width_classes = ("wide", "compact")
         alert_selections = ("none", "alert_1")
 
@@ -254,10 +254,12 @@ class AppCenterLayoutContractTests(unittest.TestCase):
 
     def test_global_controls_and_banners_remain_reachable(self):
         workflow = _read_workflow()
+        settings = (APP_DIR / "SettingsModalView.swift").read_text()
         studio = (APP_DIR / "AppearanceStudioView.swift").read_text()
         self.assertIn('Label("Show data folder"', studio)
         self.assertIn(".popover(isPresented: $appModel.showingCollectionStatus", workflow)
-        self.assertIn(".popover(isPresented: $appearance.showingStudio", workflow)
+        self.assertIn("AppearanceStudioView(", settings)
+        self.assertNotIn(".popover(isPresented: $appearance.showingStudio", workflow)
         self.assertIn('Toggle("Paused", isOn: appModel.pauseBinding)', workflow)
         self.assertIn('Button("Retry starting capture")', workflow)
         self.assertIn('Button("Open Accessibility Settings")', workflow)

@@ -39,6 +39,7 @@ final class AppModel: ObservableObject {
     // Command Line Tools may lack the SwiftUI State macro plugin.
     @Published var customLabel = ""
     @Published var showingCollectionStatus = false
+    @Published var showingKeyboardShortcuts = false
     @Published var activeUtilityModal: UtilityModalKind?
     @Published var settingsTab: SettingsModalTab = .recovery
     @Published var showingRecoveryDiagnostics = false
@@ -325,11 +326,28 @@ final class AppModel: ObservableObject {
 
     func openUtilityModal(_ kind: UtilityModalKind) {
         showingCollectionStatus = false
+        showingKeyboardShortcuts = false
         appearance.showingStudio = false
         if kind != .settings || settingsTab != .storage {
             confirmingStorageCleanup = nil
         }
         activeUtilityModal = kind
+    }
+
+    func toggleKeyboardShortcuts() {
+        if showingKeyboardShortcuts {
+            showingKeyboardShortcuts = false
+        } else {
+            showingCollectionStatus = false
+            appearance.showingStudio = false
+            activeUtilityModal = nil
+            confirmingStorageCleanup = nil
+            showingKeyboardShortcuts = true
+        }
+    }
+
+    func dismissKeyboardShortcuts() {
+        showingKeyboardShortcuts = false
     }
 
     func openSettings(tab: SettingsModalTab) {
@@ -892,7 +910,7 @@ final class AppModel: ObservableObject {
         AppDelegate.shared?.closeMenuBarPopover()
         AppDelegate.shared?.showAppCenter()
         if case .appearanceStudio = link {
-            appearance.showingStudio = true
+            openSettings(tab: .appearance)
         } else if case .settings = link {
             openUtilityModal(.settings)
         } else {

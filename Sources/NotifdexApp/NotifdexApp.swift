@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         appCenterController = controller
         controller.showAppCenter()
+        ensureHelpMenuSupportLinks()
     }
 
     func closeMenuBarPopover() {
@@ -119,6 +120,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let existingHelpMenu = mainMenu.items.first { $0.title == "Help" }?.submenu
         let helpMenu = existingHelpMenu ?? NSMenu(title: "Help")
 
+        let hasShortcutsItem = helpMenu.items.contains {
+            $0.action == #selector(toggleKeyboardShortcutsAction(_:))
+        }
+        if !hasShortcutsItem {
+            let shortcutsItem = NSMenuItem(
+                title: "Keyboard Shortcuts",
+                action: #selector(toggleKeyboardShortcutsAction(_:)),
+                keyEquivalent: "/"
+            )
+            shortcutsItem.keyEquivalentModifierMask = [.command]
+            shortcutsItem.target = self
+            helpMenu.insertItem(shortcutsItem, at: 0)
+            helpMenu.insertItem(.separator(), at: 1)
+        }
+
         for link in NotifdexCommunityLinks.all {
             let alreadyPresent = helpMenu.items.contains {
                 $0.action == #selector(openCommunitySupportLinkAction(_:))
@@ -146,6 +162,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openCommunitySupportLinkAction(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    @objc private func toggleKeyboardShortcutsAction(_ sender: Any?) {
+        if appCenterController?.window?.isVisible != true {
+            showAppCenter()
+            if !AppModel.shared.showingKeyboardShortcuts {
+                AppModel.shared.toggleKeyboardShortcuts()
+            }
+            return
+        }
+        AppModel.shared.toggleKeyboardShortcuts()
     }
 
     @objc private func toggleSidebarAction(_ sender: Any?) {

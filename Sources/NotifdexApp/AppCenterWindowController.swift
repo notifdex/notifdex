@@ -195,7 +195,7 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
 
     private func handleTitlebarMouseDown(_ event: NSEvent, in window: NSWindow) -> Bool {
         let hitView = window.contentView?.superview?.hitTest(event.locationInWindow)
-        let hitInteractive = Self.isInteractiveControl(hitView)
+        let hitInteractive = Self.isInteractiveControl(hitView, atWindowPoint: event.locationInWindow)
         let isDraggable = TitlebarDragZone.isInDraggableTitlebar(
             point: WindowPoint(
                 x: Double(event.locationInWindow.x),
@@ -370,7 +370,7 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
         didDrag: Bool
     ) -> Bool {
         let hitView = window.contentView?.superview?.hitTest(event.locationInWindow)
-        let hitInteractive = Self.isInteractiveControl(hitView)
+        let hitInteractive = Self.isInteractiveControl(hitView, atWindowPoint: event.locationInWindow)
         let setting = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
         let action = TitlebarDoubleClickAction.actionForClick(
             clickCount: clickCount,
@@ -427,8 +427,8 @@ final class AppCenterWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private static func isInteractiveControl(_ view: NSView?) -> Bool {
-        TitlebarHitTesting.isInteractiveControl(view)
+    private static func isInteractiveControl(_ view: NSView?, atWindowPoint windowPoint: NSPoint? = nil) -> Bool {
+        TitlebarHitTesting.isInteractiveControl(view, atWindowPoint: windowPoint)
     }
 
     // MARK: - NSWindowDelegate

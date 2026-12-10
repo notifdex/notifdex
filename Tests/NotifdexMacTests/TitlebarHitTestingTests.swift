@@ -10,6 +10,8 @@ final class TitlebarHitTestingTests: XCTestCase {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
+    private final class MockToolbarItemViewer: NSView {}
+
     private final class MockToolbarDelegate: NSObject, NSToolbarDelegate {
         let sidebarID = NSToolbarItem.Identifier("test.toolbar.sidebar")
         let brandID = NSToolbarItem.Identifier("test.toolbar.brand")
@@ -59,10 +61,11 @@ final class TitlebarHitTestingTests: XCTestCase {
     func testToolbarItemViewerWrapperClassifiesButtonsInteractiveAndPassThroughDraggable() {
         // Mirrors macOS 26/27 AppKit where NSThemeFrame.hitTest(_:) returns a non-NSControl
         // NSToolbarItemViewer whose child is NSToolbarButton (NSButton).
-        let buttonViewer = NSView(frame: NSRect(x: 0, y: 0, width: 44, height: 40))
+        let buttonViewer = MockToolbarItemViewer(frame: NSRect(x: 0, y: 0, width: 44, height: 40))
         let button = NSButton(frame: NSRect(x: 6, y: 8, width: 32, height: 24))
         buttonViewer.addSubview(button)
         XCTAssertTrue(TitlebarHitTesting.isInteractiveControl(buttonViewer))
+        XCTAssertTrue(TitlebarHitTesting.isInteractiveControl(buttonViewer, atWindowPoint: NSPoint(x: 20, y: 20)))
         XCTAssertTrue(TitlebarHitTesting.isInteractiveControl(button))
 
         // Direct child view inside an NSControl (e.g. _NSCoreHostingView inside traffic light).
@@ -71,19 +74,48 @@ final class TitlebarHitTestingTests: XCTestCase {
         XCTAssertTrue(TitlebarHitTesting.isInteractiveControl(nestedInsideControl))
 
         // Brand mark wrapped in a TitlebarDragPassThroughView with a static NSTextField stays draggable.
-        let brandViewer = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 40))
+        let brandViewer = MockToolbarItemViewer(frame: NSRect(x: 0, y: 0, width: 100, height: 40))
         let brandContainer = MockBrandTitlebarView(frame: NSRect(x: 0, y: 8, width: 96, height: 24))
         let brandLabel = NSTextField(labelWithString: "Notifdex")
         brandContainer.addSubview(brandLabel)
         brandViewer.addSubview(brandContainer)
         XCTAssertFalse(TitlebarHitTesting.isInteractiveControl(brandViewer))
+        XCTAssertFalse(TitlebarHitTesting.isInteractiveControl(brandViewer, atWindowPoint: NSPoint(x: 40, y: 20)))
 
         // Empty flexible-space viewer stays draggable.
-        let emptyViewer = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 40))
+        let emptyViewer = MockToolbarItemViewer(frame: NSRect(x: 0, y: 0, width: 300, height: 40))
         let spacer = NSView(frame: emptyViewer.bounds)
         emptyViewer.addSubview(spacer)
         XCTAssertFalse(TitlebarHitTesting.isInteractiveControl(emptyViewer))
         XCTAssertFalse(TitlebarHitTesting.isInteractiveControl(nil))
+    }
+
+    func testTitlebarContainerWithControlSubviewsRemainsDraggableInEmptySpace() {
+        // Bug #272 regression: On macOS 14/15 (and non-leaf hits), NSThemeFrame.hitTest(_:)
+        // on empty titlebar space returns a container view (NSTitlebarView / NSToolbarView /
+        // NSThemeFrame) whose subviews include traffic lights and toolbar NSButtons.
+        let titlebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: 780, height: 38))
+        let closeButton = NSButton(frame: NSRect(x: 14, y: 12, width: 14, height: 14))
+        let inspectorButton = NSButton(frame: NSRect(x: 736, y: 7, width: 32, height: 24))
+        titlebarContainer.addSubview(closeButton)
+        titlebarContainer.addSubview(inspectorButton)
+
+        XCTAssertFalse(
+            TitlebarHitTesting.isInteractiveControl(titlebarContainer),
+            "Container view hit on empty titlebar space must not be misclassified as interactive just because it has NSButton subviews elsewhere"
+        )
+        XCTAssertFalse(
+            TitlebarHitTesting.isInteractiveControl(titlebarContainer, atWindowPoint: NSPoint(x: 390, y: 19)),
+            "Empty middle titlebar point inside container view must remain draggable"
+        )
+        XCTAssertTrue(
+            TitlebarHitTesting.isInteractiveControl(titlebarContainer, atWindowPoint: NSPoint(x: 20, y: 19)),
+            "Point directly over traffic-light button inside container view must stay interactive"
+        )
+        XCTAssertTrue(
+            TitlebarHitTesting.isInteractiveControl(titlebarContainer, atWindowPoint: NSPoint(x: 750, y: 19)),
+            "Point directly over toolbar button inside container view must stay interactive"
+        )
     }
 
     func testBorderedToolbarButtonsAreClassifiedAsInteractiveWhileBrandAndEmptySpaceRemainDraggable() {
@@ -128,7 +160,7 @@ final class TitlebarHitTestingTests: XCTestCase {
                 let center = NSPoint(x: rect.midX, y: rect.midY)
                 let hitView = themeFrame.hitTest(center)
                 XCTAssertTrue(
-                    TitlebarHitTesting.isInteractiveControl(hitView),
+                    TitlebarHitTesting.isInteractiveControl(hitView, atWindowPoint: center),
                     "Toolbar button at \(center) hit \(String(describing: hitView)) and must not be swallowed by titlebar drag"
                 )
             }
@@ -136,9 +168,10 @@ final class TitlebarHitTestingTests: XCTestCase {
 
         if let brandView = findViews(in: themeFrame, matching: { $0 is MockBrandTitlebarView }).first {
             let rect = brandView.convert(brandView.bounds, to: nil)
-            let hitView = themeFrame.hitTest(NSPoint(x: rect.midX, y: rect.midY))
+            let brandCenter = NSPoint(x: rect.midX, y: rect.midY)
+            let hitView = themeFrame.hitTest(brandCenter)
             XCTAssertFalse(
-                TitlebarHitTesting.isInteractiveControl(hitView),
+                TitlebarHitTesting.isInteractiveControl(hitView, atWindowPoint: brandCenter),
                 "Brand mark must remain draggable"
             )
         }
@@ -146,7 +179,7 @@ final class TitlebarHitTestingTests: XCTestCase {
         let emptyCenter = NSPoint(x: window.frame.width / 2, y: window.contentLayoutRect.maxY + 18)
         let emptyHit = themeFrame.hitTest(emptyCenter)
         XCTAssertFalse(
-            TitlebarHitTesting.isInteractiveControl(emptyHit),
+            TitlebarHitTesting.isInteractiveControl(emptyHit, atWindowPoint: emptyCenter),
             "Empty titlebar space must remain draggable"
         )
     }

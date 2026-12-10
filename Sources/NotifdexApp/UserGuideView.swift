@@ -34,7 +34,7 @@ struct UserGuideView: View {
                 ])
 
                 topic("How capture works", paragraphs: [
-                    "Notifdex reads notification previews that macOS makes available through Accessibility. This can include iPhone notifications forwarded to your Mac. Notifdex stores captured alerts and notes locally. Find the database through Appearance → Show data folder.",
+                    "Notifdex reads notification previews that macOS makes available through Accessibility. This can include iPhone notifications forwarded to your Mac. Notifdex stores captured alerts and notes locally. Find the database through Settings → Appearance → Show data folder.",
                     "A scan can see the same banner more than once. Notifdex skips repeats of the same captured rendering and can keep a new revision when its visible content changes. The capture time is when Notifdex saw the alert. Redacted previews, missing alerts, and interruptions can leave gaps."
                 ])
 
@@ -58,6 +58,8 @@ struct UserGuideView: View {
                     "If native Mac alerts (like Messages or desktop WeChat) still work while forwarded iPhone-only apps (like Gmail or X) stop appearing in macOS Notification Center, open System Settings → Notifications → Allow notifications from iPhone and check whether those apps are missing from the list. After a Mac disk-full event or iPhone Mirroring reset, macOS can lose its synced iPhone app placeholders. Updating the missing app in the iPhone App Store—or using iPhone Settings → General → iPhone Storage → [App] → Offload App → Reinstall App (which keeps your data)—forces iOS to re-sync that app to macOS within seconds.",
                     "Open the status pill in the sidebar footer or go to Settings → Recovery and click Scan Notification Center to collect alerts still visible in Notification Center. Opening Notification Center yourself and expanding stacks also captures alerts passively. Cleared or unavailable alerts may remain missing after a scan."
                 ])
+
+                keyboardShortcutsSection
 
                 communityAndSupportSection
             }
@@ -83,6 +85,19 @@ struct UserGuideView: View {
             }
         }
         .textSelection(.enabled)
+    }
+
+    private var keyboardShortcutsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            Text("Keyboard shortcuts")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Press ⌘/, choose Help → Keyboard Shortcuts, or open Settings → Shortcuts anytime.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            KeyboardShortcutsReferenceList()
+        }
     }
 
     private var communityAndSupportSection: some View {

@@ -77,7 +77,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             model.selectedIDs = [id]
             model.inspectorPane.isDismissed = false
         case .appearanceStudio:
-            appearance.showingStudio = true
+            appModel.openSettings(tab: .appearance)
         case .settings:
             appModel.openUtilityModal(.settings)
         }
@@ -164,8 +164,18 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                     .zIndex(10)
                 }
+
+                if appModel.showingKeyboardShortcuts {
+                    KeyboardShortcutsModalOverlay(
+                        containerSize: geometry.size,
+                        onDismiss: { appModel.dismissKeyboardShortcuts() }
+                    )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(11)
+                }
             }
             .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: appModel.activeUtilityModal)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: appModel.showingKeyboardShortcuts)
         }
         .sheet(item: $model.matchPreview) { preview in
             matchReview(preview)
@@ -501,27 +511,6 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             }
 
             Spacer(minLength: 0)
-
-            Button {
-                let next = !appearance.showingStudio
-                if next {
-                    appModel.showingCollectionStatus = false
-                    appModel.dismissUtilityModal()
-                }
-                appearance.showingStudio = next
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 13.5, weight: .light))
-                    .foregroundStyle(.secondary)
-                    .padding(5)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Appearance & Settings")
-            .help("Appearance, custom background & data folder")
-            .popover(isPresented: $appearance.showingStudio, arrowEdge: .trailing) {
-                AppearanceStudioView(appearance: appearance, dataDirectory: worker.directory)
-            }
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
@@ -704,26 +693,6 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(modal.title)
                             .help(modal.title)
-                        }
-
-                        Button {
-                            let next = !appearance.showingStudio
-                            if next {
-                                appModel.showingCollectionStatus = false
-                                appModel.dismissUtilityModal()
-                            }
-                            appearance.showingStudio = next
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 12, weight: .light))
-                                .foregroundStyle(.secondary)
-                                .padding(5)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Appearance & Settings")
-                        .help("Appearance, custom background & data folder")
-                        .popover(isPresented: $appearance.showingStudio, arrowEdge: .bottom) {
-                            AppearanceStudioView(appearance: appearance, dataDirectory: worker.directory)
                         }
                     }
                 }

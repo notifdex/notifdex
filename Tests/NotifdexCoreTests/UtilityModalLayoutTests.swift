@@ -45,6 +45,8 @@ final class UtilityModalLayoutTests: XCTestCase {
         XCTAssertEqual(SettingsModalTab.sync.paneTitle, "iOS & iCloud Sync")
         XCTAssertEqual(SettingsModalTab.storage.paneTitle, "Storage & Cleanup")
         XCTAssertEqual(SettingsModalTab.agents.paneTitle, "Local Agent Access")
+        XCTAssertEqual(SettingsModalTab.appearance.paneTitle, "Appearance")
+        XCTAssertEqual(SettingsModalTab.shortcuts.paneTitle, "Keyboard Shortcuts")
         XCTAssertEqual(SettingsModalTab.general.paneTitle, "General")
     }
 

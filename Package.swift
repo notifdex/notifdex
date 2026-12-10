@@ -41,6 +41,7 @@ let package = Package(
                 "Sources/NotifdexCore/Inbox.swift",
                 "Sources/NotifdexCore/InboxPresentation.swift",
                 "Sources/NotifdexCore/InboxSelection.swift",
+                "Sources/NotifdexCore/KeyboardShortcutsCatalog.swift",
                 "Sources/NotifdexCore/MenuBarSummary.swift",
                 "Sources/NotifdexCore/Observation.swift",
                 "Sources/NotifdexCore/OnboardingChecklist.swift",

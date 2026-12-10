@@ -1290,13 +1290,15 @@
 
   renderIosList();
 
-  // Copy install command
-  const copyBtn = document.getElementById("copy-install-btn");
-  const installCode = document.getElementById("install-command");
-  if (copyBtn && installCode && navigator.clipboard) {
+  // Copy command buttons (install, update)
+  const copyButtons = Array.from(document.querySelectorAll("[data-copy-target]"));
+  for (const copyBtn of copyButtons) {
+    const targetId = copyBtn.dataset.copyTarget;
+    const codeEl = targetId ? document.getElementById(targetId) : null;
+    if (!codeEl || !navigator.clipboard) continue;
     copyBtn.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(installCode.textContent?.trim() || "");
+        await navigator.clipboard.writeText(codeEl.textContent?.trim() || "");
         copyBtn.textContent = "Copied";
         window.setTimeout(() => {
           copyBtn.textContent = "Copy";

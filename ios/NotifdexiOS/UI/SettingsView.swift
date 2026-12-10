@@ -73,7 +73,7 @@ struct SettingsView: View {
                 }
                 if let syncedAt = viewModel.lastSyncedAt {
                     LabeledContent("Last Synced") {
-                        Text(syncedAt, style: .relative)
+                        CalmRelativeTimeText(date: syncedAt)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -149,7 +149,7 @@ struct SettingsView: View {
                 LabeledContent("Verified Shortcuts Apps", value: "\(viewModel.settings.verifiedAppLabels.count)")
                 LabeledContent("Last Capture") {
                     if let ts = viewModel.stats.lastCapturedAt {
-                        Text(Date(timeIntervalSince1970: ts), style: .relative)
+                        CalmRelativeTimeText(timestamp: ts)
                             .foregroundStyle(.secondary)
                     } else {
                         Text("Never")

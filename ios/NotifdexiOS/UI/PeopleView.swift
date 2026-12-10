@@ -232,7 +232,7 @@ private struct PersonProfileView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Text(Date(timeIntervalSince1970: entry.capturedAt), style: .relative)
+                                    CalmRelativeTimeText(timestamp: entry.capturedAt)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }

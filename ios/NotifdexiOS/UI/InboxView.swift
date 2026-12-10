@@ -450,7 +450,7 @@ private struct HybridInboxRowView: View {
                             .foregroundStyle(NotifdexTheme.celadon)
                     }
 
-                    Text(Date(timeIntervalSince1970: entry.capturedAt), style: .relative)
+                    CalmRelativeTimeText(timestamp: entry.capturedAt)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

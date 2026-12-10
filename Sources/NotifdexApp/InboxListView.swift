@@ -452,6 +452,19 @@ extension WorkflowView {
                         .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.primary)
 
+                    Button {
+                        model.clearSelection()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear selection (Esc)")
+                    .accessibilityLabel("Clear selection")
+                    .disabled(model.busy)
+
                     Divider().frame(height: 13)
 
                     if model.mode == .today, summary.canMarkDone {
@@ -510,18 +523,36 @@ extension WorkflowView {
                         .disabled(!ready || model.busy || summary.isEmpty)
                     }
 
-                    Button {
-                        model.setRead(summary.ids, read: summary.bulkReadTarget)
-                    } label: {
-                        Label(
-                            summary.bulkReadTarget ? "Read" : "Unread",
-                            systemImage: summary.bulkReadTarget ? "envelope.open" : "envelope.badge"
-                        )
-                        .font(.system(size: 11.5, weight: .medium))
+                    if summary.canMarkRead && summary.canMarkUnread {
+                        Menu {
+                            Button(summary.markReadTitle) {
+                                model.setRead(summary.ids, read: true)
+                            }
+                            Button(summary.markUnreadTitle) {
+                                model.setRead(summary.ids, read: false)
+                            }
+                        } label: {
+                            Label("Read", systemImage: "envelope.open")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Mark selected alerts read or unread")
+                        .disabled(!ready || model.busy || summary.isEmpty)
+                    } else {
+                        Button {
+                            model.setRead(summary.ids, read: summary.bulkReadTarget)
+                        } label: {
+                            Label(
+                                summary.bulkReadTarget ? "Read" : "Unread",
+                                systemImage: summary.bulkReadTarget ? "envelope.open" : "envelope.badge"
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        .help(summary.bulkReadTarget ? summary.markReadTitle : summary.markUnreadTitle)
+                        .disabled(!ready || model.busy || summary.isEmpty)
                     }
-                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                    .help(summary.bulkReadTarget ? summary.markReadTitle : summary.markUnreadTitle)
-                    .disabled(!ready || model.busy || summary.isEmpty)
 
                     Button {
                         model.setFlag(summary.ids, flagged: summary.bulkFlagTarget)
@@ -558,6 +589,12 @@ extension WorkflowView {
                                     model.scheduleFollowUps(summary.ids, preset: preset)
                                 }
                             }
+                            if summary.canMarkDone {
+                                Divider()
+                                Button(summary.markDoneTitle) {
+                                    model.completeFollowUps(summary.openFollowUpIDs)
+                                }
+                            }
                         } label: {
                             Label("Follow Up", systemImage: "calendar.badge.plus")
                                 .font(.system(size: 11.5, weight: .medium))
@@ -569,31 +606,13 @@ extension WorkflowView {
                     }
 
                     if model.mode != .hidden {
-                        Button {
-                            model.hideAlerts(summary.ids)
-                        } label: {
-                            Label("Hide", systemImage: "eye.slash")
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                        .help(summary.hideTitle)
-                        .disabled(!ready || model.busy || summary.isEmpty)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Menu {
-                        if summary.canMarkRead, summary.canMarkUnread {
-                            Button(summary.markUnreadTitle) {
-                                model.setRead(summary.ids, read: false)
+                        Menu {
+                            Button(summary.hideTitle) {
+                                model.hideAlerts(summary.ids)
                             }
-                        }
-                        if model.mode != .today && model.mode != .hidden, summary.canMarkDone {
-                            Button(summary.markDoneTitle) {
-                                model.completeFollowUps(summary.openFollowUpIDs)
+                            if summary.canHideByTitle || summary.canHideByBody {
+                                Divider()
                             }
-                        }
-                        if model.mode != .hidden {
                             if summary.canHideByTitle {
                                 Button(summary.hideByTitleTitle) {
                                     model.reviewHideRules(summary.titleHideRules)
@@ -604,22 +623,17 @@ extension WorkflowView {
                                     model.reviewHideRules(summary.bodyHideRules)
                                 }
                             }
+                        } label: {
+                            Label("Hide", systemImage: "eye.slash")
+                                .font(.system(size: 11.5, weight: .medium))
                         }
-                        Divider()
-                        Button("Clear selection") { model.clearSelection() }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .rotationEffect(.degrees(90))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Hide selected alerts or create hide rules by title or body")
+                        .disabled(!ready || model.busy || summary.isEmpty)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .disabled(!ready || model.busy)
-                    .accessibilityLabel("More bulk actions")
-                    .help("More actions for selected alerts")
+
+                    Spacer(minLength: 0)
                 } else {
                     if model.mode == .today {
                         Divider().frame(height: 13)

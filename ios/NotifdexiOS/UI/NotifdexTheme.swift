@@ -1,4 +1,23 @@
+import NotifdexCore
 import SwiftUI
+
+struct CalmRelativeTimeText: View {
+    let date: Date
+
+    init(date: Date) {
+        self.date = date
+    }
+
+    init(timestamp: Double) {
+        self.date = Date(timeIntervalSince1970: timestamp)
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            Text(RelativeTimeFormat.elapsed(since: date, now: context.date))
+        }
+    }
+}
 
 enum NotifdexTheme {
     static let prussian = Color(red: 0.28, green: 0.49, blue: 0.86)

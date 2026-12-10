@@ -2,6 +2,24 @@
 import NotifdexCore
 import SwiftUI
 
+struct CalmRelativeTimeText: View {
+    let date: Date
+
+    init(date: Date) {
+        self.date = date
+    }
+
+    init(timestamp: Double) {
+        self.date = Date(timeIntervalSince1970: timestamp)
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            Text(RelativeTimeFormat.elapsed(since: date, now: context.date))
+        }
+    }
+}
+
 @MainActor
 struct StorageManagementView: View {
     @ObservedObject var model: AppModel
@@ -51,7 +69,7 @@ struct StorageManagementView: View {
                     Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
 
                     LabeledContent("Last calculated") {
-                        Text(Date(timeIntervalSince1970: report.calculatedAt), style: .relative)
+                        CalmRelativeTimeText(timestamp: report.calculatedAt)
                             .foregroundStyle(.secondary)
                     }
                     .padding(14)

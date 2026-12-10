@@ -40,7 +40,7 @@ struct StorageManagementView: View {
                     }
                     LabeledContent("History Range", value: historyRangeText(oldest: report.oldestObservationAt, newest: report.newestObservationAt))
                     LabeledContent("Last Calculated") {
-                        Text(Date(timeIntervalSince1970: report.calculatedAt), style: .relative)
+                        CalmRelativeTimeText(timestamp: report.calculatedAt)
                             .foregroundStyle(.secondary)
                     }
                 } else {

@@ -30,7 +30,7 @@ struct AppsModalView: View {
                                     Text("·")
                                         .font(.caption)
                                         .foregroundStyle(.tertiary)
-                                    Text(Date(timeIntervalSince1970: last), style: .relative)
+                                    CalmRelativeTimeText(timestamp: last)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }

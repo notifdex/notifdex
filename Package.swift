@@ -48,6 +48,7 @@ let package = Package(
                 "Sources/NotifdexCore/PersonChannels.swift",
                 "Sources/NotifdexCore/RelationshipNetwork.swift",
                 "Sources/NotifdexCore/RelationshipTemplate.swift",
+                "Sources/NotifdexCore/RelativeTimeFormat.swift",
                 "Sources/NotifdexCore/StorageManagement.swift",
                 "Sources/NotifdexCore/UtilityModalLayout.swift",
                 "Sources/NotifdexCore/WindowChromeLayout.swift"

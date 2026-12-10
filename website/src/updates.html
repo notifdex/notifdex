@@ -62,8 +62,51 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 15 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 16 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.5.1" rel="noopener">v0.5.1</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 9, 2026</span>
+      </div>
+      <h2>Keyboard Shortcuts reference, redesigned Settings panel &amp; unified bulk read triage</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Added an in-app <strong>Keyboard Shortcuts</strong> reference reachable anytime via
+            <code>⌘/</code>, <strong>Help → Keyboard Shortcuts</strong>,
+            <strong>Settings → Shortcuts</strong>, and the offline <strong>Docs</strong> guide.
+          </li>
+          <li>
+            Redesigned <strong>Settings</strong> (<code>⌘,</code>) as a fixed-height two-column
+            panel and moved <strong>Appearance</strong> into <strong>Settings → Appearance</strong>
+            so the sidebar footer stays focused on live collection status.
+          </li>
+          <li>
+            Added Gmail-style unified <strong>bulk read triage</strong> across alert tabs with
+            <code>⇧⌘U</code> (<strong>Mark Read / Unread</strong>) and suppressed the empty
+            placeholder Settings window on launch and reopen.
+          </li>
+          <li>
+            Standardized the <strong>linked-person indicator</strong> in notification rows for
+            visual consistency with iOS.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Standardized the <strong>linked-person indicator</strong> in notification rows to match
+            the macOS Inbox layout.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">

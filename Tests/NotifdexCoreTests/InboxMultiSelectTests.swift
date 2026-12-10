@@ -474,4 +474,203 @@ final class InboxMultiSelectTests: XCTestCase {
         // Empty selection remains empty.
         XCTAssertTrue(InboxSelectionState.pruningUnavailable(selection: [], visibleIDs: [30]).isEmpty)
     }
+
+    func testScopedBulkMarkAllReadCountTwinPropagationAndUndo() throws {
+        let (store, entries) = try makeStoreWithFixtureAlerts()
+        // entries are newest-first: [Dana (X), Carol (Gmail), Bob (X), Alice (Messages)]
+        let dana = try XCTUnwrap(entries.first { $0.title == "Dana" })
+        let carol = try XCTUnwrap(entries.first { $0.title == "Carol" })
+        let bob = try XCTUnwrap(entries.first { $0.title == "Bob" })
+        let alice = try XCTUnwrap(entries.first { $0.title == "Alice" })
+
+        // Pre-mark Bob as already read, and hide Alice so she is excluded from Inbox scope.
+        try store.setRead(bob.id, read: true)
+        try store.hideAlert(alice.id)
+
+        // Add a cross-device twin pair in X (Mac + iPhone) so both appear in the same query scope.
+        let macTwin = try store.recordDirectObservation(
+            sourceID: "mac-local",
+            originDeviceID: "mac-1",
+            appLabel: "X",
+            title: "Frank",
+            body: "Twin unread alert",
+            capturedAt: 200,
+            origin: .mac,
+            channel: .macosAX
+        )
+        let iosTwin = try store.recordDirectObservation(
+            sourceID: "ios-shortcuts",
+            originDeviceID: "ios-1",
+            appLabel: "X",
+            title: "Frank",
+            body: "Twin unread alert",
+            capturedAt: 201,
+            origin: .iphone,
+            channel: .iosShortcuts
+        )
+        // Add an already-read alert with sync provenance to verify its workflow_version is NOT bumped.
+        let alreadyReadSync = try store.recordDirectObservation(
+            sourceID: "mac-local",
+            originDeviceID: "mac-1",
+            appLabel: "X",
+            title: "Grace",
+            body: "Already read",
+            capturedAt: 210,
+            origin: .mac,
+            channel: .macosAX
+        )
+        try store.setRead(alreadyReadSync.observationID, read: true)
+
+        let provBefore = try store.provenanceByObservationID(for: [
+            macTwin.observationID, iosTwin.observationID, alreadyReadSync.observationID
+        ])
+        let macVersionBefore = try XCTUnwrap(provBefore[macTwin.observationID]?.workflowVersion)
+        let iosVersionBefore = try XCTUnwrap(provBefore[iosTwin.observationID]?.workflowVersion)
+        let alreadyReadVersionBefore = try XCTUnwrap(provBefore[alreadyReadSync.observationID]?.workflowVersion)
+
+        // Scoped unread counts ignore query.limit and respect app / search / hidden exclusions.
+        // Visible unread in Inbox: Dana (X), Carol (Gmail), Frank (collapsed X twin) -> 3 collapsed items (4 raw obs).
+        let xQueryLimited = InboxQuery(scope: .inbox(app: "X", saved: false), limit: 1, readFilter: .unread)
+        XCTAssertEqual(try store.countUnread(matching: xQueryLimited), 2) // Dana + Frank (collapsed)
+        let allInboxLimited = InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1, readFilter: .all)
+        XCTAssertEqual(try store.countUnread(matching: allInboxLimited), 3) // Dana + Carol + Frank
+        let searchQuery = InboxQuery(scope: .inbox(app: nil, saved: false), search: "Third email", limit: 10, readFilter: .unread)
+        XCTAssertEqual(try store.countUnread(matching: searchQuery), 1) // Carol only
+
+        // Mark all X alerts read (ignores limit: 1, excludes Carol and hidden Alice, skips already-read Bob & Grace).
+        let transitioned = try store.markAllRead(matching: xQueryLimited)
+        XCTAssertEqual(Set(transitioned), Set([dana.id, macTwin.observationID, iosTwin.observationID]))
+
+        // Verify Carol (Gmail) and hidden Alice remain unread; Dana and both twins are read.
+        XCTAssertEqual(try store.countUnread(matching: xQueryLimited), 0)
+        XCTAssertEqual(try store.countUnread(matching: allInboxLimited), 1) // Carol only
+        let carolAfter = try XCTUnwrap(try store.inbox(InboxQuery()).first { $0.id == carol.id })
+        XCTAssertFalse(carolAfter.isRead)
+
+        // Verify workflow_version bumped ONCE per transitioned twin, and NOT bumped for already-read Grace.
+        let provAfterMark = try store.provenanceByObservationID(for: [
+            macTwin.observationID, iosTwin.observationID, alreadyReadSync.observationID
+        ])
+        XCTAssertEqual(provAfterMark[macTwin.observationID]?.workflowVersion, macVersionBefore + 1)
+        XCTAssertEqual(provAfterMark[iosTwin.observationID]?.workflowVersion, iosVersionBefore + 1)
+        XCTAssertEqual(provAfterMark[alreadyReadSync.observationID]?.workflowVersion, alreadyReadVersionBefore)
+
+        // Undo restores ONLY the rows that transitioned unread -> read; Bob & Grace stay read!
+        let restored = try store.setReadReturningTransitioned(transitioned, read: false)
+        XCTAssertEqual(Set(restored), Set([dana.id, macTwin.observationID, iosTwin.observationID]))
+        XCTAssertEqual(try store.countUnread(matching: xQueryLimited), 2)
+
+        let xEntriesAfterUndo = try store.inbox(InboxQuery(scope: .inbox(app: "X", saved: false)))
+        XCTAssertTrue(try XCTUnwrap(xEntriesAfterUndo.first { $0.id == bob.id }).isRead)
+        XCTAssertTrue(try XCTUnwrap(xEntriesAfterUndo.first { $0.id == alreadyReadSync.observationID }).isRead)
+        XCTAssertFalse(try XCTUnwrap(xEntriesAfterUndo.first { $0.id == dana.id }).isRead)
+        XCTAssertFalse(try XCTUnwrap(xEntriesAfterUndo.first { $0.id == macTwin.observationID }).isRead)
+        XCTAssertFalse(try XCTUnwrap(xEntriesAfterUndo.first { $0.id == iosTwin.observationID }).isRead)
+    }
+
+    func testCheckboxSelectionModeReadPruningAndScopeLabels() {
+        // Checkbox selection mode suppresses auto-mark-read even when 1 item is selected.
+        XCTAssertEqual(InboxSelectionState.autoMarkReadID(for: [42], isCheckboxSelectionMode: false), 42)
+        XCTAssertNil(InboxSelectionState.autoMarkReadID(for: [42], isCheckboxSelectionMode: true))
+        XCTAssertNil(InboxSelectionState.autoMarkReadID(for: [42, 43], isCheckboxSelectionMode: false))
+
+        // Marking rows read prunes them from selection when in Unread filter, preserves in All/Read.
+        let prunedUnread = InboxSelectionState.pruningAfterMarkingRead(
+            selection: [10, 20, 30],
+            markedReadIDs: [10, 20],
+            readFilter: .unread
+        )
+        XCTAssertEqual(prunedUnread, [30])
+        let preservedAll = InboxSelectionState.pruningAfterMarkingRead(
+            selection: [10, 20, 30],
+            markedReadIDs: [10, 20],
+            readFilter: .all
+        )
+        XCTAssertEqual(preservedAll, [10, 20, 30])
+
+        // Scope-aware "Mark all read" button labels.
+        XCTAssertEqual(
+            InboxSelectionState.markAllReadButtonTitle(unreadCount: 14, app: nil, search: ""),
+            "Mark all read (14)"
+        )
+        XCTAssertEqual(
+            InboxSelectionState.markAllReadButtonTitle(unreadCount: 5, app: "Mail", search: ""),
+            "Mark 5 Mail read"
+        )
+        XCTAssertEqual(
+            InboxSelectionState.markAllReadButtonTitle(unreadCount: 3, app: nil, search: "invoice"),
+            "Mark 3 matching read"
+        )
+        XCTAssertEqual(
+            InboxSelectionState.markAllReadButtonTitle(unreadCount: 2, app: "Slack", search: "deploy"),
+            "Mark 2 matching read"
+        )
+    }
+
+    func testCheckboxRangeSelectionAndSelectionPresets() throws {
+        let (store, initial) = try makeStoreWithFixtureAlerts()
+        // Mark initial[0] read & flagged, initial[2] read.
+        try store.setRead(initial[0].id, read: true)
+        try store.setFlag(initial[0].id, flagged: true)
+        try store.setRead(initial[2].id, read: true)
+        let entries = try store.inbox(InboxQuery())
+        let ids = entries.map(\.id)
+
+        // Selection presets match expected subsets.
+        XCTAssertEqual(InboxSelectionPreset.all.matchingIDs(in: entries), Set(ids))
+        XCTAssertTrue(InboxSelectionPreset.none.matchingIDs(in: entries).isEmpty)
+        XCTAssertEqual(InboxSelectionPreset.unread.matchingIDs(in: entries), Set([ids[1], ids[3]]))
+        XCTAssertEqual(InboxSelectionPreset.read.matchingIDs(in: entries), Set([ids[0], ids[2]]))
+        XCTAssertEqual(InboxSelectionPreset.flagged.matchingIDs(in: entries), Set([ids[0]]))
+
+        // Single checkbox toggle sets anchor.
+        let step1 = InboxSelectionState.toggledCheckboxSelection(
+            current: [],
+            clickedID: ids[1],
+            anchorID: nil,
+            orderedIDs: ids,
+            extendingRange: false
+        )
+        XCTAssertEqual(step1.selection, [ids[1]])
+        XCTAssertEqual(step1.nextAnchor, ids[1])
+
+        // Shift+Click forward range extends from anchor (1) to clicked (3).
+        let step2 = InboxSelectionState.toggledCheckboxSelection(
+            current: step1.selection,
+            clickedID: ids[3],
+            anchorID: step1.nextAnchor,
+            orderedIDs: ids,
+            extendingRange: true
+        )
+        XCTAssertEqual(step2.selection, Set([ids[1], ids[2], ids[3]]))
+        XCTAssertEqual(step2.nextAnchor, ids[3])
+
+        // Shift+Click backward range extends from anchor (3) back to (0).
+        let step3 = InboxSelectionState.toggledCheckboxSelection(
+            current: [ids[3]],
+            clickedID: ids[0],
+            anchorID: ids[3],
+            orderedIDs: ids,
+            extendingRange: true
+        )
+        XCTAssertEqual(step3.selection, Set(ids))
+
+        // Unchecking the last item clears anchor.
+        let step4 = InboxSelectionState.toggledCheckboxSelection(
+            current: [ids[1]],
+            clickedID: ids[1],
+            anchorID: ids[1],
+            orderedIDs: ids,
+            extendingRange: false
+        )
+        XCTAssertTrue(step4.selection.isEmpty)
+        XCTAssertNil(step4.nextAnchor)
+
+        // Gmail-style master Select-All toggle:
+        // 0 selected -> selects all; partial selected -> deselects all; all selected -> deselects all.
+        let visibleSet = Set(ids)
+        XCTAssertEqual(InboxSelectionState.toggledSelectAll(current: [], visibleIDs: visibleSet), visibleSet)
+        XCTAssertTrue(InboxSelectionState.toggledSelectAll(current: [ids[0], ids[1]], visibleIDs: visibleSet).isEmpty)
+        XCTAssertTrue(InboxSelectionState.toggledSelectAll(current: visibleSet, visibleIDs: visibleSet).isEmpty)
+    }
 }

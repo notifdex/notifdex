@@ -34,6 +34,18 @@ public struct InboxPresentation {
         if collapsedApps.remove(app) == nil { collapsedApps.insert(app) }
     }
 
+    public mutating func expandAll() {
+        collapsedApps.removeAll()
+    }
+
+    public mutating func collapseAll(apps: [String]) {
+        collapsedApps.formUnion(apps)
+    }
+
+    public var hasCollapsedApps: Bool {
+        !collapsedApps.isEmpty
+    }
+
     public func isExpanded(_ app: String) -> Bool {
         order == .recent || !collapsedApps.contains(app)
     }

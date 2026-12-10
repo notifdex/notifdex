@@ -225,7 +225,14 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             model.addHandleCreateMatchRule = false
             model.inlineMatchAlsoSaveHandle = true
             model.cancelRename()
-            if InboxSelectionState.autoMarkReadID(for: newSelection) != nil {
+            if newSelection.isEmpty {
+                model.isCheckboxSelectionMode = false
+                model.lastCheckedAnchorID = nil
+            }
+            if InboxSelectionState.autoMarkReadID(
+                for: newSelection,
+                isCheckboxSelectionMode: model.isCheckboxSelectionMode
+            ) != nil {
                 if let alert = model.alert {
                     model.identityApp = ContactSuggestions.defaultPlatform(for: alert.app)
                 }
@@ -270,6 +277,9 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         .onChange(of: model.mode) { previous, next in
             model.inspectorPane.resetForModeChange()
             appModel.inspectorAvailable = !next.isLibrary
+            model.isCheckboxSelectionMode = false
+            model.lastCheckedAnchorID = nil
+            model.hoveredRowID = nil
             model.selected = nil
             model.search = ""
             model.identifier = ""
@@ -284,6 +294,9 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         }
         .onChange(of: appModel.inspectorToggleRequestID) { _, _ in
             model.toggleInspector()
+        }
+        .onChange(of: appModel.toggleReadRequestID) { _, _ in
+            model.toggleSelectedReadState()
         }
         .onAppear {
             appModel.inspectorAvailable = !model.mode.isLibrary
@@ -633,6 +646,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         let showsHeaderContent = compact
             || !model.mode.isLibrary
             || model.lastHide != nil
+            || model.lastBulkRead != nil
             || (model.mode == .hidden && !model.rules.isEmpty)
             || model.error != nil
         if showsHeaderContent {
@@ -721,14 +735,35 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                     .font(.callout)
                     .padding(.vertical, 4)
                 }
-                if model.mode == .hidden && !model.rules.isEmpty { hideRules }
+                if let bulkRead = model.lastBulkRead {
+                    HStack(spacing: 8) {
+                        Text(bulkRead.message).foregroundStyle(.secondary)
+                        Button("Undo") { model.undoLastBulkRead() }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                            .disabled(!ready || model.busy)
+                        Spacer()
+                        Button {
+                            model.dismissBulkReadUndo()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(4)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss undo banner")
+                        .help("Dismiss")
+                    }
+                    .font(.callout)
+                    .padding(.vertical, 4)
+                }
                 if let error = model.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             }
         }
     }
 
     private var showsWideInspector: Bool {
-        !model.inspectorPane.isDismissed && (showsInspector || model.isMultiSelecting)
+        !model.inspectorPane.isDismissed && showsInspector
     }
 
     private var inboxSplit: some View {

@@ -2425,8 +2425,30 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .ios-setup-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(290px, 370px);
-  gap: 44px;
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas:
+    "cta video"
+    "steps video"
+    "fallback video";
+  column-gap: 44px;
+  row-gap: 0;
   align-items: start;
+}
+
+.ios-setup-grid > .shortcut-cta-box {
+  grid-area: cta;
+}
+
+.ios-setup-grid > .walkthrough-frame {
+  grid-area: video;
+}
+
+.ios-setup-grid > .walkthrough-steps {
+  grid-area: steps;
+}
+
+.ios-setup-grid > .setup-fallback {
+  grid-area: fallback;
 }
 
 .shortcut-cta-box {
@@ -2585,6 +2607,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   padding: 14px 14px 10px;
   display: flex;
   justify-content: center;
+  align-items: center;
   background: rgba(23, 23, 26, 0.03);
 }
 
@@ -2895,11 +2918,29 @@ html[data-theme="dark"] .platform-ios {
 @media (max-width: 900px) {
   .hero-grid,
   .platform-grid,
-  .ios-setup-grid,
   .ios-stage-grid,
   .people-grid {
     grid-template-columns: 1fr;
     gap: 28px;
+  }
+
+  .ios-setup-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    grid-template-areas:
+      "cta"
+      "video"
+      "steps"
+      "fallback";
+    gap: 24px;
+  }
+
+  .ios-setup-grid > .shortcut-cta-box {
+    margin-bottom: 0;
+  }
+
+  .ios-setup-grid > .setup-fallback {
+    margin-top: 0;
   }
 
   .ios-stage {
@@ -2911,6 +2952,13 @@ html[data-theme="dark"] .platform-ios {
     max-width: 380px;
     width: 100%;
     margin: 0 auto;
+  }
+
+  .walkthrough-video {
+    width: auto;
+    max-width: 100%;
+    max-height: min(66vh, 580px);
+    max-height: min(66dvh, 580px);
   }
 
   .hero-stage {

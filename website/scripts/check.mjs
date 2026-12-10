@@ -161,6 +161,30 @@ if (failures.length === 0) {
   assert(iosSetupHtml.includes('src="/ios-setup-walkthrough.mp4"'), "ios-setup.html missing /ios-setup-walkthrough.mp4 source");
   assert(iosSetupHtml.includes('poster="/ios-setup-poster.jpg"'), "ios-setup.html missing /ios-setup-poster.jpg poster");
 
+  // Mobile-first reading order & seek ergonomics on /ios-setup (#259):
+  // CTA -> Video -> Timestamped steps -> Manual fallback in DOM order (matching mobile stack & keyboard/SR order)
+  const ctaPos = iosSetupHtml.indexOf('class="shortcut-cta-box"');
+  const videoSlotPos = iosSetupHtml.indexOf('id="ios-setup-video-slot"');
+  const stepsPos = iosSetupHtml.indexOf('class="walkthrough-steps"');
+  const fallbackPos = iosSetupHtml.indexOf('class="setup-fallback"');
+  assert(
+    ctaPos !== -1 && videoSlotPos !== -1 && stepsPos !== -1 && fallbackPos !== -1 &&
+      ctaPos < videoSlotPos && videoSlotPos < stepsPos && stepsPos < fallbackPos,
+    "ios-setup.html must order .shortcut-cta-box -> #ios-setup-video-slot -> .walkthrough-steps -> .setup-fallback in DOM order (see issue #259)"
+  );
+  assert(
+    /\.ios-setup-grid\s*\{[^}]*grid-template-areas\s*:/s.test(stylesCss),
+    "styles.css .ios-setup-grid must define grid-template-areas to keep desktop 2-column sticky layout while stacking CTA -> Video -> Steps on mobile"
+  );
+  assert(
+    /@media\s*\(max-width:\s*900px\)[\s\S]*\.walkthrough-video\s*\{[^}]*max-height\s*:/s.test(stylesCss),
+    "styles.css must constrain .walkthrough-video max-height under @media (max-width: 900px) so the portrait video fits comfortably on mobile"
+  );
+  assert(
+    appJs.includes("scrollIntoView(") && appJs.includes("ios-setup-video-slot"),
+    "app.js must scroll #ios-setup-video-slot back into view when seeking from an off-screen step trigger"
+  );
+
   // Content-hash cache-busting so returning visitors never hit stale 4h-cached JS/CSS after deploys
   const stylesHash = createHash("sha256").update(stylesCss).digest("hex").slice(0, 10);
   const appHash = createHash("sha256").update(appJs).digest("hex").slice(0, 10);

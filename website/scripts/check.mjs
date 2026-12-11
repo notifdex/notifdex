@@ -181,6 +181,37 @@ if (failures.length === 0) {
   assert(iosSetupHtml.includes('src="/ios-setup-walkthrough.mp4"'), "ios-setup.html missing /ios-setup-walkthrough.mp4 source");
   assert(iosSetupHtml.includes('poster="/ios-setup-poster.jpg"'), "ios-setup.html missing /ios-setup-poster.jpg poster");
 
+  // Architecture diagram in "How it works" (#287)
+  assert(
+    indexHtml.includes('id="how-it-works-diagram"'),
+    "index.html missing #how-it-works-diagram architecture diagram in How it works (see issue #287)"
+  );
+  for (const snippet of [
+    "arch-privacy-boundary",
+    "CaptureNotificationIntent",
+    "notifdex-mcp",
+    "iPhone Mirroring",
+    "SQLite",
+    "100% Open Source &amp; Free",
+  ]) {
+    assert(
+      indexHtml.includes(snippet),
+      `index.html architecture diagram missing expected marker/content: ${snippet} (see issue #287)`
+    );
+  }
+  assert(
+    /\.arch-diagram\b/.test(stylesCss) && /\.arch-privacy-boundary\b/.test(stylesCss),
+    "styles.css missing .arch-diagram and .arch-privacy-boundary rules (see issue #287)"
+  );
+  assert(
+    /@media\s*\(max-width:\s*900px\)[\s\S]*\.arch-pipeline\s*\{/.test(stylesCss),
+    "styles.css must stack .arch-pipeline vertically under @media (max-width: 900px) (see issue #287)"
+  );
+  assert(
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.arch-flow-line/.test(stylesCss),
+    "styles.css must respect prefers-reduced-motion for .arch-flow-line (see issue #287)"
+  );
+
   // Mobile-first reading order & seek ergonomics on /ios-setup (#259):
   // CTA -> Video -> Timestamped steps -> Manual fallback in DOM order (matching mobile stack & keyboard/SR order)
   const ctaPos = iosSetupHtml.indexOf('class="shortcut-cta-box"');

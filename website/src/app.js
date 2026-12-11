@@ -1359,6 +1359,12 @@
   const videoSlot = document.getElementById("ios-setup-video-slot");
   const steps = Array.from(document.querySelectorAll(".walkthrough-step[data-step-start]"));
   const timeEl = document.getElementById("ios-walkthrough-time");
+  const deck = document.querySelector('[data-walkthrough-deck="ios"]');
+  const pills = deck ? Array.from(deck.querySelectorAll(".walkthrough-pill[data-deck-goto]")) : [];
+  const prevBtn = document.getElementById("ios-deck-prev");
+  const nextBtn = document.getElementById("ios-deck-next");
+  const progressEl = document.getElementById("ios-deck-progress");
+  let activeIndex = 0;
   if (!(video instanceof HTMLVideoElement) || !steps.length) return;
 
   const reducedMotionQuery = typeof window.matchMedia === "function"
@@ -1410,18 +1416,33 @@
         break;
       }
     }
-    for (const step of steps) {
+    activeIndex = Math.max(0, steps.indexOf(matched));
+    for (const [idx, step] of steps.entries()) {
       const active = step === matched;
       step.classList.toggle("is-active", active);
       const trigger = step.querySelector(".walkthrough-step-trigger");
       if (trigger) {
+        trigger.setAttribute("aria-expanded", active ? "true" : "false");
         if (active) {
           trigger.setAttribute("aria-current", "step");
         } else {
           trigger.removeAttribute("aria-current");
         }
       }
+      const pill = pills[idx];
+      if (pill) {
+        pill.classList.toggle("is-active", active);
+        pill.classList.toggle("is-done", idx < activeIndex);
+        if (active) {
+          pill.setAttribute("aria-current", "step");
+        } else {
+          pill.removeAttribute("aria-current");
+        }
+      }
     }
+    if (progressEl) progressEl.textContent = `Step ${activeIndex + 1} of ${steps.length}`;
+    if (prevBtn) prevBtn.disabled = activeIndex === 0;
+    if (nextBtn) nextBtn.disabled = activeIndex === steps.length - 1;
   }
 
   function jumpToStep(step) {
@@ -1464,6 +1485,37 @@
     });
   }
 
+  for (const pill of pills) {
+    pill.addEventListener("click", () => {
+      const idx = Number(pill.getAttribute("data-deck-goto"));
+      if (Number.isInteger(idx) && steps[idx]) {
+        jumpToStep(steps[idx]);
+      }
+    });
+  }
+
+  if (prevBtn) {
+    prevBtn.addEventListener("click", () => {
+      if (activeIndex > 0) jumpToStep(steps[activeIndex - 1]);
+    });
+  }
+  if (nextBtn) {
+    nextBtn.addEventListener("click", () => {
+      if (activeIndex < steps.length - 1) jumpToStep(steps[activeIndex + 1]);
+    });
+  }
+  if (deck) {
+    deck.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight" && activeIndex < steps.length - 1) {
+        ev.preventDefault();
+        jumpToStep(steps[activeIndex + 1]);
+      } else if (ev.key === "ArrowLeft" && activeIndex > 0) {
+        ev.preventDefault();
+        jumpToStep(steps[activeIndex - 1]);
+      }
+    });
+  }
+
   video.addEventListener("timeupdate", () => {
     syncActiveStep(video.currentTime);
     updateTimeDisplay();
@@ -1482,4 +1534,115 @@
 
   syncActiveStep(0);
   updateTimeDisplay();
+})();
+
+// macOS setup screenshot walkthrough controller
+(() => {
+  const image = document.getElementById("macos-gallery-image");
+  const steps = Array.from(document.querySelectorAll(".walkthrough-step[data-macos-step]"));
+  if (!image || steps.length === 0) return;
+
+  const labelEl = document.getElementById("macos-gallery-label");
+  const counterEl = document.getElementById("macos-gallery-counter");
+  const captionEl = document.getElementById("macos-gallery-caption");
+  const prevBtn = document.getElementById("macos-gallery-prev");
+  const nextBtn = document.getElementById("macos-gallery-next");
+  const gallerySlot = document.getElementById("macos-setup-gallery-slot");
+  const deck = document.querySelector('[data-walkthrough-deck="macos"]');
+  const pills = deck ? Array.from(deck.querySelectorAll(".walkthrough-pill[data-deck-goto]")) : [];
+  const progressEl = document.getElementById("macos-deck-progress");
+  let activeIndex = 0;
+
+  function showStep(index, shouldScrollIntoView = false) {
+    const clamped = Math.max(0, Math.min(steps.length - 1, index));
+    activeIndex = clamped;
+    const step = steps[clamped];
+
+    const src = step.getAttribute("data-step-image");
+    const alt = step.getAttribute("data-step-alt") || "";
+    const label = step.getAttribute("data-step-label") || `Step ${clamped + 1}`;
+    const caption = step.getAttribute("data-step-caption") || "";
+
+    if (src && image.getAttribute("src") !== src) {
+      image.setAttribute("src", src);
+    }
+    image.setAttribute("alt", alt);
+    if (labelEl) labelEl.textContent = label;
+    if (counterEl) counterEl.textContent = `${clamped + 1} / ${steps.length}`;
+    if (progressEl) progressEl.textContent = `Step ${clamped + 1} of ${steps.length}`;
+    if (captionEl) captionEl.textContent = caption;
+
+    if (prevBtn) prevBtn.disabled = clamped === 0;
+    if (nextBtn) nextBtn.disabled = clamped === steps.length - 1;
+
+    steps.forEach((item, idx) => {
+      const isCurrent = idx === clamped;
+      item.classList.toggle("is-active", isCurrent);
+      const trigger = item.querySelector(".walkthrough-step-trigger");
+      if (trigger) {
+        trigger.setAttribute("aria-expanded", isCurrent ? "true" : "false");
+        if (isCurrent) {
+          trigger.setAttribute("aria-current", "step");
+        } else {
+          trigger.removeAttribute("aria-current");
+        }
+      }
+      const pill = pills[idx];
+      if (pill) {
+        pill.classList.toggle("is-active", isCurrent);
+        pill.classList.toggle("is-done", idx < clamped);
+        if (isCurrent) {
+          pill.setAttribute("aria-current", "step");
+        } else {
+          pill.removeAttribute("aria-current");
+        }
+      }
+    });
+
+    if (shouldScrollIntoView && gallerySlot && window.matchMedia("(max-width: 900px)").matches) {
+      gallerySlot.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  for (const pill of pills) {
+    pill.addEventListener("click", () => {
+      const idx = Number(pill.getAttribute("data-deck-goto"));
+      if (Number.isInteger(idx)) showStep(idx, true);
+    });
+  }
+
+  if (deck) {
+    deck.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        showStep(activeIndex + 1);
+      } else if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        showStep(activeIndex - 1);
+      }
+    });
+  }
+
+  steps.forEach((step, idx) => {
+    const trigger = step.querySelector(".walkthrough-step-trigger");
+    if (trigger) {
+      trigger.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        showStep(idx, true);
+      });
+    }
+    step.addEventListener("click", (ev) => {
+      if (ev.target instanceof Element && ev.target.closest("a, button")) return;
+      showStep(idx, true);
+    });
+  });
+
+  if (prevBtn) {
+    prevBtn.addEventListener("click", () => showStep(activeIndex - 1));
+  }
+  if (nextBtn) {
+    nextBtn.addEventListener("click", () => showStep(activeIndex + 1));
+  }
+
+  showStep(0);
 })();

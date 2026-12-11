@@ -17,6 +17,7 @@ function assert(condition, message) {
 
 const requiredFiles = [
   "index.html",
+  "macos-setup.html",
   "ios-setup.html",
   "updates.html",
   "faq.html",
@@ -27,6 +28,12 @@ const requiredFiles = [
   "app-icon.png",
   "apple-touch-icon.png",
   "favicon.png",
+  "macos-setup-1-launch.jpg",
+  "macos-setup-2-accessibility.jpg",
+  "macos-setup-3-apps.jpg",
+  "macos-setup-4-iphone-forwarding.jpg",
+  "macos-setup-5-silent-recovery.jpg",
+  "macos-setup-6-agents.jpg",
   "ios-setup-walkthrough.mp4",
   "ios-setup-poster.jpg",
   "og-card.svg",
@@ -42,6 +49,7 @@ for (const rel of requiredFiles) {
 
 if (failures.length === 0) {
   const indexHtml = readFileSync(path.join(distDir, "index.html"), "utf8");
+  const macosSetupHtml = readFileSync(path.join(distDir, "macos-setup.html"), "utf8");
   const iosSetupHtml = readFileSync(path.join(distDir, "ios-setup.html"), "utf8");
   const updatesHtml = readFileSync(path.join(distDir, "updates.html"), "utf8");
   const faqHtml = readFileSync(path.join(distDir, "faq.html"), "utf8");
@@ -55,20 +63,22 @@ if (failures.length === 0) {
   const stylesCss = readFileSync(path.join(distDir, "styles.css"), "utf8");
 
   // Branding compliance (#38): avoid "Rolodex" in public website assets.
-  const publicBundle = `${indexHtml}\n${iosSetupHtml}\n${updatesHtml}\n${faqHtml}\n${privacyHtml}\n${notFoundHtml}\n${appJs}`;
+  const publicBundle = `${indexHtml}\n${macosSetupHtml}\n${iosSetupHtml}\n${updatesHtml}\n${faqHtml}\n${privacyHtml}\n${notFoundHtml}\n${appJs}`;
   assert(!/\brolodex\b/i.test(publicBundle), "Public website must not use the term 'Rolodex' (see issue #38)");
 
   // Public contact info compliance (#109): use @notifdex.com aliases and never expose @gmail.com addresses.
   assert(!/@gmail\.com\b/i.test(publicBundle), "Public website must not contain hardcoded @gmail.com addresses (see issue #109)");
   assert(indexHtml.includes('href="mailto:support@notifdex.com"'), "index.html missing mailto:support@notifdex.com link");
+  assert(macosSetupHtml.includes('href="mailto:support@notifdex.com"'), "macos-setup.html missing mailto:support@notifdex.com link");
   assert(iosSetupHtml.includes('href="mailto:support@notifdex.com"'), "ios-setup.html missing mailto:support@notifdex.com link");
   assert(updatesHtml.includes('href="mailto:support@notifdex.com"'), "updates.html missing mailto:support@notifdex.com link");
   assert(faqHtml.includes('href="mailto:support@notifdex.com"'), "faq.html missing mailto:support@notifdex.com link");
   assert(privacyHtml.includes('href="mailto:support@notifdex.com"'), "privacy.html missing mailto:support@notifdex.com link");
   assert(privacyHtml.includes('href="mailto:hello@notifdex.com"'), "privacy.html missing mailto:hello@notifdex.com link");
 
-  // Canonical host, bundled icon, and required links (#57, #195)
+  // Canonical host, bundled icon, and required links (#57, #195, #244)
   assert(indexHtml.includes('rel="canonical" href="https://notifdex.com/"'), "index.html missing canonical link for https://notifdex.com/");
+  assert(macosSetupHtml.includes('rel="canonical" href="https://notifdex.com/macos-setup"'), "macos-setup.html missing canonical link for https://notifdex.com/macos-setup");
   assert(iosSetupHtml.includes('rel="canonical" href="https://notifdex.com/ios-setup"'), "ios-setup.html missing canonical link for https://notifdex.com/ios-setup");
   assert(updatesHtml.includes('rel="canonical" href="https://notifdex.com/updates.html"'), "updates.html missing canonical link");
   assert(faqHtml.includes('rel="canonical" href="https://notifdex.com/faq.html"'), "faq.html missing canonical link");
@@ -82,11 +92,14 @@ if (failures.length === 0) {
   assert(indexHtml.includes("brew update &amp;&amp; brew upgrade --cask notifdex"), "index.html missing Homebrew update command");
   assert(indexHtml.includes('id="copy-update-btn"'), "index.html missing #copy-update-btn button");
   assert(appJs.includes("data-copy-target"), "app.js missing generic [data-copy-target] copy handler");
+  assert(indexHtml.includes('href="/macos-setup"'), "index.html missing link to /macos-setup");
   assert(indexHtml.includes('href="/ios-setup"'), "index.html missing link to /ios-setup");
   assert(indexHtml.includes('href="/updates.html"'), "index.html missing link to /updates.html");
   assert(indexHtml.includes('href="/faq.html"'), "index.html missing link to /faq.html");
   assert(indexHtml.includes('href="/privacy.html"'), "index.html missing link to /privacy.html");
+  assert(faqHtml.includes('href="/macos-setup"'), "faq.html missing link to /macos-setup");
   assert(faqHtml.includes('href="/ios-setup"'), "faq.html missing link to /ios-setup");
+  assert(sitemap.includes("https://notifdex.com/macos-setup"), "sitemap.xml missing /macos-setup");
 
   // Sticky header scroll offset protection, auto-hide on scroll, & dark mode toggle
   assert(/scroll-margin-top\s*:/.test(stylesCss), "styles.css should set scroll-margin-top so anchored sections clear the sticky header");
@@ -94,6 +107,7 @@ if (failures.length === 0) {
   assert(/\.site-header\.is-hidden:has\(:focus-visible\)/.test(stylesCss), "styles.css missing keyboard :focus-visible reveal rule for hidden header");
   assert(appJs.includes('classList.toggle("is-hidden"'), "app.js missing scroll-direction auto-hide header controller");
   assert(indexHtml.includes('id="theme-toggle"'), "index.html missing visible #theme-toggle button for dark/light mode");
+  assert(macosSetupHtml.includes('id="theme-toggle"'), "macos-setup.html missing visible #theme-toggle button");
   assert(iosSetupHtml.includes('id="theme-toggle"'), "ios-setup.html missing visible #theme-toggle button");
   assert(updatesHtml.includes('id="theme-toggle"'), "updates.html missing visible #theme-toggle button");
   assert(faqHtml.includes('id="theme-toggle"'), "faq.html missing visible #theme-toggle button");
@@ -102,6 +116,7 @@ if (failures.length === 0) {
 
   const allHtmlPages = [
     ["index.html", indexHtml],
+    ["macos-setup.html", macosSetupHtml],
     ["ios-setup.html", iosSetupHtml],
     ["updates.html", updatesHtml],
     ["faq.html", faqHtml],
@@ -135,6 +150,7 @@ if (failures.length === 0) {
   );
   for (const [name, html] of [
     ["index.html", indexHtml],
+    ["macos-setup.html", macosSetupHtml],
     ["ios-setup.html", iosSetupHtml],
     ["updates.html", updatesHtml],
     ["faq.html", faqHtml],

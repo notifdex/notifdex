@@ -81,12 +81,21 @@ See [docs/agent-integrations.md](docs/agent-integrations.md) for app/workspace s
      **Never**, macOS exposes redacted text instead of the sender and message body.
 3. **Grant Accessibility access:** Click the Notifdex icon in the menu bar, open
    **App Center**, and grant **Notifdex** Accessibility access in **System Settings →
-   Privacy & Security → Accessibility**. *(If you previously installed an ad-hoc
-   source build in `~/Applications`, quit it, remove the old copy, and delete its stale
-   Accessibility entry once before using the signed release.)*
-4. **Choose apps to watch:** Open **App Center → Apps** and toggle on the apps you want
-   (X and Messages are enabled by default on new installs; custom apps use their exact
-   macOS notification label). Closing App Center leaves Notifdex running in the menu bar.
+   Privacy & Security → Accessibility** (labeled **Device Control and Data Access** on
+   macOS 27). *(If you previously installed an ad-hoc source build in `~/Applications`,
+   quit it, remove the old copy, and delete its stale Accessibility entry once before
+   using the signed release.)*
+4. **Choose apps to watch:** Open **Apps** from the sidebar footer and toggle on the apps
+   you want (X and Messages are enabled by default on new installs; custom apps use their
+   exact macOS notification label). Closing App Center leaves Notifdex running in the menu
+   bar.
+5. **Optional — Silent Recovery (Full Disk Access):** Without Full Disk Access, Notifdex
+   uses idle-gated **Visual Recovery** (Accessibility only). For invisible background
+   recovery of missed alerts (including rolled-up stacks) without opening Notification
+   Center, open **Settings → Recovery → Full Disk Access**, click **+**, add
+   `/Applications/Notifdex.app`, and choose **Quit & Reopen**. Full Disk Access is
+   strictly optional, read-only for enabled apps, and never reads app message databases.
+   See the [interactive macOS setup guide](https://notifdex.com/macos-setup) for visuals.
 
 ### Build from source (developers)
 

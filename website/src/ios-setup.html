@@ -35,6 +35,7 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="/">Home</a>
         <a href="/#install">Install</a>
+        <a href="/macos-setup">macOS Setup</a>
         <a href="/ios-setup" aria-current="page">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/faq.html">FAQ</a>
@@ -108,11 +109,21 @@
             </video>
           </div>
           <p class="walkthrough-caption">
-            Click any step to jump to that moment in the recording.
+            Steps flip automatically as the video plays—or jump with the controls below.
           </p>
         </div>
 
-        <ol class="walkthrough-steps" aria-label="iOS 27 Shortcuts setup steps">
+        <div class="walkthrough-deck" data-walkthrough-deck="ios">
+          <div class="walkthrough-deck-bar" aria-label="Jump to iOS setup step">
+            <button type="button" class="walkthrough-pill is-active" data-deck-goto="0" aria-label="Step 1: Install Notifdex and import shortcut">1</button>
+            <button type="button" class="walkthrough-pill" data-deck-goto="1" aria-label="Step 2: Open shortcut and pick apps">2</button>
+            <button type="button" class="walkthrough-pill" data-deck-goto="2" aria-label="Step 3: Toggle automation ON">3</button>
+            <button type="button" class="walkthrough-pill" data-deck-goto="3" aria-label="Step 4: Enable apps and previews">4</button>
+            <button type="button" class="walkthrough-pill" data-deck-goto="4" aria-label="Step 5: Verify live capture">5</button>
+            <span id="ios-deck-progress" class="walkthrough-deck-progress">Step 1 of 5</span>
+          </div>
+
+          <ol class="walkthrough-steps" aria-label="iOS 27 Shortcuts setup steps">
           <li class="walkthrough-step is-active" data-step-start="0" data-step-end="5.5" data-step-seek="1.4">
             <button type="button" class="walkthrough-step-trigger" aria-current="step">
               <span class="walkthrough-step-num" aria-hidden="true">1</span>
@@ -184,6 +195,13 @@
           </li>
         </ol>
 
+          <div class="walkthrough-deck-nav">
+            <button type="button" id="ios-deck-prev" class="action-subtle" aria-label="Previous step">&larr; Previous</button>
+            <span class="walkthrough-deck-hint">Synced with video &middot; &larr; / &rarr;</span>
+            <button type="button" id="ios-deck-next" class="action-primary-compact" aria-label="Next step">Next step &rarr;</button>
+          </div>
+        </div>
+
         <details class="setup-fallback">
           <summary>Prefer to build the shortcut manually?</summary>
           <ol class="install-steps">
@@ -208,7 +226,7 @@
             flags, follow-ups, People, and Notes through your own Apple iCloud Private Database.
           </p>
           <p class="inline-links">
-            <a href="/#install">Install on macOS</a>
+            <a href="/macos-setup">macOS setup guide</a>
             &middot;
             <a href="/faq.html">Read the FAQ</a>
             &middot;
@@ -233,6 +251,7 @@
       </div>
       <div class="footer-links">
         <a href="/">Home</a>
+        <a href="/macos-setup">macOS Setup</a>
         <a href="/ios-setup">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/faq.html">FAQ</a>

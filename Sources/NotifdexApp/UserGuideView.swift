@@ -54,9 +54,9 @@ struct UserGuideView: View {
                 ])
 
                 topic("Recovery and troubleshooting", paragraphs: [
-                    "If Inbox is empty, check Accessibility access, the collection status, and whether the source is enabled in Apps. Confirm that macOS is showing a preview for that source.",
+                    "If Inbox is empty, check Accessibility access (labeled Device Control and Data Access on macOS 27), the collection status, and whether the source is enabled in Apps. Confirm that macOS is showing a preview for that source.",
                     "If native Mac alerts (like Messages or desktop WeChat) still work while forwarded iPhone-only apps (like Gmail or X) stop appearing in macOS Notification Center, open System Settings → Notifications → Allow notifications from iPhone and check whether those apps are missing from the list. After a Mac disk-full event or iPhone Mirroring reset, macOS can lose its synced iPhone app placeholders. Updating the missing app in the iPhone App Store—or using iPhone Settings → General → iPhone Storage → [App] → Offload App → Reinstall App (which keeps your data)—forces iOS to re-sync that app to macOS within seconds.",
-                    "Open the status pill in the sidebar footer or go to Settings → Recovery and click Scan Notification Center to collect alerts still visible in Notification Center. Opening Notification Center yourself and expanding stacks also captures alerts passively. Cleared or unavailable alerts may remain missing after a scan."
+                    "Without Full Disk Access, Notifdex uses Visual Recovery (Accessibility only): open the status pill in the sidebar footer or go to Settings → Recovery and click Scan Notification Center to collect alerts still visible in Notification Center (opening Notification Center yourself also captures revealed alerts passively). For invisible background recovery—including rolled-up stacks without opening Notification Center—grant optional Full Disk Access under Settings → Recovery (read-only for enabled apps only). Cleared or unavailable alerts may remain missing after a scan."
                 ])
 
                 keyboardShortcutsSection

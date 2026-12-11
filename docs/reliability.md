@@ -33,7 +33,7 @@ Statuses below distinguish implemented paths from pending real-device verificati
 | Mac/iPhone Focus or notification summary | Capture only what becomes accessible | Trial per Focus/summary setting pending; no lossless claim |
 | Previews hidden/redacted | Preserve what UI exposes; later text is another revision | Locked/unlocked preview trials pending |
 | Alert dismissed before polling | May be missed | Measure capture window and observer feasibility; no automatic recovery promise |
-| Alert retained inside Notification Center | `--recover` scans for 30 seconds while user opens/expands/scrolls the panel | Batch backfill/replay tests; real retained-UI traversal pending |
+| Alert retained inside Notification Center | Two recovery modes: (1) **Visual Recovery** (Accessibility only, idle-gated scan that opens Notification Center; `--recover` CLI scans for 30s), or (2) opt-in **Silent Recovery** (Full Disk Access, read-only `usernoted` store scan in the background without opening Notification Center, including rolled-up stacks) | Automated `UserNotedRecoveryTests` + `AppRecovery.tla` pass; real retained-UI + FDA trials across macOS versions |
 | Accessibility permission revoked | Record scan gap; periodically retry and recover after successful scan | Grant/revoke/restart trial pending |
 | Notification Center process restarts | Look up current PID each scan; failed traversal opens gap | Process-restart trial pending |
 | One banner malformed/disappears during scan | Report per-banner errors, retain a partial-scan gap, and commit readable observations | Adapter fault-injection pending; batch rollback test covers invalid accepted input |

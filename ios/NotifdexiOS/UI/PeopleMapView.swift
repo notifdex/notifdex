@@ -9,9 +9,27 @@ struct PeopleMapView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var inspectedNode: RelationshipNode?
     @State private var zoom: CGFloat = 1.0
-    @State private var lastZoom: CGFloat = 1.0
     @State private var offset: CGSize = .zero
-    @State private var dragStartOffset: CGSize = .zero
+    @GestureState private var gestureMagnification: CGFloat = 1.0
+    @GestureState private var gestureDragOffset: CGSize = .zero
+
+    static let minZoom: CGFloat = 0.6
+    static let maxZoom: CGFloat = 3.5
+
+    static func clampedZoom(_ value: CGFloat) -> CGFloat {
+        min(maxZoom, max(minZoom, value))
+    }
+
+    private var effectiveZoom: CGFloat {
+        Self.clampedZoom(zoom * gestureMagnification)
+    }
+
+    private var effectiveOffset: CGSize {
+        CGSize(
+            width: offset.width + gestureDragOffset.width,
+            height: offset.height + gestureDragOffset.height
+        )
+    }
 
     static let workspacePalette: [Color] = [
         NotifdexTheme.prussian,
@@ -55,38 +73,18 @@ struct PeopleMapView: View {
                 GeometryReader { proxy in
                     let size = proxy.size
                     let baseDiameter = max(210, min(size.width, size.height) - 48)
-                    let radiusScale = (baseDiameter / 2.0) * zoom
+                    let currentZoom = effectiveZoom
+                    let currentOffset = effectiveOffset
+                    let radiusScale = (baseDiameter / 2.0) * currentZoom
                     let center = CGPoint(
-                        x: size.width / 2.0 + offset.width,
-                        y: size.height / 2.0 + offset.height
+                        x: size.width / 2.0 + currentOffset.width,
+                        y: size.height / 2.0 + currentOffset.height
                     )
 
                     ZStack {
                         Color(.systemGroupedBackground)
                             .ignoresSafeArea()
                             .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 4)
-                                    .onChanged { value in
-                                        offset = CGSize(
-                                            width: dragStartOffset.width + value.translation.width,
-                                            height: dragStartOffset.height + value.translation.height
-                                        )
-                                    }
-                                    .onEnded { _ in
-                                        dragStartOffset = offset
-                                    }
-                            )
-                            .simultaneousGesture(
-                                MagnificationGesture()
-                                    .onChanged { value in
-                                        let proposed = lastZoom * value
-                                        zoom = min(2.6, max(0.65, proposed))
-                                    }
-                                    .onEnded { _ in
-                                        lastZoom = zoom
-                                    }
-                            )
                             .onTapGesture(count: 2) {
                                 resetCamera()
                             }
@@ -193,20 +191,70 @@ struct PeopleMapView: View {
                             .accessibilityLabel("\(node.displayName), \(node.effectiveRing.displayName), \(node.interactionCount) interactions")
                         }
                     }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 8)
+                            .updating($gestureDragOffset) { value, state, _ in
+                                state = value.translation
+                            }
+                            .onEnded { value in
+                                offset = CGSize(
+                                    width: offset.width + value.translation.width,
+                                    height: offset.height + value.translation.height
+                                )
+                            }
+                    )
+                    .simultaneousGesture(
+                        MagnifyGesture()
+                            .updating($gestureMagnification) { value, state, _ in
+                                state = value.magnification
+                            }
+                            .onEnded { value in
+                                zoom = Self.clampedZoom(zoom * value.magnification)
+                            }
+                    )
                     .clipped()
                     .overlay(alignment: .bottomTrailing) {
-                        if zoom != 1.0 || offset != .zero {
-                            Button {
-                                resetCamera()
-                            } label: {
-                                Label("Reset", systemImage: "arrow.counterclockwise")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(.ultraThinMaterial, in: Capsule())
+                        HStack(spacing: 6) {
+                            if zoom != 1.0 || offset != .zero {
+                                Button {
+                                    resetCamera()
+                                } label: {
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .font(.caption.weight(.semibold))
+                                        .frame(width: 32, height: 32)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                }
+                                .accessibilityLabel("Reset Map Zoom")
                             }
-                            .padding(12)
+
+                            HStack(spacing: 0) {
+                                Button {
+                                    stepZoom(by: 0.78)
+                                } label: {
+                                    Image(systemName: "minus")
+                                        .font(.caption.weight(.semibold))
+                                        .frame(width: 34, height: 32)
+                                }
+                                .disabled(zoom <= Self.minZoom + 0.01)
+                                .accessibilityLabel("Zoom Out")
+
+                                Divider()
+                                    .frame(height: 16)
+
+                                Button {
+                                    stepZoom(by: 1.28)
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.caption.weight(.semibold))
+                                        .frame(width: 34, height: 32)
+                                }
+                                .disabled(zoom >= Self.maxZoom - 0.01)
+                                .accessibilityLabel("Zoom In")
+                            }
+                            .background(.ultraThinMaterial, in: Capsule())
                         }
+                        .padding(12)
                     }
                     .overlay(alignment: .bottomLeading) {
                         if layout.overflowCount > 0 {
@@ -347,12 +395,17 @@ struct PeopleMapView: View {
         }
     }
 
+    private func stepZoom(by factor: CGFloat) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.snappy(duration: 0.2)) {
+            zoom = Self.clampedZoom(zoom * factor)
+        }
+    }
+
     private func resetCamera() {
         withAnimation(.snappy(duration: 0.25)) {
             zoom = 1.0
-            lastZoom = 1.0
             offset = .zero
-            dragStartOffset = .zero
         }
     }
 

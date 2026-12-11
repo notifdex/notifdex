@@ -30,6 +30,30 @@ struct SafariSheetURL: Identifiable, Equatable {
     var id: String { url.absoluteString }
 }
 
+enum IOSPeopleDisplayMode: String, CaseIterable, Identifiable {
+    case list = "List"
+    case map = "Map"
+
+    var id: Self { self }
+
+    var symbol: String {
+        switch self {
+        case .list: "list.bullet"
+        case .map: "circle.hexagongrid"
+        }
+    }
+}
+
+enum IOSPeopleMapActivityFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case active = "Active"
+    case goneQuiet = "Gone quiet"
+    case pinned = "Pinned"
+    case needsFollowUp = "Follow-ups"
+
+    var id: Self { self }
+}
+
 @MainActor
 final class AppViewModel: ObservableObject {
     static let shortcutInstallURL = URL(string: "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666")!
@@ -39,6 +63,9 @@ final class AppViewModel: ObservableObject {
     @Published var followUps: [HybridInboxItem] = []
     @Published var people: [PersonRecord] = []
     @Published var workspaces: [WorkspaceRecord] = []
+    @Published var workspaceIDsByPerson: [String: Set<String>] = [:]
+    @Published var identitiesByPerson: [String: [PersonIdentity]] = [:]
+    @Published var relationshipSnapshot: RelationshipNetworkSnapshot? = nil
     @Published var personalNotes: [PersonalNote] = []
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
@@ -58,6 +85,17 @@ final class AppViewModel: ObservableObject {
     @Published var searchText: String = "" {
         didSet { reloadInboxOnly() }
     }
+    @Published var selectedWorkspaceID: String? = nil
+    @Published var peopleDisplayMode: IOSPeopleDisplayMode = .list
+    @Published var mapActivityWindow: RelationshipActivityWindow = .thirtyDays {
+        didSet {
+            if mapActivityWindow != oldValue {
+                reloadRelationshipSnapshot()
+            }
+        }
+    }
+    @Published var mapActivityFilter: IOSPeopleMapActivityFilter = .all
+    @Published var mapCategoryFilter: String? = nil
     @Published var peopleSearchText: String = ""
     @Published var notesSearchText: String = ""
 
@@ -260,13 +298,113 @@ final class AppViewModel: ObservableObject {
     }
 
     static func filterPeople(_ people: [PersonRecord], query: String) -> [PersonRecord] {
+        filterPeople(people, workspaceID: nil, workspaceIDsByPerson: [:], query: query)
+    }
+
+    static func filterPeople(
+        _ people: [PersonRecord],
+        workspaceID: String?,
+        workspaceIDsByPerson: [String: Set<String>],
+        query: String
+    ) -> [PersonRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return people }
-        return people.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        return people.filter { person in
+            if let workspaceID, !(workspaceIDsByPerson[person.id]?.contains(workspaceID) ?? false) {
+                return false
+            }
+            if !trimmed.isEmpty && !person.name.localizedCaseInsensitiveContains(trimmed) {
+                return false
+            }
+            return true
+        }
     }
 
     var filteredPeople: [PersonRecord] {
-        Self.filterPeople(people, query: peopleSearchText)
+        Self.filterPeople(
+            people,
+            workspaceID: selectedWorkspaceID,
+            workspaceIDsByPerson: workspaceIDsByPerson,
+            query: peopleSearchText
+        )
+    }
+
+    var activeWorkspace: WorkspaceRecord? {
+        guard let selectedWorkspaceID else { return nil }
+        return workspaces.first(where: { $0.id == selectedWorkspaceID })
+    }
+
+    func workspaceMemberCount(_ workspaceID: String) -> Int {
+        people.reduce(into: 0) { count, person in
+            if workspaceIDsByPerson[person.id]?.contains(workspaceID) == true {
+                count += 1
+            }
+        }
+    }
+
+    var availableChannelPlatforms: [String] {
+        ContactSuggestions.availablePlatforms(
+            configuredApps: [],
+            observedApps: Array(coreAppCounts.keys)
+        )
+    }
+
+    static func filterMapNodes(
+        _ nodes: [RelationshipNode],
+        workspaceID: String?,
+        activityFilter: IOSPeopleMapActivityFilter,
+        categoryFilter: String?,
+        query: String
+    ) -> [RelationshipNode] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return nodes.filter { node in
+            if node.excludedFromNetwork { return false }
+            if let workspaceID, !node.workspaceIDs.contains(workspaceID) { return false }
+            if let categoryFilter, node.category.caseInsensitiveCompare(categoryFilter) != .orderedSame {
+                return false
+            }
+            switch activityFilter {
+            case .all:
+                break
+            case .active:
+                if node.interactionCount == 0 && !node.isManualPlacement { return false }
+            case .goneQuiet:
+                if !node.isGoneQuiet { return false }
+            case .pinned:
+                if !node.pinned { return false }
+            case .needsFollowUp:
+                if node.openFollowUpCount == 0 { return false }
+            }
+            if !search.isEmpty {
+                let matchesName = node.displayName.lowercased().contains(search)
+                let matchesCategory = node.category.lowercased().contains(search)
+                let matchesApp = node.appCounts.keys.contains { $0.lowercased().contains(search) }
+                if !matchesName && !matchesCategory && !matchesApp { return false }
+            }
+            return true
+        }
+    }
+
+    var filteredMapNodes: [RelationshipNode] {
+        guard let snapshot = relationshipSnapshot else { return [] }
+        return Self.filterMapNodes(
+            snapshot.nodes,
+            workspaceID: selectedWorkspaceID,
+            activityFilter: mapActivityFilter,
+            categoryFilter: mapCategoryFilter,
+            query: peopleSearchText
+        )
+    }
+
+    func relationshipNode(for personID: String) -> RelationshipNode? {
+        relationshipSnapshot?.nodes.first(where: { $0.personID == personID })
+    }
+
+    func contactSuggestion(for entry: InboxEntry) -> ContactSuggestionMatch? {
+        ContactSuggestions.suggest(
+            for: entry,
+            people: people,
+            identitiesByPerson: identitiesByPerson
+        )
     }
 
     static func filterNotes(_ notes: [PersonalNote], query: String) -> [PersonalNote] {
@@ -601,6 +739,21 @@ final class AppViewModel: ObservableObject {
             followUps = try service.hybridFollowUps()
             people = try service.people()
             workspaces = try service.workspaces()
+            identitiesByPerson = try service.allIdentitiesByPerson()
+            let snapshot = try service.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
+            relationshipSnapshot = snapshot
+            var wsMap: [String: Set<String>] = [:]
+            for node in snapshot.nodes {
+                wsMap[node.personID] = Set(node.workspaceIDs)
+            }
+            workspaceIDsByPerson = wsMap
+            if let selectedWS = selectedWorkspaceID, !workspaces.contains(where: { $0.id == selectedWS }) {
+                selectedWorkspaceID = nil
+            }
+            if let selectedCategory = mapCategoryFilter,
+               !snapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
+                mapCategoryFilter = nil
+            }
             personalNotes = try service.personalNotes()
             noteFolders = try service.noteFolders()
             hideRules = try service.inboxFilters()
@@ -724,9 +877,61 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func createPerson(name: String, linking observationID: Int64? = nil) {
-        performAction(toast: "Saved \(name).") {
-            _ = try service.createPerson(name: name, linking: observationID)
+    func reloadRelationshipSnapshot() {
+        do {
+            let snapshot = try service.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
+            relationshipSnapshot = snapshot
+            if let selectedCategory = mapCategoryFilter,
+               !snapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
+                mapCategoryFilter = nil
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func createWorkspace(name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var createdID: String?
+        performAction(toast: "Created workspace “\(trimmed)”.") {
+            createdID = try service.createWorkspace(name: trimmed)
+        }
+        return createdID
+    }
+
+    func setWorkspaceMembership(personID: String, workspaceID: String, isMember: Bool) {
+        performAction {
+            try service.setWorkspaceMembership(person: personID, workspace: workspaceID, isMember: isMember)
+        }
+    }
+
+    func createPerson(
+        name: String,
+        linking observationID: Int64? = nil,
+        workspaces workspaceIDs: Set<String> = [],
+        identity: (platform: String, identifier: String)? = nil,
+        rememberMatch: Bool = false
+    ) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        performAction(toast: "Saved \(trimmed).") {
+            _ = try service.createPerson(
+                name: trimmed,
+                linking: observationID,
+                workspaces: workspaceIDs,
+                identity: identity,
+                rememberMatch: rememberMatch
+            )
+        }
+    }
+
+    func renamePerson(_ personID: String, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        performAction(toast: "Renamed to \(trimmed).") {
+            try service.renamePerson(personID, to: trimmed)
         }
     }
 
@@ -745,6 +950,67 @@ final class AppViewModel: ObservableObject {
     func link(_ observationID: Int64, to personID: String?) {
         performAction {
             try service.link(observationID, to: personID)
+        }
+    }
+
+    func link(_ observationID: Int64, to personID: String, rememberMatch: Bool) {
+        performAction(toast: rememberMatch ? "Linked and saved auto-match." : "Linked person.") {
+            try service.link(observationID, to: personID)
+            if rememberMatch {
+                try service.confirmPersonMatch(for: observationID, includeExisting: true)
+            }
+        }
+    }
+
+    func addIdentity(personID: String, platform: String, identifier: String, createMatchRule: Bool = false) {
+        performAction(toast: createMatchRule ? "Saved handle & auto-link." : "Saved handle.") {
+            try service.addIdentity(
+                person: personID,
+                platform: platform,
+                identifier: identifier,
+                createMatchRule: createMatchRule
+            )
+        }
+    }
+
+    func removeIdentity(_ identityID: String, personID: String) {
+        performAction(toast: "Removed handle.") {
+            try service.removeIdentity(identityID, person: personID)
+        }
+    }
+
+    func addPersonMatchRule(personID: String, app: String, title: String, includeExisting: Bool = false) {
+        performAction(toast: "Auto-link rule added.") {
+            try service.addPersonMatchRule(
+                person: personID,
+                app: app,
+                title: title,
+                includeExisting: includeExisting
+            )
+        }
+    }
+
+    func removePersonMatchRule(_ ruleID: String) {
+        performAction(toast: "Removed auto-link rule.") {
+            try service.removePersonMatchRule(ruleID)
+        }
+    }
+
+    func setRelationshipProfile(
+        for personID: String,
+        pinned: Bool,
+        manualRing: RelationshipRing?,
+        category: String,
+        excludedFromNetwork: Bool
+    ) {
+        performAction {
+            try service.setRelationshipProfile(
+                for: personID,
+                pinned: pinned,
+                manualRing: manualRing,
+                category: category,
+                excludedFromNetwork: excludedFromNetwork
+            )
         }
     }
 

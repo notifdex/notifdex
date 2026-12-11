@@ -62,6 +62,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             model.mode = .today
             model.app = nil
             model.person = nil
+            model.todayWorkspaceID = nil
             model.search = ""
         case .flagged:
             model.mode = .flagged

@@ -61,6 +61,8 @@ final class AppViewModel: ObservableObject {
 
     @Published var hybridItems: [HybridInboxItem] = []
     @Published var followUps: [HybridInboxItem] = []
+    @Published var allFollowUpsCount: Int = 0
+    @Published private(set) var todayFollowUpCountsByWorkspace: [String: Int] = [:]
     @Published var people: [PersonRecord] = []
     @Published var workspaces: [WorkspaceRecord] = []
     @Published var workspaceIDsByPerson: [String: Set<String>] = [:]
@@ -86,6 +88,13 @@ final class AppViewModel: ObservableObject {
         didSet { reloadInboxOnly() }
     }
     @Published var selectedWorkspaceID: String? = nil
+    @Published var selectedTodayWorkspaceID: String? = nil {
+        didSet {
+            if selectedTodayWorkspaceID != oldValue {
+                reloadTodayOnly()
+            }
+        }
+    }
     @Published var peopleDisplayMode: IOSPeopleDisplayMode = .list
     @Published var mapActivityWindow: RelationshipActivityWindow = .thirtyDays {
         didSet {
@@ -331,6 +340,15 @@ final class AppViewModel: ObservableObject {
     var activeWorkspace: WorkspaceRecord? {
         guard let selectedWorkspaceID else { return nil }
         return workspaces.first(where: { $0.id == selectedWorkspaceID })
+    }
+
+    var selectedTodayWorkspace: WorkspaceRecord? {
+        guard let selectedTodayWorkspaceID else { return nil }
+        return workspaces.first(where: { $0.id == selectedTodayWorkspaceID })
+    }
+
+    func todayFollowUpCount(for workspaceID: String) -> Int {
+        todayFollowUpCountsByWorkspace[workspaceID] ?? 0
     }
 
     func workspaceMemberCount(_ workspaceID: String) -> Int {
@@ -736,7 +754,6 @@ final class AppViewModel: ObservableObject {
             settings = try service.settings()
             stats = try service.stats()
             coreAppCounts = try service.coreAppCounts()
-            followUps = try service.hybridFollowUps()
             people = try service.people()
             workspaces = try service.workspaces()
             identitiesByPerson = try service.allIdentitiesByPerson()
@@ -749,6 +766,26 @@ final class AppViewModel: ObservableObject {
             workspaceIDsByPerson = wsMap
             if let selectedWS = selectedWorkspaceID, !workspaces.contains(where: { $0.id == selectedWS }) {
                 selectedWorkspaceID = nil
+            }
+            if let selectedTodayWS = selectedTodayWorkspaceID,
+               !workspaces.contains(where: { $0.id == selectedTodayWS }) {
+                selectedTodayWorkspaceID = nil
+            }
+            let allFollowUps = try service.hybridFollowUps(workspaceID: nil)
+            allFollowUpsCount = allFollowUps.count
+            var followUpCounts: [String: Int] = [:]
+            for item in allFollowUps {
+                guard let personID = item.primary.personID,
+                      let memberWorkspaces = wsMap[personID] else { continue }
+                for wsID in memberWorkspaces {
+                    followUpCounts[wsID, default: 0] += 1
+                }
+            }
+            todayFollowUpCountsByWorkspace = followUpCounts
+            if let activeTodayWS = selectedTodayWorkspaceID {
+                followUps = try service.hybridFollowUps(workspaceID: activeTodayWS)
+            } else {
+                followUps = allFollowUps
             }
             if let selectedCategory = mapCategoryFilter,
                !snapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
@@ -763,6 +800,15 @@ final class AppViewModel: ObservableObject {
             syncDevices = try service.syncDevices()
             reloadInboxOnly()
             dataRevision &+= 1
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func reloadTodayOnly() {
+        do {
+            followUps = try service.hybridFollowUps(workspaceID: selectedTodayWorkspaceID)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

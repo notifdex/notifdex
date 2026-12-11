@@ -1680,4 +1680,83 @@ final class NotifdexCaptureTests: XCTestCase {
         let syncedHiddenProfile = try macStore.relationshipProfile(for: hiddenPersonID)
         XCTAssertTrue(syncedHiddenProfile.excludedFromNetwork)
     }
+
+    // MARK: - Issue #281: Today Tab Workspace Filtering
+
+    @MainActor
+    func testIOSTodayWorkspaceFilteringCountsAndStaleWorkspaceReset() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let now = Date(timeIntervalSince1970: 1_766_000_000)
+
+        let workID = try service.createWorkspace(name: "Work")
+        let friendsID = try service.createWorkspace(name: "Friends")
+        let emptyID = try service.createWorkspace(name: "Empty")
+
+        func captureFollowUp(title: String, body: String, dueOffset: TimeInterval) throws -> Int64 {
+            let outcome = try service.ingest(IncomingNotificationPayload(
+                app: "Messages",
+                title: title,
+                body: body,
+                receivedAt: now.addingTimeInterval(dueOffset),
+                channel: .iosShortcuts
+            ))
+            guard case .captured(let record) = outcome else {
+                XCTFail("Expected alert \(body) to capture")
+                return -1
+            }
+            try service.scheduleFollowUp(record.id, dueAt: now.timeIntervalSince1970 + dueOffset)
+            return record.id
+        }
+
+        let workAlert = try captureFollowUp(title: "Alice", body: "Q4 roadmap", dueOffset: 100)
+        let friendsAlert = try captureFollowUp(title: "Bob", body: "Dinner plans", dueOffset: 200)
+        let sharedAlert = try captureFollowUp(title: "Alex", body: "Coffee chat", dueOffset: 300)
+        let unlinkedAlert = try captureFollowUp(title: "Delivery", body: "Package code", dueOffset: 400)
+
+        _ = try service.createPerson(name: "Alice", linking: workAlert, workspaces: [workID])
+        _ = try service.createPerson(name: "Bob", linking: friendsAlert, workspaces: [friendsID])
+        _ = try service.createPerson(name: "Alex", linking: sharedAlert, workspaces: [workID, friendsID])
+
+        // Shared NotifdexCore query via CaptureService
+        XCTAssertEqual(
+            try service.hybridFollowUps(workspaceID: nil).map(\.primary.id),
+            [workAlert, friendsAlert, sharedAlert, unlinkedAlert]
+        )
+        XCTAssertEqual(
+            try service.hybridFollowUps(workspaceID: workID).map(\.primary.id),
+            [workAlert, sharedAlert]
+        )
+        XCTAssertEqual(
+            try service.hybridFollowUps(workspaceID: friendsID).map(\.primary.id),
+            [friendsAlert, sharedAlert]
+        )
+        XCTAssertTrue(try service.hybridFollowUps(workspaceID: emptyID).isEmpty)
+
+        // AppViewModel Today workspace filtering, chip counts, and independent People workspace state
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        viewModel.selectedWorkspaceID = friendsID
+        XCTAssertEqual(viewModel.allFollowUpsCount, 4)
+        XCTAssertEqual(viewModel.todayFollowUpCount(for: workID), 2)
+        XCTAssertEqual(viewModel.todayFollowUpCount(for: friendsID), 2)
+        XCTAssertEqual(viewModel.todayFollowUpCount(for: emptyID), 0)
+        XCTAssertEqual(viewModel.followUps.map(\.primary.id), [workAlert, friendsAlert, sharedAlert, unlinkedAlert])
+
+        viewModel.selectedTodayWorkspaceID = workID
+        XCTAssertEqual(viewModel.followUps.map(\.primary.id), [workAlert, sharedAlert])
+        XCTAssertEqual(viewModel.selectedWorkspaceID, friendsID)
+
+        viewModel.selectedTodayWorkspaceID = emptyID
+        XCTAssertTrue(viewModel.followUps.isEmpty)
+
+        // 1-tap reset back to All Workspaces restores all follow-ups
+        viewModel.selectedTodayWorkspaceID = nil
+        XCTAssertEqual(viewModel.followUps.map(\.primary.id), [workAlert, friendsAlert, sharedAlert, unlinkedAlert])
+
+        // Stale workspace ID resets gracefully to nil on reload
+        viewModel.selectedTodayWorkspaceID = "deleted-workspace-id"
+        viewModel.reload()
+        XCTAssertNil(viewModel.selectedTodayWorkspaceID)
+        XCTAssertEqual(viewModel.followUps.map(\.primary.id), [workAlert, friendsAlert, sharedAlert, unlinkedAlert])
+    }
 }

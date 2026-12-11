@@ -156,6 +156,7 @@ final class WorkflowModel: ObservableObject {
     @Published var captureOrder: InboxQuery.Order = .newestFirst
     @Published var person: String?
     @Published var workspaceID: String?
+    @Published var todayWorkspaceID: String?
     @Published var showingNewWorkspace = false
     @Published var workspaceName = ""
     @Published var selectedIDs: Set<Int64> = []
@@ -303,7 +304,7 @@ final class WorkflowModel: ObservableObject {
         case .today:
             return InboxSelectionState.markAllReadButtonTitle(
                 unreadCount: scopedUnreadCount,
-                app: "Today",
+                app: activeTodayWorkspaceName.map { "Today · \($0)" } ?? "Today",
                 search: ""
             )
         case .people:
@@ -328,11 +329,21 @@ final class WorkflowModel: ObservableObject {
         }
     }
 
+    var activeTodayWorkspaceName: String? {
+        guard let todayWorkspaceID else { return nil }
+        return workspaces.first(where: { $0.id == todayWorkspaceID })?.name
+    }
+
     var query: InboxQuery {
-        InboxQuery(scope: scope, search: search, limit: limit + 1,
-                   readFilter: mode.hasTriageControls ? readFilter : .all,
-                   order: mode.hasTriageControls ? captureOrder : .newestFirst,
-                   workspaceID: mode == .people ? workspaceID : nil)
+        let activeWorkspaceID: String? = switch mode {
+        case .people: workspaceID
+        case .today: todayWorkspaceID
+        default: nil
+        }
+        return InboxQuery(scope: scope, search: search, limit: limit + 1,
+                          readFilter: mode.hasTriageControls ? readFilter : .all,
+                          order: mode.hasTriageControls ? captureOrder : .newestFirst,
+                          workspaceID: activeWorkspaceID)
     }
 
     private var isCurrentQuery: Bool {
@@ -537,6 +548,22 @@ final class WorkflowModel: ObservableObject {
                 self.workspaces = value.10.options
                 self.workspacePeople = value.10.people
                 self.personWorkspaceIDs = value.10.memberships
+                if let activeTodayWS = self.todayWorkspaceID,
+                   !self.workspaces.contains(where: { $0.id == activeTodayWS }) {
+                    self.todayWorkspaceID = nil
+                    if mode == .today {
+                        self.load(query: self.query)
+                        return
+                    }
+                }
+                if let activePeopleWS = self.workspaceID,
+                   !self.workspaces.contains(where: { $0.id == activePeopleWS }) {
+                    self.workspaceID = nil
+                    if isPeople {
+                        self.load(query: self.query)
+                        return
+                    }
+                }
                 self.allIdentities = value.11.allIdentities
                 self.inlineMatchPreview = value.11.inlineMatch
                 if let snapshot = value.11.snapshot {

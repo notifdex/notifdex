@@ -270,4 +270,66 @@ final class PeopleWorkspaceTests: XCTestCase {
         XCTAssertEqual(try reopened.inbox(InboxQuery(scope: .person(person), workspaceID: personal)).map(\.id), [alertID])
         XCTAssertEqual(try reopened.workspaceIDs(for: person), [personal, boardy])
     }
+
+    func testFollowUpsWorkspaceFilteringAcrossSingleMultiAndUnlinkedAlerts() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let run = try store.startRun(at: 100)
+
+        func captureFollowUp(tag: String, sender: String, dueAt: Double) throws -> Int64 {
+            try store.record(
+                Observation(
+                    sourceID: "phone",
+                    sourceEventID: tag,
+                    capturedAt: 101,
+                    description: "Messages, \(sender), \(tag), from iPhone",
+                    title: sender,
+                    body: tag
+                ),
+                runID: run
+            )
+            let id = try XCTUnwrap(store.inbox(InboxQuery(search: tag)).first?.id)
+            try store.schedule(id, dueAt: dueAt)
+            return id
+        }
+
+        let work = try store.createWorkspace(name: "Work")
+        let friends = try store.createWorkspace(name: "Friends")
+        let empty = try store.createWorkspace(name: "Empty")
+
+        let workAlert = try captureFollowUp(tag: "work-followup", sender: "Alice", dueAt: 1000)
+        let friendsAlert = try captureFollowUp(tag: "friends-followup", sender: "Bob", dueAt: 2000)
+        let sharedAlert = try captureFollowUp(tag: "shared-followup", sender: "Alex", dueAt: 3000)
+        let unlinkedAlert = try captureFollowUp(tag: "unlinked-followup", sender: "Unknown", dueAt: 4000)
+        let doneAlert = try captureFollowUp(tag: "done-followup", sender: "Alice", dueAt: 500)
+        try store.complete(doneAlert)
+
+        let alice = try store.createPerson(name: "Alice", linking: workAlert, workspaces: [work])
+        try store.link(doneAlert, to: alice)
+        _ = try store.createPerson(name: "Bob", linking: friendsAlert, workspaces: [friends])
+        _ = try store.createPerson(name: "Alex", linking: sharedAlert, workspaces: [work, friends])
+
+        // All Workspaces (nil) returns every open follow-up including unlinked, ordered by due_at.
+        let allQuery = InboxQuery(scope: .followUps, workspaceID: nil)
+        XCTAssertEqual(try store.inbox(allQuery).map(\.id), [workAlert, friendsAlert, sharedAlert, unlinkedAlert])
+        XCTAssertEqual(try store.collapsedInbox(allQuery).map(\.primary.id), [workAlert, friendsAlert, sharedAlert, unlinkedAlert])
+
+        // Specific workspace returns single- and multi-workspace linked follow-ups, excluding unlinked & completed.
+        let workQuery = InboxQuery(scope: .followUps, workspaceID: work)
+        XCTAssertEqual(try store.inbox(workQuery).map(\.id), [workAlert, sharedAlert])
+        XCTAssertEqual(try store.collapsedInbox(workQuery).map(\.primary.id), [workAlert, sharedAlert])
+        XCTAssertEqual(try store.countUnread(matching: workQuery), 2)
+
+        let friendsQuery = InboxQuery(scope: .followUps, workspaceID: friends)
+        XCTAssertEqual(try store.inbox(friendsQuery).map(\.id), [friendsAlert, sharedAlert])
+        XCTAssertEqual(try store.collapsedInbox(friendsQuery).map(\.primary.id), [friendsAlert, sharedAlert])
+
+        // Workspace with no follow-ups returns empty.
+        let emptyQuery = InboxQuery(scope: .followUps, workspaceID: empty)
+        XCTAssertTrue(try store.inbox(emptyQuery).isEmpty)
+        XCTAssertTrue(try store.collapsedInbox(emptyQuery).isEmpty)
+
+        // Composes with search.
+        let searchInWork = InboxQuery(scope: .followUps, search: "Alex", workspaceID: work)
+        XCTAssertEqual(try store.collapsedInbox(searchInWork).map(\.primary.id), [sharedAlert])
+    }
 }

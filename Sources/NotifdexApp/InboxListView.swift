@@ -53,6 +53,20 @@ extension WorkflowView {
                 }
                 .fixedSize()
             }
+            if model.mode == .today && !model.workspaces.isEmpty {
+                Picker("Workspace", selection: $model.todayWorkspaceID) {
+                    Text("All Workspaces").tag(nil as String?)
+                    ForEach(model.workspaces) { workspace in
+                        Text(workspace.name).tag(Optional(workspace.id))
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 165)
+                .help("Filter Today follow-ups by workspace")
+                .onChange(of: model.todayWorkspaceID) { _, _ in
+                    model.selected = nil
+                }
+            }
             if model.mode == .people {
                 let activePerson = model.visiblePeople.first(where: { $0.id == model.person })
                 Picker("People view", selection: $model.peopleDisplayMode) {
@@ -195,8 +209,19 @@ extension WorkflowView {
         .notifdexSurface(.inboxList)
         .overlay {
             if rows.isEmpty {
-                Text(ready ? "No matching alerts" : "Opening inbox…").foregroundStyle(.secondary)
-                    .allowsHitTesting(false)
+                if ready, model.mode == .today, let workspaceName = model.activeTodayWorkspaceName {
+                    VStack(spacing: 8) {
+                        Text("No open follow-ups in \(workspaceName)")
+                            .foregroundStyle(.secondary)
+                        Button("Show All Workspaces") {
+                            model.todayWorkspaceID = nil
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    }
+                } else {
+                    Text(ready ? "No matching alerts" : "Opening inbox…").foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
+                }
             }
         }
     }

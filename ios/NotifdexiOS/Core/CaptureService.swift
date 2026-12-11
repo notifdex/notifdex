@@ -211,8 +211,10 @@ public final class CaptureService: @unchecked Sendable {
         return try coreStore.collapsedInbox(query)
     }
 
-    public func hybridFollowUps() throws -> [HybridInboxItem] {
-        try coreStore.collapsedInbox(InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst))
+    public func hybridFollowUps(workspaceID: String? = nil) throws -> [HybridInboxItem] {
+        try coreStore.collapsedInbox(
+            InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: workspaceID)
+        )
     }
 
     public func followUps() throws -> [InboxEntry] {

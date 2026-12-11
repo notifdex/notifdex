@@ -369,9 +369,9 @@ struct InboxView: View {
     }
 }
 
-private struct FilterChip: View {
+struct FilterChip: View {
     let title: String
-    let count: Int
+    let count: Int?
     let color: Color
     let isSelected: Bool
     let action: () -> Void
@@ -384,9 +384,11 @@ private struct FilterChip: View {
                     .frame(width: 7, height: 7)
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                Text("\(count)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
+                if let count {
+                    Text("\(count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -512,7 +514,8 @@ struct HybridNotificationDetailSheet: View {
     @ObservedObject var viewModel: AppViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var showingNewPerson = false
-    @State private var newPersonName = ""
+    @State private var showingLinkExisting = false
+    @State private var showingLinkedWorkspaces = false
     @State private var confirmingDeleteAlert = false
     @State private var followUpDate: Date
     @State private var followUpJustScheduled = false
@@ -723,30 +726,56 @@ struct HybridNotificationDetailSheet: View {
                 }
 
                 Section("Person") {
-                    if !entry.personName.isEmpty {
-                        LabeledContent("Linked To", value: entry.personName)
+                    if let personID = entry.personID, !entry.personName.isEmpty {
+                        let assignedWorkspaces = viewModel.workspaces.filter {
+                            (viewModel.workspaceIDsByPerson[personID] ?? []).contains($0.id)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            LabeledContent("Linked To", value: entry.personName)
+                            if !assignedWorkspaces.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 6) {
+                                        ForEach(assignedWorkspaces) { ws in
+                                            Label(ws.name, systemImage: "square.stack.fill")
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.14)))
+                                                .foregroundStyle(NotifdexTheme.prussian)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Button {
+                            showingLinkedWorkspaces = true
+                        } label: {
+                            Label("Edit Workspaces…", systemImage: "square.stack.badge.plus")
+                        }
+
                         Button(role: .destructive) {
                             viewModel.link(entry.id, to: nil)
                         } label: {
                             Label("Unlink Person", systemImage: "person.badge.minus")
                         }
                     } else {
+                        if let suggestion = viewModel.contactSuggestion(for: entry) {
+                            contactSuggestionBanner(suggestion)
+                        }
+
                         if !viewModel.people.isEmpty {
-                            Menu {
-                                ForEach(viewModel.people) { person in
-                                    Button(person.name) {
-                                        viewModel.link(entry.id, to: person.id)
-                                    }
-                                }
+                            Button {
+                                showingLinkExisting = true
                             } label: {
-                                Label("Link to Existing Person", systemImage: "person.crop.circle.badge.plus")
+                                Label("Add to Existing Person…", systemImage: "person.crop.circle.badge.plus")
                             }
                         }
+
                         Button {
-                            newPersonName = entry.title
                             showingNewPerson = true
                         } label: {
-                            Label("Create & Link Person", systemImage: "person.badge.plus")
+                            Label("New Person…", systemImage: "person.badge.plus")
                         }
                     }
                 }
@@ -772,12 +801,24 @@ struct HybridNotificationDetailSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .alert("Create Person", isPresented: $showingNewPerson) {
-                TextField("Display Name", text: $newPersonName)
-                Button("Create & Link") {
-                    viewModel.createPerson(name: newPersonName, linking: entry.id)
+            .sheet(isPresented: $showingNewPerson) {
+                NewPersonSheet(
+                    viewModel: viewModel,
+                    linkingEntry: entry,
+                    initialWorkspaceIDs: []
+                )
+            }
+            .sheet(isPresented: $showingLinkExisting) {
+                LinkExistingPersonSheet(entry: entry, viewModel: viewModel)
+            }
+            .sheet(isPresented: $showingLinkedWorkspaces) {
+                if let personID = entry.personID {
+                    PersonWorkspacesSheet(
+                        personID: personID,
+                        personName: entry.personName,
+                        viewModel: viewModel
+                    )
                 }
-                Button("Cancel", role: .cancel) {}
             }
             .confirmationDialog(
                 "Delete alert permanently?",
@@ -794,6 +835,160 @@ struct HybridNotificationDetailSheet: View {
             }
             .onDisappear {
                 followUpFeedbackTask?.cancel()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func contactSuggestionBanner(_ match: ContactSuggestionMatch) -> some View {
+        switch match {
+        case .single(let suggestion):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(NotifdexTheme.prussian)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Suggested Match: \(suggestion.person.name)")
+                            .font(.subheadline.weight(.semibold))
+                        Text(suggestionReasonLabel(suggestion.reason))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        viewModel.link(entry.id, to: suggestion.person.id, rememberMatch: true)
+                    } label: {
+                        Label("Link & Remember", systemImage: "bolt.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(NotifdexTheme.prussian)
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        viewModel.link(entry.id, to: suggestion.person.id, rememberMatch: false)
+                    } label: {
+                        Text("Link Once")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.vertical, 4)
+
+        case .ambiguous(let candidates):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.2.fill")
+                        .foregroundStyle(NotifdexTheme.sienna)
+                    Text("Multiple Possible Matches")
+                        .font(.subheadline.weight(.semibold))
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(candidates) { person in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                viewModel.link(entry.id, to: person.id, rememberMatch: false)
+                            } label: {
+                                Label(person.name, systemImage: "person.crop.circle.badge.plus")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func suggestionReasonLabel(_ reason: PersonSuggestionReason) -> String {
+        switch reason {
+        case .savedHandle(let platform):
+            return "Matches saved \(platform) handle"
+        case .displayName:
+            return "Matches display name"
+        }
+    }
+}
+
+private struct LinkExistingPersonSheet: View {
+    let entry: InboxEntry
+    @ObservedObject var viewModel: AppViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
+    @State private var rememberMatch = true
+
+    private var filteredPeople: [PersonRecord] {
+        AppViewModel.filterPeople(viewModel.people, query: searchText)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section {
+                        Toggle("Remember this match", isOn: $rememberMatch)
+                    } footer: {
+                        Text("Automatically link future \(entry.app) alerts with title “\(entry.title)” to the person you choose.")
+                    }
+                }
+
+                Section("People") {
+                    if filteredPeople.isEmpty {
+                        Text("No matching people.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(filteredPeople) { person in
+                            let wsIDs = viewModel.workspaceIDsByPerson[person.id] ?? []
+                            let assigned = viewModel.workspaces.filter { wsIDs.contains($0.id) }
+                            Button {
+                                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                                viewModel.link(
+                                    entry.id,
+                                    to: person.id,
+                                    rememberMatch: rememberMatch && !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                )
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(NotifdexTheme.prussian.opacity(0.16))
+                                        .frame(width: 30, height: 30)
+                                        .overlay(
+                                            Text(ContactSuggestions.initials(for: person.name))
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(NotifdexTheme.prussian)
+                                        )
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(person.name)
+                                            .font(.body.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        if !assigned.isEmpty {
+                                            Text(assigned.map(\.name).joined(separator: " · "))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Link to Person")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, prompt: "Search people")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
             }
         }
     }

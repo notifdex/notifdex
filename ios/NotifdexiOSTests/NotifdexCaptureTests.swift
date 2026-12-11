@@ -1522,4 +1522,162 @@ final class NotifdexCaptureTests: XCTestCase {
         try service.link(record.id, to: personID)
         XCTAssertEqual(try version(), v0 + 8)
     }
+
+    // MARK: - Issue #278: Workspaces, People Map & Streamlined People Workflow
+
+    @MainActor
+    func testIOSWorkspacesCRUDFilteringAndSearchComposition() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        let workID = try service.createWorkspace(name: "Work")
+        let friendsID = try service.createWorkspace(name: "Friends")
+
+        let aliceID = try service.createPerson(name: "Alice Chen", workspaces: [workID])
+        let bobID = try service.createPerson(name: "Bob Rivera", workspaces: [friendsID])
+        let alexID = try service.createPerson(name: "Alex Park", workspaces: [workID, friendsID])
+
+        XCTAssertEqual(try service.workspaces().count, 2)
+        XCTAssertEqual(Set(try service.people(in: workID).map(\.id)), [aliceID, alexID])
+        XCTAssertEqual(Set(try service.people(in: friendsID).map(\.id)), [bobID, alexID])
+
+        // Toggle workspace membership
+        try service.setWorkspaceMembership(person: bobID, workspace: workID, isMember: true)
+        XCTAssertTrue(try service.workspaceIDs(for: bobID).contains(workID))
+        try service.setWorkspaceMembership(person: bobID, workspace: workID, isMember: false)
+        XCTAssertFalse(try service.workspaceIDs(for: bobID).contains(workID))
+
+        // Compose workspace filter + search query via AppViewModel.filterPeople
+        let allPeople = try service.people()
+        let wsMap: [String: Set<String>] = [
+            aliceID: [workID],
+            bobID: [friendsID],
+            alexID: [workID, friendsID],
+        ]
+
+        let workSearch = AppViewModel.filterPeople(allPeople, workspaceID: workID, workspaceIDsByPerson: wsMap, query: "al")
+        XCTAssertEqual(Set(workSearch.map(\.id)), [aliceID, alexID])
+
+        let friendsSearch = AppViewModel.filterPeople(allPeople, workspaceID: friendsID, workspaceIDsByPerson: wsMap, query: "al")
+        XCTAssertEqual(friendsSearch.map(\.id), [alexID])
+
+        // 1-tap reset back to All People (workspaceID == nil) restores all matches
+        let allSearch = AppViewModel.filterPeople(allPeople, workspaceID: nil, workspaceIDsByPerson: wsMap, query: "al")
+        XCTAssertEqual(Set(allSearch.map(\.id)), [aliceID, alexID])
+    }
+
+    @MainActor
+    func testIOSRelationshipSnapshotMapFilteringAndSyncConvergence() async throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let now = 1_765_000_000.0
+
+        let workID = try service.createWorkspace(name: "Work")
+        let friendsID = try service.createWorkspace(name: "Friends")
+
+        // Capture notifications and create people with handles + rememberMatch
+        _ = try service.enableOrAddApp(named: "X")
+        _ = try CaptureNotificationIntent.execute(
+            app: "X",
+            title: "@maya_dev",
+            subtitle: "",
+            body: "Shipped the build!",
+            receivedAt: Date(timeIntervalSince1970: now - 3600),
+            service: service
+        )
+        let firstEntry = try XCTUnwrap(try service.hybridInbox().first?.primary)
+        let mayaID = try service.createPerson(
+            name: "Maya Lin",
+            linking: firstEntry.id,
+            workspaces: [workID],
+            identity: (platform: "X", identifier: "@maya_dev"),
+            rememberMatch: true
+        )
+
+        // Rename person and add/verify channels
+        try service.renamePerson(mayaID, to: "Maya Lin-Chen")
+        XCTAssertEqual(try service.people().first(where: { $0.id == mayaID })?.name, "Maya Lin-Chen")
+
+        let channels = PersonChannels.groups(
+            identities: try service.identities(for: mayaID),
+            matchRules: try service.personMatchRules(for: mayaID)
+        )
+        XCTAssertEqual(channels.count, 1)
+        XCTAssertEqual(channels.first?.handles.first?.isAutoLinking, true)
+
+        // Second person: excluded from map
+        let hiddenPersonID = try service.createPerson(name: "Archived Vendor", workspaces: [friendsID])
+        try service.setRelationshipProfile(
+            for: mayaID,
+            pinned: true,
+            manualRing: .veryFrequent,
+            category: "Founder",
+            excludedFromNetwork: false
+        )
+        try service.setRelationshipProfile(
+            for: hiddenPersonID,
+            pinned: false,
+            manualRing: nil,
+            category: "",
+            excludedFromNetwork: true
+        )
+
+        // Verify relationship snapshot & map node filtering
+        let snapshot = try service.relationshipNetworkSnapshot(window: .thirtyDays, now: now, includeExcluded: true)
+        XCTAssertEqual(snapshot.nodes.count, 2)
+        XCTAssertEqual(snapshot.categories, ["Founder"])
+
+        let allVisible = AppViewModel.filterMapNodes(
+            snapshot.nodes,
+            workspaceID: nil,
+            activityFilter: .all,
+            categoryFilter: nil,
+            query: ""
+        )
+        XCTAssertEqual(allVisible.map(\.personID), [mayaID])
+
+        let pinnedInWork = AppViewModel.filterMapNodes(
+            snapshot.nodes,
+            workspaceID: workID,
+            activityFilter: .pinned,
+            categoryFilter: "Founder",
+            query: "maya"
+        )
+        XCTAssertEqual(pinnedInWork.map(\.personID), [mayaID])
+
+        let pinnedInFriends = AppViewModel.filterMapNodes(
+            snapshot.nodes,
+            workspaceID: friendsID,
+            activityFilter: .pinned,
+            categoryFilter: nil,
+            query: ""
+        )
+        XCTAssertTrue(pinnedInFriends.isEmpty)
+
+        // Verify CloudKit convergence of workspaces, memberships, relationship profiles, handles/rules, and renames to macOS
+        try service.enableAndPairLocalSync(displayName: "Test iPhone")
+        let transport = InMemorySyncTransport()
+        _ = try await service.runSync(using: transport)
+
+        let macDB = tempDir.appendingPathComponent("mac-parity-278.db")
+        let macStore = try CaptureStore(path: macDB.path)
+        try macStore.pairDevice(deviceID: "mac-278", displayName: "Test Mac", platform: .mac)
+        let macCoordinator = HybridSyncCoordinator(store: macStore, transport: transport)
+        _ = try await macCoordinator.syncNow(localDeviceID: "mac-278")
+
+        XCTAssertEqual(try macStore.workspaces().map(\.name).sorted(), ["Friends", "Work"])
+        XCTAssertEqual(try macStore.people().first(where: { $0.id == mayaID })?.name, "Maya Lin-Chen")
+        XCTAssertEqual(try macStore.workspaceIDs(for: mayaID), [workID])
+        XCTAssertEqual(try macStore.identities(for: mayaID).first?.identifier, "@maya_dev")
+        XCTAssertEqual(try macStore.personMatchRules(for: mayaID).count, 1)
+
+        let syncedProfile = try macStore.relationshipProfile(for: mayaID)
+        XCTAssertTrue(syncedProfile.pinned)
+        XCTAssertEqual(syncedProfile.manualRing, .veryFrequent)
+        XCTAssertEqual(syncedProfile.category, "Founder")
+        XCTAssertFalse(syncedProfile.excludedFromNetwork)
+
+        let syncedHiddenProfile = try macStore.relationshipProfile(for: hiddenPersonID)
+        XCTAssertTrue(syncedHiddenProfile.excludedFromNetwork)
+    }
 }

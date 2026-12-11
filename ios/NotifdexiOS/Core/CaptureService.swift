@@ -311,16 +311,37 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    public func people() throws -> [PersonRecord] {
-        try coreStore.people()
+    public func people(in workspaceID: String? = nil) throws -> [PersonRecord] {
+        try coreStore.people(in: workspaceID)
     }
 
     @discardableResult
-    public func createPerson(name: String, linking observationID: Int64? = nil) throws -> String {
+    public func createPerson(
+        name: String,
+        linking observationID: Int64? = nil,
+        workspace: String? = nil,
+        workspaces: Set<String> = [],
+        identity: (platform: String, identifier: String)? = nil,
+        rememberMatch: Bool = false
+    ) throws -> String {
         try ingestQueue.sync {
-            let id = try coreStore.createPerson(name: name, linking: observationID)
+            let id = try coreStore.createPerson(
+                name: name,
+                linking: observationID,
+                workspace: workspace,
+                workspaces: workspaces,
+                identity: identity,
+                rememberMatch: rememberMatch
+            )
             notifyChanged()
             return id
+        }
+    }
+
+    public func renamePerson(_ id: String, to newName: String) throws {
+        try ingestQueue.sync {
+            try coreStore.renamePerson(id, to: newName)
+            notifyChanged()
         }
     }
 
@@ -347,6 +368,18 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func previewPersonMatch(for observationID: Int64) throws -> PersonMatchPreview {
+        try coreStore.previewPersonMatch(for: observationID)
+    }
+
+    public func confirmPersonMatch(for observationID: Int64, includeExisting: Bool = true) throws {
+        try ingestQueue.sync {
+            let preview = try coreStore.previewPersonMatch(for: observationID)
+            try coreStore.confirmPersonMatch(preview, includeExisting: includeExisting)
+            notifyChanged()
+        }
+    }
+
     public func hybridAlerts(for personID: String) throws -> [HybridInboxItem] {
         try coreStore.collapsedInbox(InboxQuery(scope: .person(personID), limit: 400))
     }
@@ -359,12 +392,119 @@ public final class CaptureService: @unchecked Sendable {
         try coreStore.workspaces()
     }
 
+    @discardableResult
+    public func createWorkspace(name: String) throws -> String {
+        try ingestQueue.sync {
+            let id = try coreStore.createWorkspace(name: name)
+            notifyChanged()
+            return id
+        }
+    }
+
     public func workspaceIDs(for personID: String) throws -> Set<String> {
         try coreStore.workspaceIDs(for: personID)
     }
 
+    public func setWorkspaceMembership(person personID: String, workspace workspaceID: String, isMember: Bool) throws {
+        try ingestQueue.sync {
+            try coreStore.setWorkspaceMembership(person: personID, workspace: workspaceID, isMember: isMember)
+            notifyChanged()
+        }
+    }
+
     public func identities(for personID: String) throws -> [PersonIdentity] {
         try coreStore.identities(for: personID)
+    }
+
+    public func allIdentitiesByPerson() throws -> [String: [PersonIdentity]] {
+        try coreStore.allIdentitiesByPerson()
+    }
+
+    public func addIdentity(
+        person personID: String,
+        platform: String,
+        identifier: String,
+        createMatchRule: Bool = false
+    ) throws {
+        try ingestQueue.sync {
+            try coreStore.addIdentity(
+                person: personID,
+                platform: platform,
+                identifier: identifier,
+                createMatchRule: createMatchRule
+            )
+            notifyChanged()
+        }
+    }
+
+    public func removeIdentity(_ identityID: String, person personID: String) throws {
+        try ingestQueue.sync {
+            try coreStore.removeIdentity(identityID, person: personID)
+            notifyChanged()
+        }
+    }
+
+    public func personMatchRules(for personID: String) throws -> [PersonMatchRule] {
+        try coreStore.personMatchRules(for: personID)
+    }
+
+    public func addPersonMatchRule(
+        person personID: String,
+        app: String,
+        title: String,
+        includeExisting: Bool = false
+    ) throws {
+        try ingestQueue.sync {
+            try coreStore.addPersonMatchRule(
+                person: personID,
+                app: app,
+                title: title,
+                includeExisting: includeExisting
+            )
+            notifyChanged()
+        }
+    }
+
+    public func removePersonMatchRule(_ ruleID: String) throws {
+        try ingestQueue.sync {
+            try coreStore.removePersonMatchRule(ruleID)
+            notifyChanged()
+        }
+    }
+
+    public func relationshipProfile(for personID: String) throws -> RelationshipProfile {
+        try coreStore.relationshipProfile(for: personID)
+    }
+
+    public func setRelationshipProfile(
+        for personID: String,
+        pinned: Bool,
+        manualRing: RelationshipRing?,
+        category: String,
+        excludedFromNetwork: Bool
+    ) throws {
+        try ingestQueue.sync {
+            try coreStore.setRelationshipProfile(
+                for: personID,
+                pinned: pinned,
+                manualRing: manualRing,
+                category: category,
+                excludedFromNetwork: excludedFromNetwork
+            )
+            notifyChanged()
+        }
+    }
+
+    public func relationshipNetworkSnapshot(
+        window: RelationshipActivityWindow = .thirtyDays,
+        now: Double = Date().timeIntervalSince1970,
+        includeExcluded: Bool = true
+    ) throws -> RelationshipNetworkSnapshot {
+        try coreStore.relationshipNetworkSnapshot(
+            window: window,
+            now: now,
+            includeExcluded: includeExcluded
+        )
     }
 
     public func personNotes(for personID: String) throws -> [PersonNote] {

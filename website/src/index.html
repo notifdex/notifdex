@@ -951,15 +951,207 @@
         <div class="section-intro">
           <h2>Notifications were built to interrupt you, not to help you remember.</h2>
           <p>
-            Most notification tools hit a wall: webhook apps can’t touch Messages or WhatsApp, and
-            unified inboxes ask for passwords to every account you own.
-          </p>
-          <p>
-            Notifdex works locally on the devices you already use—reading desktop and forwarded
-            iPhone banners on macOS, or capturing directly on iPhone and iPad through Apple
-            Shortcuts—with no APIs, no logins, and no subscription.
+            Notifdex captures alerts directly from the Apple devices you already use—no app APIs, no
+            account logins, and no Notifdex cloud server—then turns them into a local-first Inbox and
+            optional read-only context for your local AI agents.
           </p>
         </div>
+
+        <figure id="how-it-works-diagram" class="arch-diagram" aria-labelledby="arch-diagram-caption">
+          <figcaption id="arch-diagram-caption" class="arch-diagram-header">
+            <span class="arch-diagram-eyebrow">Architecture &middot; How it works</span>
+            <span class="arch-diagram-meta">4-stage local-first pipeline &middot; Zero credentials &middot; No Notifdex cloud</span>
+          </figcaption>
+
+          <div class="arch-pipeline">
+            <!-- Stage 1: Notification Sources -->
+            <article class="arch-stage arch-stage-sources">
+              <div class="arch-stage-head">
+                <span class="arch-step-num" aria-hidden="true">01</span>
+                <div>
+                  <h3 class="arch-stage-title">Notification Sources</h3>
+                  <p class="arch-stage-sub">Any app on iOS &amp; macOS</p>
+                </div>
+              </div>
+
+              <ul class="arch-app-chips" aria-label="Example source apps">
+                <li>Messages</li>
+                <li>Mail</li>
+                <li>WhatsApp</li>
+                <li>Slack</li>
+                <li>Discord</li>
+                <li>X</li>
+                <li>LinkedIn</li>
+                <li class="arch-chip-more">+ any app</li>
+              </ul>
+
+              <div class="arch-banner-box">
+                <div class="arch-banner-label">Standard OS banner</div>
+                <div class="arch-banner-fields">
+                  <code>App</code>
+                  <span aria-hidden="true">&middot;</span>
+                  <code>Title</code>
+                  <span aria-hidden="true">&middot;</span>
+                  <code>Subtitle</code>
+                  <span aria-hidden="true">&middot;</span>
+                  <code>Body</code>
+                </div>
+              </div>
+            </article>
+
+            <!-- Connector 1 -> 2 -->
+            <div class="arch-connector" aria-hidden="true">
+              <svg class="arch-arrow-h" viewBox="0 0 28 24" width="28" height="24">
+                <line class="arch-flow-line" x1="2" y1="12" x2="21" y2="12" />
+                <polyline class="arch-arrow-head" points="16,7 22,12 16,17" />
+              </svg>
+              <svg class="arch-arrow-v" viewBox="0 0 24 28" width="24" height="28">
+                <line class="arch-flow-line" x1="12" y1="2" x2="12" y2="21" />
+                <polyline class="arch-arrow-head" points="7,16 12,22 17,16" />
+              </svg>
+            </div>
+
+            <!-- Stage 2: Apple Ecosystem Capture Layer -->
+            <article class="arch-stage arch-stage-capture">
+              <div class="arch-stage-head">
+                <span class="arch-step-num" aria-hidden="true">02</span>
+                <div>
+                  <h3 class="arch-stage-title">Apple Capture Layer</h3>
+                  <p class="arch-stage-sub">Zero credentials &middot; No app logins</p>
+                </div>
+              </div>
+
+              <ul class="arch-path-list">
+                <li class="arch-path-item">
+                  <div class="arch-path-title">macOS Native</div>
+                  <p class="arch-path-desc">Reads banners from macOS Notification Center (Accessibility + optional Silent Recovery).</p>
+                </li>
+                <li class="arch-path-item">
+                  <div class="arch-path-title">macOS + iPhone Mirroring</div>
+                  <p class="arch-path-desc">Captures iPhone-only app alerts forwarded to your Mac via Apple’s iPhone Mirroring.</p>
+                </li>
+                <li class="arch-path-item">
+                  <div class="arch-path-title">iOS (iOS 27+)</div>
+                  <p class="arch-path-desc">On-device capture via Apple Shortcuts Notification automations (<code>CaptureNotificationIntent</code>).</p>
+                </li>
+              </ul>
+            </article>
+
+            <!-- Connector 2 -> 3 (enters privacy boundary) -->
+            <div class="arch-connector arch-connector-entry" aria-hidden="true">
+              <svg class="arch-arrow-h" viewBox="0 0 28 24" width="28" height="24">
+                <line class="arch-flow-line" x1="2" y1="12" x2="21" y2="12" />
+                <polyline class="arch-arrow-head" points="16,7 22,12 16,17" />
+              </svg>
+              <svg class="arch-arrow-v" viewBox="0 0 24 28" width="24" height="28">
+                <line class="arch-flow-line" x1="12" y1="2" x2="12" y2="21" />
+                <polyline class="arch-arrow-head" points="7,16 12,22 17,16" />
+              </svg>
+            </div>
+
+            <!-- Privacy Boundary framing Stages 3 & 4 -->
+            <div class="arch-privacy-boundary">
+              <div class="arch-boundary-bar">
+                <span class="arch-boundary-label">
+                  <svg class="arch-lock-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                    <rect x="3.2" y="7.2" width="9.6" height="6.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35" />
+                    <path fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" d="M5.4 7.2V5.3a2.6 2.6 0 0 1 5.2 0v1.9" />
+                  </svg>
+                  <span>On Your Devices &middot; Local-First Boundary</span>
+                </span>
+                <span class="arch-boundary-note">No Notifdex servers in the loop</span>
+              </div>
+
+              <div class="arch-boundary-inner">
+                <!-- Stage 3: Notifdex Local-First Core -->
+                <article class="arch-stage arch-stage-core">
+                  <div class="arch-stage-head">
+                    <span class="arch-step-num" aria-hidden="true">03</span>
+                    <div>
+                      <h3 class="arch-stage-title">Notifdex Core</h3>
+                      <p class="arch-stage-sub">Local processing &amp; storage</p>
+                    </div>
+                  </div>
+
+                  <ul class="arch-core-list">
+                    <li><strong>Normalize</strong> banner fields &amp; provenance</li>
+                    <li><strong>Deduplicate</strong> cross-device Mac + iPhone alerts</li>
+                    <li><strong>Hide Rules</strong> filter noise locally (never synced)</li>
+                  </ul>
+
+                  <div class="arch-store-pill">
+                    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                      <ellipse cx="8" cy="4" rx="5.2" ry="2" fill="none" stroke="currentColor" stroke-width="1.25" />
+                      <path fill="none" stroke="currentColor" stroke-width="1.25" d="M2.8 4v8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V4" />
+                      <path fill="none" stroke="currentColor" stroke-width="1.1" d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2" />
+                    </svg>
+                    <span>Writes directly to local <code>SQLite</code></span>
+                  </div>
+                </article>
+
+                <!-- Connector 3 -> 4 (Fork) -->
+                <div class="arch-connector arch-connector-fork" aria-hidden="true">
+                  <svg class="arch-fork-h" viewBox="0 0 34 140" width="34" height="140" preserveAspectRatio="none">
+                    <path class="arch-flow-line" d="M2,70 C15,70 15,34 27,34" />
+                    <path class="arch-flow-line" d="M2,70 C15,70 15,106 27,106" />
+                    <polyline class="arch-arrow-head" points="22,29 28,34 22,39" />
+                    <polyline class="arch-arrow-head" points="22,101 28,106 22,111" />
+                  </svg>
+                  <svg class="arch-arrow-v" viewBox="0 0 24 28" width="24" height="28">
+                    <line class="arch-flow-line" x1="12" y1="2" x2="12" y2="21" />
+                    <polyline class="arch-arrow-head" points="7,16 12,22 17,16" />
+                  </svg>
+                </div>
+
+                <!-- Stage 4: Two Destinations (Fork) -->
+                <div class="arch-stage-destinations">
+                  <div class="arch-dest-heading">
+                    <span class="arch-step-num" aria-hidden="true">04</span>
+                    <h3 class="arch-stage-title">Two Destinations</h3>
+                  </div>
+
+                  <div class="arch-dest-stack">
+                    <article class="arch-dest-card arch-dest-inbox">
+                      <h4 class="arch-dest-title">Synced Inbox &amp; Relationship Notebook</h4>
+                      <p class="arch-dest-desc">
+                        Searchable Inbox, People, Today follow-ups, and Notes across Mac, iPhone, and iPad.
+                      </p>
+                      <div class="arch-dest-badge">
+                        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                          <path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M4.5 12h7.2a2.6 2.6 0 0 0 .3-5.2A3.6 3.6 0 0 0 5 5.8a2.7 2.7 0 0 0-.5 6.2Z" />
+                        </svg>
+                        <span>Optional private iCloud (CloudKit) sync</span>
+                      </div>
+                    </article>
+
+                    <article class="arch-dest-card arch-dest-mcp">
+                      <h4 class="arch-dest-title">Local AI Agent Context</h4>
+                      <p class="arch-dest-desc">
+                        Opt-in, read-only, policy-scoped context (app &amp; workspace allowlists) for OpenClaw, Hermes Agent, MLX-Serve, Claude Code, Codex, and more.
+                      </p>
+                      <div class="arch-dest-badge">
+                        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                          <rect x="2" y="3" width="12" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.25" />
+                          <polyline fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" points="5,6.5 7.4,8.2 5,9.9" />
+                          <line x1="8.6" y1="9.9" x2="11.2" y2="9.9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+                        </svg>
+                        <span><code>notifdex-mcp</code> / CLI &middot; local <code>stdio</code></span>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="arch-diagram-footer">
+            <div class="arch-oss-callout">
+              <span class="arch-oss-pill">100% Open Source &amp; Free</span>
+              <span class="arch-oss-copy">Free to use on Mac, iPhone, and iPad—no subscriptions, no paywalls, and fully inspectable source code.</span>
+            </div>
+            <a class="action-link arch-oss-link" href="https://github.com/notifdex/notifdex" rel="noopener">View source on GitHub &rarr;</a>
+          </div>
+        </figure>
 
         <div class="index-rows">
           <article class="index-row">

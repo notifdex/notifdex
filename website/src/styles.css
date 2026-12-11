@@ -2201,6 +2201,490 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 }
 
 /* --------------------------------------------------------------------------
+   How it works — 4-stage local-first architecture diagram (#287)
+   -------------------------------------------------------------------------- */
+.arch-diagram {
+  margin: 0 0 52px;
+  padding: 20px 22px 22px;
+  border-radius: var(--radius-window);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.7) inset,
+    0 12px 32px rgba(23, 23, 26, 0.045);
+}
+
+.arch-diagram-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.arch-diagram-eyebrow {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--cobalt);
+}
+
+.arch-diagram-meta {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.arch-pipeline {
+  display: grid;
+  grid-template-columns: minmax(0, 0.84fr) 24px minmax(0, 1.06fr) 24px minmax(0, 2.3fr);
+  align-items: stretch;
+  gap: 0;
+}
+
+.arch-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-strong);
+  min-width: 0;
+}
+
+.arch-stage-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.arch-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 6px;
+  background: rgba(27, 70, 190, 0.09);
+  border: 1px solid rgba(27, 70, 190, 0.22);
+  color: var(--cobalt);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.arch-stage-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: 0.98rem;
+  line-height: 1.24;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.arch-stage-sub {
+  margin: 2px 0 0;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--ink-muted);
+}
+
+/* Stage 1: Notification Sources */
+.arch-app-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.arch-app-chips li {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--hairline);
+  background: rgba(23, 23, 26, 0.035);
+  color: var(--ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.arch-app-chips li.arch-chip-more {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.arch-banner-box {
+  margin-top: auto;
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: rgba(23, 23, 26, 0.028);
+}
+
+.arch-banner-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-bottom: 5px;
+}
+
+.arch-banner-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.arch-banner-fields code {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* Stage 2: Apple Ecosystem Capture Layer */
+.arch-path-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.arch-path-item {
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: rgba(23, 23, 26, 0.024);
+  min-width: 0;
+}
+
+.arch-path-title {
+  font-size: 0.77rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.arch-path-desc {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+  overflow-wrap: break-word;
+}
+
+.arch-path-desc code,
+.arch-store-pill code,
+.arch-dest-badge code {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(27, 70, 190, 0.08);
+  color: var(--cobalt);
+  font-weight: 500;
+}
+
+/* Connectors & flow animation */
+.arch-connector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cobalt);
+}
+
+.arch-arrow-v {
+  display: none;
+}
+
+.arch-arrow-h,
+.arch-fork-h {
+  display: block;
+  overflow: visible;
+}
+
+.arch-fork-h {
+  width: 28px;
+  height: 152px;
+}
+
+.arch-flow-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 4 3;
+  opacity: 0.72;
+  animation: arch-flow-dash 1.8s linear infinite;
+}
+
+.arch-arrow-head {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+
+@keyframes arch-flow-dash {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+/* Privacy Boundary framing Stages 3 & 4 */
+.arch-privacy-boundary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-radius: 12px;
+  border: 1.5px dashed rgba(27, 70, 190, 0.34);
+  background: rgba(27, 70, 190, 0.032);
+  min-width: 0;
+}
+
+.arch-boundary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(27, 70, 190, 0.14);
+}
+
+.arch-boundary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--cobalt);
+}
+
+.arch-lock-icon {
+  flex-shrink: 0;
+}
+
+.arch-boundary-note {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.arch-boundary-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) 28px minmax(0, 1.32fr);
+  align-items: stretch;
+  gap: 0;
+  flex: 1;
+}
+
+/* Stage 3: Notifdex Core */
+.arch-stage-core {
+  background: var(--surface-strong);
+}
+
+.arch-core-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.arch-core-list li {
+  position: relative;
+  padding-left: 13px;
+  font-size: 0.74rem;
+  line-height: 1.44;
+  color: var(--ink-secondary);
+}
+
+.arch-core-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.55em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cobalt);
+  opacity: 0.75;
+}
+
+.arch-core-list strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.arch-store-pill {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(27, 70, 190, 0.22);
+  background: rgba(27, 70, 190, 0.06);
+  font-size: 0.73rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.arch-store-pill svg {
+  flex-shrink: 0;
+  color: var(--cobalt);
+}
+
+/* Stage 4: Two Destinations */
+.arch-stage-destinations {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.arch-dest-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.arch-dest-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.arch-dest-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-strong);
+  min-width: 0;
+  flex: 1;
+}
+
+.arch-dest-inbox {
+  border-left: 3px solid var(--cobalt);
+}
+
+.arch-dest-mcp {
+  border-left: 3px solid var(--persimmon);
+}
+
+.arch-dest-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: 0.92rem;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.arch-dest-desc {
+  margin: 0;
+  font-size: 0.73rem;
+  line-height: 1.46;
+  color: var(--ink-secondary);
+}
+
+.arch-dest-badge {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.71rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.arch-dest-badge svg {
+  flex-shrink: 0;
+  color: var(--cobalt);
+}
+
+.arch-dest-mcp .arch-dest-badge svg {
+  color: var(--persimmon);
+}
+
+.arch-diagram-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+
+.arch-oss-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.arch-oss-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(27, 70, 190, 0.28);
+  background: rgba(27, 70, 190, 0.08);
+  color: var(--cobalt);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.arch-oss-copy {
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.arch-oss-link {
+  font-size: 0.82rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
    Install section — unified macOS + iPhone/iPad platform cards
    -------------------------------------------------------------------------- */
 .install-intro {
@@ -3359,6 +3843,33 @@ html[data-theme="dark"] .platform-ios {
     gap: 10px;
     padding: 26px 0;
   }
+
+  .arch-diagram {
+    padding: 16px;
+    margin-bottom: 40px;
+  }
+
+  .arch-pipeline {
+    grid-template-columns: 1fr;
+  }
+
+  .arch-boundary-inner {
+    grid-template-columns: 1fr;
+  }
+
+  .arch-connector {
+    height: 28px;
+    width: 100%;
+  }
+
+  .arch-arrow-h,
+  .arch-fork-h {
+    display: none;
+  }
+
+  .arch-arrow-v {
+    display: block;
+  }
 }
 
 @media (max-width: 760px) {
@@ -3434,6 +3945,10 @@ html[data-theme="dark"] .platform-ios {
   .app-window,
   .swatch-dot {
     transition: none;
+  }
+  .arch-flow-line {
+    animation: none;
+    stroke-dasharray: none;
   }
 }
 
@@ -3724,4 +4239,85 @@ html[data-theme="dark"] .ios-seg-btn[aria-pressed="true"] {
 
 html[data-theme="dark"] .ios-home-indicator {
   background: rgba(255, 255, 255, 0.34);
+}
+
+html[data-theme="dark"] .arch-diagram {
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 16px 40px rgba(0, 0, 0, 0.38);
+}
+
+html[data-theme="dark"] .arch-diagram-eyebrow,
+html[data-theme="dark"] .arch-connector,
+html[data-theme="dark"] .arch-boundary-label,
+html[data-theme="dark"] .arch-store-pill svg,
+html[data-theme="dark"] .arch-dest-badge svg {
+  color: #82b6f6;
+}
+
+html[data-theme="dark"] .arch-dest-mcp .arch-dest-badge svg {
+  color: #eb856d;
+}
+
+html[data-theme="dark"] .arch-step-num {
+  background: rgba(112, 173, 245, 0.14);
+  border-color: rgba(112, 173, 245, 0.32);
+  color: #9dc8f2;
+}
+
+html[data-theme="dark"] .arch-stage,
+html[data-theme="dark"] .arch-dest-card {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="dark"] .arch-app-chips li,
+html[data-theme="dark"] .arch-banner-box,
+html[data-theme="dark"] .arch-path-item {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+html[data-theme="dark"] .arch-app-chips li.arch-chip-more {
+  background: transparent;
+}
+
+html[data-theme="dark"] .arch-path-desc code,
+html[data-theme="dark"] .arch-store-pill code,
+html[data-theme="dark"] .arch-dest-badge code {
+  background: rgba(112, 173, 245, 0.14);
+  color: #9dc8f2;
+}
+
+html[data-theme="dark"] .arch-privacy-boundary {
+  border-color: rgba(112, 173, 245, 0.34);
+  background: rgba(112, 173, 245, 0.055);
+}
+
+html[data-theme="dark"] .arch-boundary-bar {
+  border-bottom-color: rgba(112, 173, 245, 0.18);
+}
+
+html[data-theme="dark"] .arch-core-list li::before {
+  background: #82b6f6;
+}
+
+html[data-theme="dark"] .arch-store-pill {
+  border-color: rgba(112, 173, 245, 0.28);
+  background: rgba(112, 173, 245, 0.1);
+}
+
+html[data-theme="dark"] .arch-dest-inbox {
+  border-left-color: #6ea8f5;
+}
+
+html[data-theme="dark"] .arch-dest-mcp {
+  border-left-color: #eb856d;
+}
+
+html[data-theme="dark"] .arch-oss-pill {
+  border-color: rgba(112, 173, 245, 0.34);
+  background: rgba(112, 173, 245, 0.14);
+  color: #9dc8f2;
 }

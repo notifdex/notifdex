@@ -58,6 +58,10 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn('id="demo-ios-stage"', index_html)
         self.assertIn('data-preview-platform="ios"', index_html)
         self.assertNotIn('id="ios-walkthrough-video"', index_html)
+        self.assertIn('id="how-it-works-diagram"', index_html)
+        self.assertIn("arch-privacy-boundary", index_html)
+        self.assertIn("CaptureNotificationIntent", index_html)
+        self.assertIn("notifdex-mcp", index_html)
         self.assertIn('href="/privacy.html"', index_html)
         self.assertIn('href="mailto:support@notifdex.com"', index_html)
 

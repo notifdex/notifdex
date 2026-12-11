@@ -36,6 +36,7 @@
         <a href="#preview">Preview</a>
         <a href="#index">How it works</a>
         <a href="#install">Install</a>
+        <a href="/macos-setup">macOS Setup</a>
         <a href="/ios-setup">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/faq.html">FAQ</a>
@@ -1032,12 +1033,12 @@ open /Applications/Notifdex.app</code></pre>
             </div>
             <ol class="install-steps">
               <li><strong>First run:</strong> Grant Accessibility access from <strong>App Center</strong> and toggle on the apps you want under <strong>Apps</strong>.</li>
-              <li><strong>Forwarded iPhone alerts:</strong> Pair iPhone Mirroring (macOS 15+ &amp; iOS 18+), enable <strong>Allow notifications from iPhone</strong>, and keep <strong>Show Previews</strong> off Never.</li>
+              <li><strong>Optional upgrades:</strong> Enable <strong>Allow notifications from iPhone</strong> in System Settings, or grant optional <strong>Full Disk Access</strong> for silent background recovery.</li>
             </ol>
-            <div class="platform-card-subsection">
-              <h4>Update an existing Homebrew install</h4>
+            <details class="platform-card-details">
+              <summary>Update an existing Homebrew install</summary>
               <p class="platform-card-note">
-                Signed releases preserve your Accessibility permission across upgrades.
+                Signed releases preserve your Accessibility and optional Full Disk Access permissions across upgrades.
               </p>
               <div class="code-frame">
                 <div class="code-bar">
@@ -1047,11 +1048,13 @@ open /Applications/Notifdex.app</code></pre>
                 <pre><code id="update-command">brew update &amp;&amp; brew upgrade --cask notifdex
 open /Applications/Notifdex.app</code></pre>
               </div>
+            </details>
+            <div class="platform-card-actions">
+              <a class="action-primary" href="/macos-setup">Interactive macOS setup guide &rarr;</a>
+              <a class="action-secondary" href="https://github.com/notifdex/notifdex/releases/latest" rel="noopener">Direct download</a>
             </div>
-            <p class="platform-card-links inline-links">
-              <a href="https://github.com/notifdex/notifdex#run-the-menu-bar-app" rel="noopener">Full Mac install guide</a>
-              &middot;
-              <a href="https://github.com/notifdex/notifdex/releases/latest" rel="noopener">Direct download</a>
+            <p class="platform-card-footnote">
+              Signed &amp; notarized universal build. <a href="https://github.com/notifdex/notifdex#run-the-menu-bar-app" rel="noopener">Technical install docs</a>.
             </p>
           </div>
 
@@ -1065,6 +1068,14 @@ open /Applications/Notifdex.app</code></pre>
               Save incoming alerts directly on your iPhone or iPad—even when your Mac is asleep—and
               triage Inbox, Today, People, and Notes on the go.
             </p>
+            <div class="code-frame">
+              <div class="code-bar">
+                <span>1-tap Apple Shortcut (iOS 27+)</span>
+                <a class="action-subtle" href="https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666" rel="noopener">Add Shortcut</a>
+              </div>
+              <pre><code>Trigger: Notification → Capture Notification
+Maps App, Title, Subtitle &amp; Body locally</code></pre>
+            </div>
             <ol class="install-steps">
               <li><strong>Install</strong> Notifdex from the App Store.</li>
               <li><strong>Import</strong> our 1-tap Apple Shortcut and pick the apps you want to capture.</li>
@@ -1100,6 +1111,8 @@ open /Applications/Notifdex.app</code></pre>
         </div>
 
         <p class="install-utility-links inline-links">
+          <a href="/macos-setup">macOS setup guide</a>
+          &middot;
           <a href="/ios-setup">iOS 27 walkthrough</a>
           &middot;
           <a href="/updates.html">Changelog</a>
@@ -1123,6 +1136,7 @@ open /Applications/Notifdex.app</code></pre>
         <span>Notifdex &middot; Local memory for your Mac &amp; iPhone notifications</span>
       </div>
       <div class="footer-links">
+        <a href="/macos-setup">macOS Setup</a>
         <a href="/ios-setup">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/faq.html">FAQ</a>

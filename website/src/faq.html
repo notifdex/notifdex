@@ -26,6 +26,7 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="/">Home</a>
         <a href="/#install">Install</a>
+        <a href="/macos-setup">macOS Setup</a>
         <a href="/ios-setup">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/faq.html" aria-current="page">FAQ</a>
@@ -105,9 +106,13 @@
       <h2>What happens when my Mac is asleep, locked, or in Focus mode?</h2>
       <p>
         If your Mac is asleep or Focus suppresses a banner, macOS doesn’t display that alert while
-        it arrives. When your Mac wakes, <strong>Recovery</strong> can scan notifications still
-        sitting unread in Notification Center—and any time window where Notifdex wasn’t watching
-        is logged honestly as a coverage gap instead of pretending nothing was missed.
+        it arrives. When your Mac wakes, <strong>Settings &rarr; Recovery</strong> catches missed
+        notifications still sitting in Notification Center—either via
+        <strong>Visual Recovery</strong> (Accessibility only, scanning when your Mac is idle) or via
+        optional <strong>Silent Recovery</strong> (opt-in Full Disk Access, reading macOS’s retained
+        notification store silently in the background without opening Notification Center, including
+        rolled-up stacks). Any window where Notifdex wasn’t watching is logged honestly as a
+        coverage gap instead of pretending nothing was missed.
       </p>
       <p>
         Alerts you already read and cleared on your iPhone while your Mac was asleep won’t still
@@ -175,11 +180,20 @@
     </section>
 
     <section class="faq-item">
-      <h2>Why does Notifdex ask for Accessibility access, and where is my data stored?</h2>
+      <h2>Why does Notifdex ask for Accessibility access (and optional Full Disk Access), and where is my data stored?</h2>
       <p>
-        macOS doesn’t offer a public Notification Center history API, so Accessibility is the only
-        local way for a Mac app to read incoming notification banners without requiring your app
-        logins. Notifdex only reads alerts from the apps you turn on.
+        macOS doesn’t offer a public Notification Center history API, so <strong>Accessibility</strong>
+        (labeled <strong>Device Control and Data Access</strong> on macOS 27) is the only local way
+        for a Mac app to read incoming notification banners without requiring your app logins.
+        Notifdex only reads alerts from the apps you turn on.
+      </p>
+      <p>
+        <strong>Full Disk Access is strictly optional and off by default.</strong> If you opt in
+        under <strong>Settings &rarr; Recovery</strong>, Notifdex uses it solely for read-only
+        <strong>Silent Recovery</strong> of missed notifications from macOS’s local Notification
+        Center store (for your enabled apps only) so it never has to open Notification Center on
+        screen. It never reads Messages, Mail, or any other app’s message database. See the
+        <a href="/macos-setup">macOS setup guide</a> for step-by-step instructions.
       </p>
       <p>
         Everything is stored locally in one SQLite database at
@@ -187,7 +201,8 @@
         permissions (protected at rest by macOS FileVault). Nothing leaves your device unless you
         explicitly opt in to private Apple iCloud sync with the iOS companion. Signed Homebrew
         upgrades (<code>brew update &amp;&amp; brew upgrade --cask notifdex</code>) keep the same
-        signing identity so your Accessibility grant carries across updates.
+        signing identity so your Accessibility and optional Full Disk Access grants carry across
+        updates.
       </p>
     </section>
 
@@ -222,6 +237,7 @@
       </div>
       <div class="footer-links">
         <a href="/">Home</a>
+        <a href="/macos-setup">macOS Setup</a>
         <a href="/ios-setup">iOS Setup</a>
         <a href="/updates.html">Updates</a>
         <a href="/privacy.html">Privacy</a>

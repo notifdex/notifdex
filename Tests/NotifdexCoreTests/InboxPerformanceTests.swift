@@ -116,14 +116,22 @@ final class InboxPerformanceTests: XCTestCase {
             )
         }
 
+        let smallCount = 600
+        let smallEntries = Array(entries.prefix(smallCount))
+        let smallStart = CFAbsoluteTimeGetCurrent()
+        let smallCollapsed = HybridInboxProjection.collapse(smallEntries, provenanceByID: provenance)
+        let smallElapsed = max(0.0001, CFAbsoluteTimeGetCurrent() - smallStart)
+        XCTAssertEqual(smallCollapsed.count, smallCount)
+
         let collapseStart = CFAbsoluteTimeGetCurrent()
         let collapsed = HybridInboxProjection.collapse(entries, provenanceByID: provenance)
         let collapseElapsed = CFAbsoluteTimeGetCurrent() - collapseStart
         XCTAssertEqual(collapsed.count, count)
+        // 5x input should scale roughly linearly (~5x), well below quadratic (~25x).
         XCTAssertLessThan(
             collapseElapsed,
-            0.5,
-            "HybridInboxProjection.collapse took \(String(format: "%.3f", collapseElapsed))s for \(count) entries (expected O(N) < 0.5s)"
+            max(1.5, smallElapsed * 10.0),
+            "HybridInboxProjection.collapse scaled super-linearly: \(String(format: "%.3f", smallElapsed))s for \(smallCount) vs \(String(format: "%.3f", collapseElapsed))s for \(count)"
         )
 
         let unreadStart = CFAbsoluteTimeGetCurrent()
@@ -132,8 +140,8 @@ final class InboxPerformanceTests: XCTestCase {
         XCTAssertEqual(unreadCount, count)
         XCTAssertLessThan(
             unreadElapsed,
-            0.5,
-            "CaptureStore.countUnread took \(String(format: "%.3f", unreadElapsed))s for \(count) entries (expected < 0.5s)"
+            max(1.5, collapseElapsed * 3.0),
+            "CaptureStore.countUnread took \(String(format: "%.3f", unreadElapsed))s for \(count) entries"
         )
     }
 

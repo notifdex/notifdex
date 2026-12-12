@@ -133,6 +133,50 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         self.assertIn("Storage &amp; Cleanup", updates_html)
         self.assertIn("swipe-to-delete", updates_html)
 
+        # Consistency guards (#288): no stale iOS 18 / iOS 26 strings on landing/setup pages,
+        # no stale UI navigation paths, and OG/Twitter metadata across all public pages.
+        macos_setup_html = (src_dir / "macos-setup.html").read_text(encoding="utf-8")
+        for page_name, html in (
+            ("index.html", index_html),
+            ("macos-setup.html", macos_setup_html),
+            ("ios-setup.html", ios_setup_html),
+        ):
+            self.assertIsNone(
+                re.search(r"\b(?:iOS|iPadOS)\s*(?:18|26)\b", html, re.IGNORECASE),
+                f"{page_name} contains stale iOS 18 / iOS 26 reference (#288)",
+            )
+        for page_name, html in (
+            ("index.html", index_html),
+            ("macos-setup.html", macos_setup_html),
+            ("ios-setup.html", ios_setup_html),
+            ("faq.html", faq_html),
+            ("privacy.html", privacy_html),
+        ):
+            self.assertIsNone(
+                re.search(r"Recovery\s*(?:&rarr;|→)\s*iOS\s*(?:&amp;|&)\s*iCloud Sync", html, re.IGNORECASE),
+                f"{page_name} contains stale 'Recovery → iOS & iCloud Sync' path",
+            )
+            self.assertIsNone(
+                re.search(r"Setup\s*(?:&rarr;|→)\s*iCloud Sync", html, re.IGNORECASE),
+                f"{page_name} contains stale 'Setup → iCloud Sync' path",
+            )
+        for page_name, html in (
+            ("index.html", index_html),
+            ("macos-setup.html", macos_setup_html),
+            ("ios-setup.html", ios_setup_html),
+            ("updates.html", updates_html),
+            ("faq.html", faq_html),
+            ("privacy.html", privacy_html),
+        ):
+            self.assertIn('property="og:title"', html, f"{page_name} missing og:title")
+            self.assertIn('name="twitter:card"', html, f"{page_name} missing twitter:card")
+
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("Recovery → Local Agent Access", readme)
+        self.assertNotIn("relationship templates are planned", readme)
+        ios_readme = (ROOT / "ios" / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("Recovery → iOS & iCloud Sync", ios_readme)
+
     def test_opentofu_versions_lockfile_and_r2_backend_contract(self):
         version_pin = (INFRA / ".opentofu-version").read_text(encoding="utf-8").strip()
         self.assertRegex(version_pin, r"^\d+\.\d+\.\d+$")

@@ -1,8 +1,10 @@
 # Notifdex
 
-Notifdex is a local **notification index** for macOS. It indexes alerts that
-macOS exposes so you can find them later, connect them to people, and schedule
-follow-ups.
+Notifdex is a local-first **notification inbox and relationship notebook** for
+macOS, iPhone, and iPad. It captures notifications locally (via Accessibility on
+macOS and Apple Shortcuts on iOS 27 / iPadOS 27+) so you can search them later,
+connect them to people, keep notes, and schedule follow-ups—with optional
+private Apple iCloud sync.
 
 [Website](https://notifdex.com) · [Join Slack](https://notifdex.com/slack) · [X (@notifdex)](https://x.com/notifdex) · [GitHub Issues](https://github.com/notifdex/notifdex/issues)
 
@@ -16,19 +18,21 @@ still available as historical context.
 ## Current scope
 
 - **Inbox** groups and searches captured alerts. Save an alert or hide recurring noise.
-- **People** connects alerts across apps to a person, their handles or addresses, and your private notes.
+- **People** connects alerts across apps to a person, their handles or addresses, versioned relationship templates, and your private notes.
 - **Today** lists open follow-ups by due date. Complete or snooze them from the list.
-- A native menu bar app with App Center toggles and capture status.
+- **Notes** keeps personal folders alongside shared People notes.
+- A native macOS menu bar app and iOS 27+ companion app with opt-in private iCloud (CloudKit) sync.
 - A shared Accessibility collector and transactional SQLite storage, also usable from Terminal.
 - Explicit app allowlist, stable device/login source namespace, and banner revisions.
 - Durable capture runs and coverage gaps for startup, restart, sleep, scan failure,
   permission loss, and interrupted polling.
 - SQLite failure/replay tests, Swift unit tests, and finite TLA+ safety and progress models.
 
-The app is packaged locally with ad-hoc code signing. Capture is best effort:
-macOS may expose only some alerts and can redact previews. AI suggestions and
-relationship templates are planned. Automated recovery depends on the
-Notification Center controls available on your Mac.
+Signed, notarized universal macOS builds are distributed via Homebrew and GitHub
+Releases (local source builds default to ad-hoc code signing). Capture is best
+effort: macOS may expose only some alerts and can redact previews. Automated
+recovery depends on the Notification Center controls available on your Mac (or
+optional Full Disk Access for Silent Recovery).
 
 ## Run the menu bar app
 
@@ -58,7 +62,7 @@ and drag `Notifdex.app` into `/Applications`.)*
 
 Installing via Homebrew also places the strictly read-only **`notifdex`** CLI and **`notifdex-mcp`** stdio MCP server on your `PATH` (for **OpenClaw**, **Hermes Agent**, **Claude Code**, **Cursor**, and any MCP client):
 
-1. Open **Notifdex → App Center → Recovery → Local Agent Access** and toggle **Enable read-only local agent access** on (disabled by default; hidden alerts and Hide Rules are always excluded).
+1. Open **Notifdex → App Center → Settings → Agents** and toggle **Enable read-only local agent access** on (disabled by default; hidden alerts and Hide Rules are always excluded).
 2. Click **Copy MCP Config** and paste it into your agent's MCP configuration, or query directly via CLI:
    ```bash
    notifdex status --json
@@ -70,10 +74,12 @@ See [docs/agent-integrations.md](docs/agent-integrations.md) for app/workspace s
 
 ### First-time setup checklist
 
-1. **System requirements:** macOS 14+ for Mac alerts. For forwarded **iPhone** alerts,
-   you need **macOS 15 (Sequoia)+** on Apple Silicon/T2 and **iOS 18+** (same Apple
-   Account, Bluetooth/Wi-Fi on, iPhone Mirroring paired at least once; note Apple
-   restricts iPhone Mirroring in the EU).
+1. **System requirements:** macOS 14+ for Mac alerts. For **iPhone Mirroring**
+   forwarded alerts on your Mac, Apple requires **macOS 15 (Sequoia)+** on Apple
+   Silicon/T2 and **iOS 18+** (same Apple Account, Bluetooth/Wi-Fi on, iPhone
+   Mirroring paired at least once; note Apple restricts iPhone Mirroring in the
+   EU). For the standalone/paired **Notifdex iOS companion app**, **iOS 27 /
+   iPadOS 27+** is required (see [ios/README.md](ios/README.md)).
 2. **Enable iPhone alerts & previews (for iPhone notifications):**
    - In macOS **System Settings → Notifications**, turn on **Allow notifications from iPhone**
      and enable each individual iPhone app you want forwarded.
@@ -143,13 +149,14 @@ Existing capture preferences are preserved.
 Settings persist in `~/Library/Application Support/Notifdex/settings.json`.
 When the existing database has exactly one collector source, the app adopts that
 source namespace so replay can recognize prior CLI observations. Otherwise a new
-source UUID is persisted. The Recovery tab shows the source identity for inspection.
+source UUID is persisted. **Settings → Recovery** shows the source identity for inspection.
 
 In Inbox, choose **All**, **Unread**, or **Read**. Use **View** to group by app
 or change the date order. Flag an alert to find it again in **Flagged**.
 Open **People** to see linked alerts
-and **Today** to track follow-ups. The Recovery tab has **Recover now**, automatic
-recovery on launch, wake, or app selection changes, and launch at login.
+and **Today** to track follow-ups. **Settings → Recovery** has **Recover now**
+and automatic recovery on launch, wake, or app selection changes (**Settings →
+General** controls launch at login).
 Login-item registration failures are shown. Installing to `~/Applications` before
 enabling launch at login gives the helper a stable application path.
 
@@ -165,7 +172,7 @@ outside the navigation path. Unsupported controls are reported in recovery statu
 The app selectors operate on observed notification labels. They do not connect
 to social accounts. App-specific notification settings and iPhone forwarding
 still determine which alerts reach the Mac. Automatic recovery starts enabled;
-you can switch it off on the Recovery tab.
+you can switch it off under **Settings → Recovery**.
 
 See [the app acceptance checklist](docs/app-center.md) for the first device test.
 

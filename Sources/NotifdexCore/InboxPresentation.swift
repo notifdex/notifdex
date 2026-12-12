@@ -74,3 +74,66 @@ public struct InboxPresentation {
         }
     }
 }
+
+/// Pure scroll-suppression and hover-intent gate for list rows and section headers.
+///
+/// Safety invariants:
+/// - `isScrolling => !isHovered && pendingToken == nil` (fast scrolling never mounts row action menus).
+/// - Stale or cancelled timer tokens never activate hover.
+/// - Pointer exit clears `isHovered` and cancels any pending hover intent immediately.
+public struct InboxHoverGate: Equatable {
+    public static let hoverIntentDelaySeconds: Double = 0.10
+    public static let scrollSettleDelaySeconds: Double = 0.15
+
+    public private(set) var isScrolling: Bool
+    public private(set) var isHovered: Bool = false
+    public private(set) var pendingToken: UInt64? = nil
+    private var nextToken: UInt64 = 1
+
+    public init(isScrolling: Bool = false) {
+        self.isScrolling = isScrolling
+    }
+
+    /// Records pointer entry. Returns a scheduling token when hover intent should be timed,
+    /// or `nil` when scrolling suppresses hover or the row is already hovered.
+    @discardableResult
+    public mutating func pointerEntered() -> UInt64? {
+        pendingToken = nil
+        guard !isScrolling else {
+            isHovered = false
+            return nil
+        }
+        guard !isHovered else { return nil }
+        let token = nextToken
+        nextToken &+= 1
+        pendingToken = token
+        return token
+    }
+
+    /// Records pointer exit or row disappearance, clearing hover and any pending timer.
+    public mutating func pointerExited() {
+        pendingToken = nil
+        isHovered = false
+    }
+
+    /// Records the start of live scrolling, immediately suppressing hover and cancelling timers.
+    public mutating func scrollStarted() {
+        isScrolling = true
+        pendingToken = nil
+        isHovered = false
+    }
+
+    /// Records that scrolling and momentum settle have completed.
+    public mutating func scrollSettled() {
+        isScrolling = false
+    }
+
+    /// Fires a previously scheduled hover-intent token. Returns `true` iff hover activated.
+    @discardableResult
+    public mutating func hoverIntentFired(token: UInt64) -> Bool {
+        guard !isScrolling, pendingToken == token else { return false }
+        pendingToken = nil
+        isHovered = true
+        return true
+    }
+}

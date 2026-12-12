@@ -220,7 +220,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             if visible { model.load(query: model.query) }
         }
         .onChange(of: total) { _, _ in
-            if ready { model.load(query: model.query) }
+            if ready { model.load(query: model.query, reloadMetadata: false) }
         }
         .onChange(of: appModel.syncDataRevision) { _, _ in
             if ready { model.load(query: model.query) }
@@ -255,10 +255,10 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                 model.due = model.alert?.dueAt.map { Date(timeIntervalSince1970: $0) } ?? defaultDue
                 if ready {
                     if let alert = model.alert, !alert.isRead { model.markOpened(alert) }
-                    else { model.load(query: model.query) }
+                    else { model.load(query: model.query, reloadMetadata: false) }
                 }
             } else if newSelection.isEmpty, ready {
-                model.load(query: model.query)
+                model.load(query: model.query, reloadMetadata: false)
             }
         }
         .onChange(of: showsWideInspector) { _, visible in
@@ -269,7 +269,6 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             }
         }
         .onChange(of: model.inboxPresentation.order) { _, _ in
-            model.hoveredAppSection = nil
             model.clearSelectionIfCollapsed()
         }
         .onChange(of: model.notebookPersonID) { _, _ in
@@ -294,7 +293,6 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             appModel.inspectorAvailable = !next.isLibrary
             model.isCheckboxSelectionMode = false
             model.lastCheckedAnchorID = nil
-            model.hoveredRowID = nil
             model.selected = nil
             model.search = ""
             model.identifier = ""

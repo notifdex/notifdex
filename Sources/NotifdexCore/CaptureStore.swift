@@ -715,7 +715,10 @@ public extension CaptureStore {
         fetchQuery.limit = fetchLimit
         let rawEntries = try inboxRows(fetchQuery, selectedID: nil, forceExcludeHidden: excludeHidden)
         guard !rawEntries.isEmpty else { return [] }
-        let provenance = try provenanceByObservationID(for: rawEntries.map(\.id))
+        let provenance = try provenanceByObservationID(
+            for: rawEntries.map(\.id),
+            computeMissingLogicalKeys: false
+        )
         let collapsed = HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance)
         return Array(collapsed.prefix(clampedLimit))
     }
@@ -736,10 +739,36 @@ public extension CaptureStore {
     func countUnread(matching query: InboxQuery, excludeHidden: Bool = false) throws -> Int {
         var unreadQuery = query
         unreadQuery.readFilter = .unread
-        let rawEntries = try inboxRows(unreadQuery, selectedID: nil, forceExcludeHidden: excludeHidden, unbounded: true)
-        guard !rawEntries.isEmpty else { return 0 }
-        let provenance = try provenanceByObservationID(for: rawEntries.map(\.id))
-        return HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance).count
+        let parts = inboxQueryParts(unreadQuery, selectedID: nil, forceExcludeHidden: excludeHidden)
+        let summary = try readRows("""
+            SELECT COUNT(*), COUNT(DISTINCT o.source_id)
+            \(parts.fromClause)
+            \(parts.whereClause)
+            """, strings: parts.arguments) { row in
+                (Int(sqlite3_column_int64(row, 0)), Int(sqlite3_column_int64(row, 1)))
+            }.first ?? (0, 0)
+        guard summary.0 > 0 else { return 0 }
+        // Cross-device collapsing only merges rows from different capture sources;
+        // same-source alerts are always distinct.
+        if summary.1 <= 1 {
+            return summary.0
+        }
+
+        let candidates = try readRows("""
+            SELECT \(parts.app), o.title, o.subtitle, o.body, o.captured_at, o.source_id
+            \(parts.fromClause)
+            \(parts.whereClause) ORDER BY \(parts.order)
+            """, strings: parts.arguments) { row in
+                HybridInboxProjection.CollapseCandidate(
+                    app: columnString(row, 0),
+                    title: columnString(row, 1),
+                    subtitle: columnString(row, 2),
+                    body: columnString(row, 3),
+                    capturedAt: sqlite3_column_double(row, 4),
+                    sourceID: columnString(row, 5)
+                )
+            }
+        return HybridInboxProjection.countCollapsed(candidates)
     }
 
     /// Atomically marks all unread alerts matching `query`'s scope and search as read (ignoring
@@ -761,12 +790,26 @@ public extension CaptureStore {
         }
     }
 
-    private func inboxRows(
+    private struct InboxQuerySQLParts {
+        let app: String
+        let subject: String
+        let individuallyHidden: String
+        let titleHidden: String
+        let bodyHidden: String
+        let appHidden: String
+        let read: String
+        let flagged: String
+        let fromClause: String
+        let whereClause: String
+        let order: String
+        let arguments: [String?]
+    }
+
+    private func inboxQueryParts(
         _ query: InboxQuery,
         selectedID: Int64?,
-        forceExcludeHidden: Bool,
-        unbounded: Bool = false
-    ) throws -> [InboxEntry] {
+        forceExcludeHidden: Bool
+    ) -> InboxQuerySQLParts {
         var filters: [String] = []
         var arguments: [String?] = []
         let app = Self.appCategory
@@ -857,13 +900,7 @@ public extension CaptureStore {
         case .followUps: order = "w.due_at, o.id DESC"
         default: order = "o.id DESC"
         }
-        let limitClause = unbounded ? "" : " LIMIT ?"
-        let numbers: [Double] = unbounded ? [] : [Double(max(1, min(query.limit, 1001)))]
-        return try readRows("""
-            SELECT o.id, \(app), o.title, o.subtitle, o.body, o.captured_at,
-                   w.saved, w.due_at, w.done, p.id, p.display_name,
-                   \(subject), \(individuallyHidden), \(titleHidden), \(bodyHidden),
-                   \(read), m.id, \(flagged), \(appHidden)
+        let fromClause = """
             FROM observations o
             LEFT JOIN observation_work w ON w.observation_id = o.id
             LEFT JOIN person_observations l ON l.observation_id = o.id
@@ -872,8 +909,40 @@ public extension CaptureStore {
               AND o.id > m.after_observation_id AND NOT (\(Self.matchConflict))
               AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
             LEFT JOIN people p ON p.id = coalesce(l.person_id, m.person_id)
-            \(whereClause) ORDER BY \(order)\(limitClause)
-            """, strings: arguments, numbers: numbers) { row in
+            """
+        return InboxQuerySQLParts(
+            app: app,
+            subject: subject,
+            individuallyHidden: individuallyHidden,
+            titleHidden: titleHidden,
+            bodyHidden: bodyHidden,
+            appHidden: appHidden,
+            read: read,
+            flagged: flagged,
+            fromClause: fromClause,
+            whereClause: whereClause,
+            order: order,
+            arguments: arguments
+        )
+    }
+
+    private func inboxRows(
+        _ query: InboxQuery,
+        selectedID: Int64?,
+        forceExcludeHidden: Bool,
+        unbounded: Bool = false
+    ) throws -> [InboxEntry] {
+        let parts = inboxQueryParts(query, selectedID: selectedID, forceExcludeHidden: forceExcludeHidden)
+        let limitClause = unbounded ? "" : " LIMIT ?"
+        let numbers: [Double] = unbounded ? [] : [Double(max(1, min(query.limit, 1001)))]
+        return try readRows("""
+            SELECT o.id, \(parts.app), o.title, o.subtitle, o.body, o.captured_at,
+                   w.saved, w.due_at, w.done, p.id, p.display_name,
+                   \(parts.subject), \(parts.individuallyHidden), \(parts.titleHidden), \(parts.bodyHidden),
+                   \(parts.read), m.id, \(parts.flagged), \(parts.appHidden)
+            \(parts.fromClause)
+            \(parts.whereClause) ORDER BY \(parts.order)\(limitClause)
+            """, strings: parts.arguments, numbers: numbers) { row in
                 InboxEntry(id: sqlite3_column_int64(row, 0), app: columnString(row, 1),
                            title: columnString(row, 2), subtitle: columnString(row, 3),
                            body: columnString(row, 4), capturedAt: sqlite3_column_double(row, 5),

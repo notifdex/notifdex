@@ -166,8 +166,6 @@ final class WorkflowModel: ObservableObject {
     @Published var inboxDetailWidth: CGFloat?
     @Published var hoveredMode: WorkflowMode?
     @Published var hoveredUtilityModal: UtilityModalKind?
-    @Published var hoveredAppSection: String?
-    @Published var hoveredRowID: Int64?
     @Published var hoveringDivider = false
     @Published var draggingDivider = false
     @Published var name = ""
@@ -265,6 +263,7 @@ final class WorkflowModel: ObservableObject {
     private let worker: CaptureWorker
     private let onLocalChange: (() -> Void)?
     private var generation = 0
+    private var hasLoadedMetadata = false
 
     init(worker: CaptureWorker, onLocalChange: (() -> Void)? = nil) {
         self.worker = worker
@@ -473,7 +472,7 @@ final class WorkflowModel: ObservableObject {
         return entries.first { $0.id == single } ?? (loadedAlert?.id == single ? loadedAlert : nil)
     }
 
-    func load(query: InboxQuery) {
+    func load(query: InboxQuery, reloadMetadata: Bool = true) {
         guard self.query == query else { return }
         generation += 1
         let request = generation
@@ -488,6 +487,11 @@ final class WorkflowModel: ObservableObject {
         let isPeople = mode == .people
         let keepsOpenDetail = mode.hasTriageControls
         let relationshipWindow = self.relationshipWindow
+        let shouldReloadMetadata = reloadMetadata || !hasLoadedMetadata || isPeople || mode == .hidden || mode == .today
+        let cachedPeople = self.people
+        let cachedAllIdentities = self.allIdentities
+        let cachedWorkspaces = self.workspaces
+        let cachedRules = self.rules
         worker.withStore({ store in
             let collapsed = try store.collapsedInbox(query)
             let entries = collapsed.map(\.primary)
@@ -497,8 +501,8 @@ final class WorkflowModel: ObservableObject {
             if alert == nil, keepsOpenDetail, let selected {
                 alert = try store.selectedInboxEntry(selected, in: query)
             }
-            let allPeople = try store.people()
-            let allIdentities = try store.allIdentitiesByPerson()
+            let allPeople = shouldReloadMetadata ? try store.people() : cachedPeople
+            let allIdentities = shouldReloadMetadata ? try store.allIdentitiesByPerson() : cachedAllIdentities
             let scopedPeople = try query.workspaceID.map { try store.people(in: $0) } ?? allPeople
             let visiblePerson = scopedPeople.first { $0.id == person }?.id
             let card = isPeople ? visiblePerson : alert?.personID
@@ -514,10 +518,12 @@ final class WorkflowModel: ObservableObject {
                 guard let alert, alert.personID != nil, alert.personRuleID == nil else { return nil }
                 return try? store.previewPersonMatch(for: alert.id)
             }()
-            let workspaceState = (options: try store.workspaces(), people: scopedPeople, memberships: membership)
+            let workspaceOptions = shouldReloadMetadata ? try store.workspaces() : cachedWorkspaces
+            let workspaceState = (options: workspaceOptions, people: scopedPeople, memberships: membership)
             let snapshot = isPeople ? try store.relationshipNetworkSnapshot(window: relationshipWindow) : nil
             let countsUnread = mode != .hidden && (!isPeople || visiblePerson != nil)
             let unreadCount = countsUnread ? try store.countUnread(matching: query) : 0
+            let inboxFilters = shouldReloadMetadata ? try store.inboxFilters() : cachedRules
             let contactExtras = (
                 allIdentities: allIdentities,
                 inlineMatch: inlineMatch,
@@ -525,29 +531,30 @@ final class WorkflowModel: ObservableObject {
                 snapshot: snapshot,
                 unreadCount: unreadCount
             )
-            return (entries, allPeople, card, identities, timeline, try store.inboxFilters(),
+            return (entries, allPeople, card, identities, timeline, inboxFilters,
                     matches, notes, alert, assignment, workspaceState, contactExtras)
         }, completion: { [weak self] result in
             guard let self, self.generation == request, self.mode == mode, self.query == query,
                   self.selected == selected else { return }
             switch result {
             case .success(let value):
-                self.loadedQuery = query
-                self.entries = value.0
-                self.provenanceBadgesByID = value.11.badgesByID
-                self.scopedUnreadCount = value.11.unreadCount
-                self.people = value.1
-                self.cardID = value.2
-                self.identities = value.3
-                self.timeline = value.4
-                self.rules = value.5
-                self.matchRules = value.6
-                self.notes = value.7
-                self.loadedAlert = value.8
-                self.templateAssignment = value.9
-                self.workspaces = value.10.options
-                self.workspacePeople = value.10.people
-                self.personWorkspaceIDs = value.10.memberships
+                if shouldReloadMetadata { self.hasLoadedMetadata = true }
+                if self.loadedQuery != query { self.loadedQuery = query }
+                if self.entries != value.0 { self.entries = value.0 }
+                if self.provenanceBadgesByID != value.11.badgesByID { self.provenanceBadgesByID = value.11.badgesByID }
+                if self.scopedUnreadCount != value.11.unreadCount { self.scopedUnreadCount = value.11.unreadCount }
+                if self.people != value.1 { self.people = value.1 }
+                if self.cardID != value.2 { self.cardID = value.2 }
+                if self.identities != value.3 { self.identities = value.3 }
+                if self.timeline != value.4 { self.timeline = value.4 }
+                if self.rules != value.5 { self.rules = value.5 }
+                if self.matchRules != value.6 { self.matchRules = value.6 }
+                if !self.notes.isEmpty || !value.7.isEmpty { self.notes = value.7 }
+                if self.loadedAlert != value.8 { self.loadedAlert = value.8 }
+                if self.templateAssignment != value.9 { self.templateAssignment = value.9 }
+                if self.workspaces != value.10.options { self.workspaces = value.10.options }
+                if self.workspacePeople != value.10.people { self.workspacePeople = value.10.people }
+                if self.personWorkspaceIDs != value.10.memberships { self.personWorkspaceIDs = value.10.memberships }
                 if let activeTodayWS = self.todayWorkspaceID,
                    !self.workspaces.contains(where: { $0.id == activeTodayWS }) {
                     self.todayWorkspaceID = nil
@@ -564,14 +571,18 @@ final class WorkflowModel: ObservableObject {
                         return
                     }
                 }
-                self.allIdentities = value.11.allIdentities
-                self.inlineMatchPreview = value.11.inlineMatch
+                if self.allIdentities != value.11.allIdentities { self.allIdentities = value.11.allIdentities }
+                if self.inlineMatchPreview != nil || value.11.inlineMatch != nil {
+                    self.inlineMatchPreview = value.11.inlineMatch
+                }
                 if let snapshot = value.11.snapshot {
-                    self.relationshipSnapshot = snapshot
+                    if self.relationshipSnapshot != snapshot { self.relationshipSnapshot = snapshot }
                     if let card = value.2,
                        let node = snapshot.nodes.first(where: { $0.personID == card }) {
-                        self.relationshipCategoryDraft = node.category
-                    } else if value.2 == nil {
+                        if self.relationshipCategoryDraft != node.category {
+                            self.relationshipCategoryDraft = node.category
+                        }
+                    } else if value.2 == nil, !self.relationshipCategoryDraft.isEmpty {
                         self.relationshipCategoryDraft = ""
                     }
                 }
@@ -588,7 +599,7 @@ final class WorkflowModel: ObservableObject {
                     )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
                 }
-                if self.selectedIDs.isEmpty {
+                if self.selectedIDs.isEmpty, self.isCheckboxSelectionMode {
                     self.isCheckboxSelectionMode = false
                 }
             case .failure(let error): self.error = String(describing: error)
@@ -621,6 +632,7 @@ final class WorkflowModel: ObservableObject {
         _ operation: @escaping (CaptureStore) throws -> Void,
         inSheet: Bool = false,
         inPopover: Bool = false,
+        reloadMetadata: Bool = true,
         then: (() -> Void)? = nil
     ) {
         guard !busy else { return }
@@ -636,7 +648,7 @@ final class WorkflowModel: ObservableObject {
                 if inSheet { self.sheetError = nil }
                 if inPopover { self.popoverError = nil }
                 then?()
-                self.load(query: self.query)
+                self.load(query: self.query, reloadMetadata: reloadMetadata)
                 self.onLocalChange?()
             case .failure(let error):
                 if inSheet { self.sheetError = String(describing: error) }
@@ -773,7 +785,7 @@ final class WorkflowModel: ObservableObject {
             guard let self else { return }
             switch result {
             case .success:
-                self.load(query: self.query)
+                self.load(query: self.query, reloadMetadata: false)
                 self.onLocalChange?()
             case .failure(let error): self.error = String(describing: error)
             }
@@ -841,7 +853,7 @@ final class WorkflowModel: ObservableObject {
                         )
                     }
                 }
-                self.load(query: self.query)
+                self.load(query: self.query, reloadMetadata: false)
                 self.onLocalChange?()
             case .failure(let error):
                 self.error = String(describing: error)
@@ -863,7 +875,7 @@ final class WorkflowModel: ObservableObject {
             switch result {
             case .success(let transitioned):
                 guard !transitioned.isEmpty else {
-                    self.load(query: self.query)
+                    self.load(query: self.query, reloadMetadata: false)
                     return
                 }
                 if targetRead {
@@ -883,7 +895,7 @@ final class WorkflowModel: ObservableObject {
                         scopeLabel: nil
                     )
                 }
-                self.load(query: self.query)
+                self.load(query: self.query, reloadMetadata: false)
                 self.onLocalChange?()
             case .failure(let error):
                 self.error = String(describing: error)
@@ -892,7 +904,7 @@ final class WorkflowModel: ObservableObject {
     }
 
     func toggleRowSavedInPlace(_ entry: InboxEntry) {
-        edit { try $0.setSaved(entry.id, saved: !entry.saved) }
+        edit({ try $0.setSaved(entry.id, saved: !entry.saved) }, reloadMetadata: false)
     }
 
     func markAllScopedRead() {
@@ -1026,12 +1038,12 @@ final class WorkflowModel: ObservableObject {
 
     func setFlag(_ ids: [Int64], flagged: Bool) {
         guard !ids.isEmpty else { return }
-        edit { try $0.setFlag(ids, flagged: flagged) }
+        edit({ try $0.setFlag(ids, flagged: flagged) }, reloadMetadata: false)
     }
 
     func setSaved(_ ids: [Int64], saved: Bool) {
         guard !ids.isEmpty else { return }
-        edit { try $0.setSaved(ids, saved: saved) }
+        edit({ try $0.setSaved(ids, saved: saved) }, reloadMetadata: false)
     }
 
     func completeFollowUps(_ ids: [Int64]) {

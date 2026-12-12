@@ -100,17 +100,81 @@ public struct HybridInboxItem: Identifiable, Equatable {
 }
 
 public enum HybridInboxProjection {
+    public static let defaultWindowSeconds: Double = 300
+
+    public struct CollapseCandidate: Equatable {
+        public let app: String
+        public let title: String
+        public let subtitle: String
+        public let body: String
+        public let capturedAt: Double
+        public let sourceID: String
+
+        public init(
+            app: String,
+            title: String,
+            subtitle: String,
+            body: String,
+            capturedAt: Double,
+            sourceID: String
+        ) {
+            self.app = app
+            self.title = title
+            self.subtitle = subtitle
+            self.body = body
+            self.capturedAt = capturedAt
+            self.sourceID = sourceID
+        }
+    }
+
+    /// Counts distinct collapsed alerts using the exact same canonical key, cross-device
+    /// source-ID distinction, and `windowSeconds` rules as `collapse(_:provenanceByID:windowSeconds:)`,
+    /// without allocating full `HybridInboxItem` wrappers.
+    public static func countCollapsed(
+        _ candidates: [CollapseCandidate],
+        windowSeconds: Double = defaultWindowSeconds
+    ) -> Int {
+        guard !candidates.isEmpty else { return 0 }
+        var groupBucketsByKey: [String: [(capturedAt: Double, sources: Set<String>)]] = [:]
+        groupBucketsByKey.reserveCapacity(candidates.count)
+        var distinctCount = 0
+
+        for candidate in candidates {
+            let key = SyncLogicalKey.make(
+                appLabel: candidate.app,
+                title: candidate.title,
+                subtitle: candidate.subtitle,
+                body: candidate.body
+            )
+            if var buckets = groupBucketsByKey[key],
+               let idx = buckets.indices.first(where: { i in
+                   !buckets[i].sources.contains(candidate.sourceID)
+                       && abs(buckets[i].capturedAt - candidate.capturedAt) <= windowSeconds
+               }) {
+                buckets[idx].sources.insert(candidate.sourceID)
+                groupBucketsByKey[key] = buckets
+            } else {
+                groupBucketsByKey[key, default: []].append((candidate.capturedAt, [candidate.sourceID]))
+                distinctCount += 1
+            }
+        }
+        return distinctCount
+    }
+
     /// Collapses observations of the same logical alert seen by **different** capture sources/devices
     /// within `windowSeconds` while preserving all underlying provenance badges, keeping identical
     /// same-device messages distinct, and never deleting raw rows.
     public static func collapse(
         _ entries: [InboxEntry],
         provenanceByID: [Int64: ObservationProvenance],
-        windowSeconds: Double = 300
+        windowSeconds: Double = defaultWindowSeconds
     ) -> [HybridInboxItem] {
         var groups: [HybridInboxItem] = []
-        var groupKeys: [String] = []
+        groups.reserveCapacity(entries.count)
+        var groupIndicesByKey: [String: [Int]] = [:]
+        groupIndicesByKey.reserveCapacity(entries.count)
         var groupSourceIDs: [Set<String>] = []
+        groupSourceIDs.reserveCapacity(entries.count)
 
         for entry in entries {
             let prov = provenanceByID[entry.id]
@@ -127,11 +191,11 @@ public enum HybridInboxProjection {
             let badge = prov?.sourceBadge ?? "Mac"
             let channel = prov?.channel ?? .macosAX
 
-            if let idx = groups.indices.first(where: { i in
-                groupKeys[i] == key
-                    && !groupSourceIDs[i].contains(sourceID)
-                    && abs(groups[i].primary.capturedAt - entry.capturedAt) <= windowSeconds
-            }) {
+            if let candidateIndices = groupIndicesByKey[key],
+               let idx = candidateIndices.first(where: { i in
+                   !groupSourceIDs[i].contains(sourceID)
+                       && abs(groups[i].primary.capturedAt - entry.capturedAt) <= windowSeconds
+               }) {
                 let current = groups[idx]
                 var badges = current.provenanceBadges
                 if !badges.contains(badge) { badges.append(badge) }
@@ -145,13 +209,14 @@ public enum HybridInboxProjection {
                 )
                 groupSourceIDs[idx].insert(sourceID)
             } else {
+                let newIndex = groups.count
                 groups.append(HybridInboxItem(
                     primary: entry,
                     observationIDs: [entry.id],
                     provenanceBadges: [badge],
                     channels: [channel]
                 ))
-                groupKeys.append(key)
+                groupIndicesByKey[key, default: []].append(newIndex)
                 groupSourceIDs.append([sourceID])
             }
         }

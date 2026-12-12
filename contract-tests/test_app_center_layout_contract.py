@@ -391,3 +391,17 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("let showsSidebar = !compact && !appModel.sidebarCollapsed", workflow)
         self.assertIn("sidebarCollapsed", tla_text)
         self.assertIn("ToggleSidebar", tla_text)
+
+    def test_inbox_row_and_section_hover_state_are_isolated_from_workflow_model(self):
+        inbox_model = (APP_DIR / "InboxModel.swift").read_text(encoding="utf-8")
+        inbox_list = (APP_DIR / "InboxListView.swift").read_text(encoding="utf-8")
+
+        # Hovering rows or app section headers while scrolling must not invalidate WorkflowModel.
+        self.assertNotIn("hoveredRowID", inbox_model)
+        self.assertNotIn("hoveredAppSection", inbox_model)
+        self.assertIn("private struct InboxRowView: View, Equatable", inbox_list)
+        self.assertIn("private struct AppSectionHeaderView: View", inbox_list)
+        self.assertIn("@StateObject private var hoverState = LocalHoverState()", inbox_list)
+        self.assertIn("NSScrollView.willStartLiveScrollNotification", inbox_list)
+        self.assertIn("InboxHoverGate", inbox_list)
+        self.assertIn(".equatable()", inbox_list)

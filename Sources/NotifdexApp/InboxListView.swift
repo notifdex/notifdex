@@ -397,60 +397,15 @@ extension WorkflowView {
     }
 
     private func appSectionHeader(app: String, section: InboxPresentation.Section) -> some View {
-        let hovered = model.hoveredAppSection == app
-        let sectionUnreadCount = section.rows.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
-        return HStack(spacing: 4) {
-            Button {
-                model.toggleAppSection(app)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 12, height: 12, alignment: .center)
-                        .rotationEffect(.degrees(section.expanded ? 90 : 0))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: section.expanded)
-                    Text(app)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text("\(section.rows.count)")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(AppGroupDisclosureButtonStyle(hovered: hovered, tokens: themeTokens))
-            .accessibilityLabel(section.disclosureAccessibilityLabel)
-            .accessibilityValue(section.disclosureAccessibilityValue)
-            .accessibilityHint(section.disclosureAccessibilityHint)
-            .accessibilityAddTraits(.isHeader)
-
-            if hovered, sectionUnreadCount > 0 {
-                Button {
-                    model.markAppSectionRead(app)
-                } label: {
-                    Label("Mark read", systemImage: "envelope.open")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                }
-                .buttonStyle(.borderless)
-                .fixedSize()
-                .disabled(!ready || model.busy)
-                .accessibilityLabel("Mark all \(app) alerts read")
-                .help("Mark all unread \(app) alerts as read")
-            }
-        }
-        .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
-        .onHover { inside in
-            if inside {
-                model.hoveredAppSection = app
-            } else if model.hoveredAppSection == app {
-                model.hoveredAppSection = nil
-            }
-        }
+        AppSectionHeaderView(
+            app: app,
+            section: section,
+            tokens: themeTokens,
+            reduceMotion: reduceMotion,
+            interactionsEnabled: ready && !model.busy,
+            onToggle: { model.toggleAppSection(app) },
+            onMarkRead: { model.markAppSectionRead(app) }
+        )
     }
 
     private var triageActionStrip: some View {
@@ -802,11 +757,31 @@ extension WorkflowView {
 
     private func listedRows(_ rows: [InboxEntry]) -> some View {
         ForEach(rows) { row in
-            entryRow(row)
-                .notifdexAlertSelection(model.selectedIDs.contains(row.id))
+            let isSelected = model.selectedIDs.contains(row.id)
+            entryRow(row, isSelected: isSelected)
+                .notifdexAlertSelection(isSelected)
                 .listRowBackground(Color.clear)
                 .tag(row.id)
         }
+    }
+
+    func entryRow(_ entry: InboxEntry, isSelected: Bool? = nil) -> some View {
+        let selected = isSelected ?? model.selectedIDs.contains(entry.id)
+        let isMultiSelectUI = model.isCheckboxSelectionMode || model.isMultiSelecting
+        let mode = model.mode
+        let timestamp = (mode == .today ? entry.dueAt : nil) ?? entry.capturedAt
+        return InboxRowView(
+            entry: entry,
+            mode: mode,
+            isChecked: selected && isMultiSelectUI,
+            showsFlagToggle: mode != .hidden,
+            provenanceBadges: model.provenanceBadgesByID[entry.id],
+            timestampText: InboxRowTimestampFormatter.string(for: timestamp),
+            accentColor: themeTokens.accent,
+            interactionsEnabled: ready && !model.busy,
+            model: model
+        )
+        .equatable()
     }
 
     private func readFilterTab(_ title: String, filter: InboxQuery.ReadFilter, tokens: ThemeTokens) -> some View {
@@ -827,11 +802,268 @@ extension WorkflowView {
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
+}
 
-    func entryRow(_ entry: InboxEntry) -> some View {
-        let isHovered = model.hoveredRowID == entry.id
-        let isChecked = model.selectedIDs.contains(entry.id) && (model.isCheckboxSelectionMode || model.isMultiSelecting)
-        let showsFlagToggle = model.mode != .hidden
+@MainActor
+private final class InboxScrollActivity {
+    static let shared = InboxScrollActivity()
+    static let scrollDidStartNotification = Notification.Name("NotifdexInboxScrollDidStart")
+    static let scrollDidSettleNotification = Notification.Name("NotifdexInboxScrollDidSettle")
+
+    private(set) var isScrolling = false
+    private var endScrollWorkItem: DispatchWorkItem?
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.noteScrollStarted() }
+            },
+            center.addObserver(
+                forName: NSScrollView.didEndLiveScrollNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.noteScrollEnded() }
+            }
+        ]
+    }
+
+    private func noteScrollStarted() {
+        endScrollWorkItem?.cancel()
+        endScrollWorkItem = nil
+        if !isScrolling {
+            isScrolling = true
+            NotificationCenter.default.post(name: Self.scrollDidStartNotification, object: nil)
+        }
+    }
+
+    private func noteScrollEnded() {
+        endScrollWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.isScrolling = false
+            self?.endScrollWorkItem = nil
+            NotificationCenter.default.post(name: Self.scrollDidSettleNotification, object: nil)
+        }
+        endScrollWorkItem = workItem
+        // Keep hover suppressed briefly while momentum scroll settles.
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + InboxHoverGate.scrollSettleDelaySeconds,
+            execute: workItem
+        )
+    }
+}
+
+@MainActor
+private final class LocalHoverState: ObservableObject {
+    @Published private(set) var isHovered = false
+    private var gate: InboxHoverGate
+    private var pendingHoverWorkItem: DispatchWorkItem?
+    private var scrollObservers: [NSObjectProtocol] = []
+
+    init() {
+        let activity = InboxScrollActivity.shared
+        self.gate = InboxHoverGate(isScrolling: activity.isScrolling)
+        let center = NotificationCenter.default
+        scrollObservers = [
+            center.addObserver(
+                forName: InboxScrollActivity.scrollDidStartNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.pendingHoverWorkItem?.cancel()
+                    self.pendingHoverWorkItem = nil
+                    self.gate.scrollStarted()
+                    self.syncPublishedHover()
+                }
+            },
+            center.addObserver(
+                forName: InboxScrollActivity.scrollDidSettleNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.gate.scrollSettled()
+                }
+            }
+        ]
+    }
+
+    deinit {
+        pendingHoverWorkItem?.cancel()
+        for observer in scrollObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func setHovered(_ inside: Bool) {
+        pendingHoverWorkItem?.cancel()
+        pendingHoverWorkItem = nil
+        if !inside {
+            gate.pointerExited()
+            syncPublishedHover()
+            return
+        }
+        if InboxScrollActivity.shared.isScrolling {
+            gate.scrollStarted()
+            syncPublishedHover()
+            return
+        }
+        guard let token = gate.pointerEntered() else {
+            syncPublishedHover()
+            return
+        }
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingHoverWorkItem = nil
+            if self.gate.hoverIntentFired(token: token) {
+                self.syncPublishedHover()
+            }
+        }
+        pendingHoverWorkItem = workItem
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + InboxHoverGate.hoverIntentDelaySeconds,
+            execute: workItem
+        )
+    }
+
+    private func syncPublishedHover() {
+        if isHovered != gate.isHovered {
+            isHovered = gate.isHovered
+        }
+    }
+}
+
+@MainActor
+private enum InboxRowTimestampFormatter {
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private static var cache: [Int64: String] = [:]
+    private static var cachedLocaleID: String = Locale.current.identifier
+
+    static func string(for timestamp: Double) -> String {
+        let localeID = Locale.current.identifier
+        if localeID != cachedLocaleID {
+            cachedLocaleID = localeID
+            cache.removeAll(keepingCapacity: true)
+            formatter.locale = Locale.current
+        }
+        let minuteKey = Int64(floor(timestamp / 60.0))
+        if let cached = cache[minuteKey] {
+            return cached
+        }
+        if cache.count > 2000 {
+            cache.removeAll(keepingCapacity: true)
+        }
+        let formatted = formatter.string(from: Date(timeIntervalSince1970: timestamp))
+        cache[minuteKey] = formatted
+        return formatted
+    }
+}
+
+@MainActor
+private struct AppSectionHeaderView: View {
+    let app: String
+    let section: InboxPresentation.Section
+    let tokens: ThemeTokens
+    let reduceMotion: Bool
+    let interactionsEnabled: Bool
+    let onToggle: () -> Void
+    let onMarkRead: () -> Void
+
+    @StateObject private var hoverState = LocalHoverState()
+
+    var body: some View {
+        let hovered = hoverState.isHovered
+        let sectionUnreadCount = section.rows.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
+        return HStack(spacing: 4) {
+            Button(action: onToggle) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12, height: 12, alignment: .center)
+                        .rotationEffect(.degrees(section.expanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: section.expanded)
+                    Text(app)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(section.rows.count)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(AppGroupDisclosureButtonStyle(hovered: hovered, tokens: tokens))
+            .accessibilityLabel(section.disclosureAccessibilityLabel)
+            .accessibilityValue(section.disclosureAccessibilityValue)
+            .accessibilityHint(section.disclosureAccessibilityHint)
+            .accessibilityAddTraits(.isHeader)
+
+            if hovered, sectionUnreadCount > 0 {
+                Button(action: onMarkRead) {
+                    Label("Mark read", systemImage: "envelope.open")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                }
+                .buttonStyle(.borderless)
+                .fixedSize()
+                .disabled(!interactionsEnabled)
+                .accessibilityLabel("Mark all \(app) alerts read")
+                .help("Mark all unread \(app) alerts as read")
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
+        .onHover { inside in
+            hoverState.setHovered(inside)
+        }
+        .onDisappear {
+            hoverState.setHovered(false)
+        }
+    }
+}
+
+private struct InboxRowView: View, Equatable {
+    let entry: InboxEntry
+    let mode: WorkflowMode
+    let isChecked: Bool
+    let showsFlagToggle: Bool
+    let provenanceBadges: [String]?
+    let timestampText: String
+    let accentColor: Color
+    let interactionsEnabled: Bool
+    let model: WorkflowModel
+
+    @StateObject private var hoverState = LocalHoverState()
+
+    static func == (lhs: InboxRowView, rhs: InboxRowView) -> Bool {
+        lhs.entry == rhs.entry
+            && lhs.mode == rhs.mode
+            && lhs.isChecked == rhs.isChecked
+            && lhs.showsFlagToggle == rhs.showsFlagToggle
+            && lhs.provenanceBadges == rhs.provenanceBadges
+            && lhs.timestampText == rhs.timestampText
+            && lhs.accentColor == rhs.accentColor
+            && lhs.interactionsEnabled == rhs.interactionsEnabled
+    }
+
+    var body: some View {
+        let isHovered = hoverState.isHovered
         return HStack(alignment: .top, spacing: 8) {
             HStack(spacing: 4) {
                 Button {
@@ -842,31 +1074,31 @@ extension WorkflowView {
                         .font(.system(size: 13.5, weight: .regular))
                         .foregroundStyle(
                             isChecked
-                                ? themeTokens.accent
+                                ? accentColor
                                 : Color.secondary.opacity(isHovered ? 0.75 : 0.32)
                         )
                         .frame(width: 16, height: 18)
                 }
                 .buttonStyle(.borderless)
-                .disabled(!ready || model.busy)
+                .disabled(!interactionsEnabled)
                 .accessibilityLabel(isChecked ? "Deselect alert" : "Select alert")
                 .help(isChecked ? "Deselect alert" : "Select alert (Shift-click for range)")
 
                 if showsFlagToggle {
                     Button {
-                        model.edit { try $0.setFlag(entry.id, flagged: !entry.isFlagged) }
+                        model.setFlag([entry.id], flagged: !entry.isFlagged)
                     } label: {
                         Image(systemName: entry.isFlagged ? "flag.fill" : "flag")
                             .font(.system(size: 11, weight: .regular))
                             .foregroundStyle(
                                 entry.isFlagged
-                                    ? themeTokens.accent
+                                    ? accentColor
                                     : Color.secondary.opacity(isHovered ? 0.75 : 0.32)
                             )
                             .frame(width: 16, height: 18)
                     }
                     .buttonStyle(.borderless)
-                    .disabled(!ready || model.busy)
+                    .disabled(!interactionsEnabled)
                     .accessibilityLabel(entry.isFlagged ? "Remove flag" : "Flag alert")
                     .help(entry.isFlagged ? "Remove flag" : "Flag alert")
                 }
@@ -877,7 +1109,7 @@ extension WorkflowView {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     if !entry.isRead {
                         Circle()
-                            .fill(themeTokens.accent)
+                            .fill(accentColor)
                             .frame(width: 5, height: 5)
                             .accessibilityLabel("Unread")
                     }
@@ -886,95 +1118,92 @@ extension WorkflowView {
                         .foregroundStyle(entry.isRead ? Color.secondary : Color.primary)
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    if isHovered {
-                        HStack(spacing: 8) {
-                            if model.mode == .today, entry.dueAt != nil, !entry.done {
-                                Button {
-                                    model.completeFollowUps([entry.id])
-                                } label: {
-                                    Image(systemName: "checkmark.circle")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(themeTokens.accent)
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Mark Done")
-                                .help("Mark follow-up done")
-                                .disabled(!ready || model.busy)
-
-                                Menu {
-                                    ForEach(FollowUpSnoozePreset.allCases) { preset in
-                                        Button(preset.title) {
-                                            model.snoozeFollowUps([entry.id], preset: preset)
-                                        }
+                    Group {
+                        if isHovered {
+                            HStack(spacing: 8) {
+                                if mode == .today, entry.dueAt != nil, !entry.done {
+                                    Button {
+                                        model.completeFollowUps([entry.id])
+                                    } label: {
+                                        Image(systemName: "checkmark.circle")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(accentColor)
                                     }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Mark Done")
+                                    .help("Mark follow-up done")
+                                    .disabled(!interactionsEnabled)
+
+                                    Menu {
+                                        ForEach(FollowUpSnoozePreset.allCases) { preset in
+                                            Button(preset.title) {
+                                                model.snoozeFollowUps([entry.id], preset: preset)
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(Color.secondary.opacity(0.9))
+                                    }
+                                    .menuStyle(.borderlessButton)
+                                    .menuIndicator(.hidden)
+                                    .fixedSize()
+                                    .accessibilityLabel("Snooze follow-up")
+                                    .help("Snooze follow-up")
+                                    .disabled(!interactionsEnabled)
+                                }
+
+                                if mode == .hidden, entry.individuallyHidden {
+                                    Button {
+                                        model.restoreAlerts([entry.id])
+                                    } label: {
+                                        Image(systemName: "arrow.uturn.backward")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(accentColor)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Restore alert")
+                                    .help("Restore alert")
+                                    .disabled(!interactionsEnabled)
+                                }
+
+                                Button {
+                                    model.toggleRowReadInPlace(entry)
                                 } label: {
-                                    Image(systemName: "clock.arrow.circlepath")
-                                        .font(.system(size: 11))
+                                    Image(systemName: entry.isRead ? "envelope.badge" : "envelope.open")
+                                        .font(.system(size: 11.5))
                                         .foregroundStyle(Color.secondary.opacity(0.9))
                                 }
-                                .menuStyle(.borderlessButton)
-                                .menuIndicator(.hidden)
-                                .fixedSize()
-                                .accessibilityLabel("Snooze follow-up")
-                                .help("Snooze follow-up")
-                                .disabled(!ready || model.busy)
-                            }
-
-                            if model.mode == .hidden, entry.individuallyHidden {
-                                Button {
-                                    model.restoreAlerts([entry.id])
-                                } label: {
-                                    Image(systemName: "arrow.uturn.backward")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(themeTokens.accent)
-                                }
                                 .buttonStyle(.borderless)
-                                .accessibilityLabel("Restore alert")
-                                .help("Restore alert")
-                                .disabled(!ready || model.busy)
-                            }
+                                .accessibilityLabel(entry.isRead ? "Mark as unread" : "Mark as read")
+                                .help(entry.isRead ? "Mark as unread" : "Mark as read")
+                                .disabled(!interactionsEnabled)
 
-                            Button {
-                                model.toggleRowReadInPlace(entry)
-                            } label: {
-                                Image(systemName: entry.isRead ? "envelope.badge" : "envelope.open")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(Color.secondary.opacity(0.9))
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(entry.isRead ? "Mark as unread" : "Mark as read")
-                            .help(entry.isRead ? "Mark as unread" : "Mark as read")
-                            .disabled(!ready || model.busy)
-
-                            if model.mode != .hidden && model.mode != .today {
-                                Button {
-                                    model.toggleRowSavedInPlace(entry)
-                                } label: {
-                                    Image(systemName: entry.saved ? "bookmark.fill" : "bookmark")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(entry.saved ? themeTokens.accent : Color.secondary.opacity(0.9))
+                                if mode != .hidden && mode != .today {
+                                    Button {
+                                        model.toggleRowSavedInPlace(entry)
+                                    } label: {
+                                        Image(systemName: entry.saved ? "bookmark.fill" : "bookmark")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(entry.saved ? accentColor : Color.secondary.opacity(0.9))
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel(entry.saved ? "Remove from Saved" : "Save for later")
+                                    .help(entry.saved ? "Remove from Saved" : "Save for later")
+                                    .disabled(!interactionsEnabled)
                                 }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(entry.saved ? "Remove from Saved" : "Save for later")
-                                .help(entry.saved ? "Remove from Saved" : "Save for later")
-                                .disabled(!ready || model.busy)
-                            }
 
-                            if model.mode != .hidden {
-                                hideMenu(entry)
+                                if mode != .hidden {
+                                    hideMenu(entry)
+                                }
                             }
+                        } else {
+                            Text(timestampText)
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.tertiary)
                         }
-                    } else {
-                        Group {
-                            if model.mode == .today, let due = entry.dueAt {
-                                Text(Date(timeIntervalSince1970: due).formatted(date: .abbreviated, time: .shortened))
-                            } else {
-                                Text(Date(timeIntervalSince1970: entry.capturedAt).formatted(date: .abbreviated, time: .shortened))
-                            }
-                        }
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.tertiary)
                     }
+                    .frame(height: 18, alignment: .trailing)
                 }
                 if !entry.body.isEmpty {
                     Text(entry.body)
@@ -989,7 +1218,7 @@ extension WorkflowView {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                    if let badges = model.provenanceBadgesByID[entry.id],
+                    if let badges = provenanceBadges,
                        badges.count > 1 || badges.contains("iPhone") {
                         Text("· \(badges.joined(separator: " + "))")
                             .font(.system(size: 11))
@@ -1011,7 +1240,7 @@ extension WorkflowView {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
-                        .foregroundStyle(themeTokens.accent)
+                        .foregroundStyle(accentColor)
                         .layoutPriority(-1)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Linked to \(linkedPerson)")
@@ -1020,13 +1249,13 @@ extension WorkflowView {
                     if entry.saved {
                         Image(systemName: "bookmark.fill")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(themeTokens.accent)
+                            .foregroundStyle(accentColor)
                             .accessibilityLabel("Saved")
                     }
                     if !showsFlagToggle, entry.isFlagged {
                         Image(systemName: "flag.fill")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(themeTokens.accent)
+                            .foregroundStyle(accentColor)
                             .accessibilityLabel("Flagged")
                     }
                 }
@@ -1034,15 +1263,14 @@ extension WorkflowView {
         }
         .padding(.vertical, 8)
         .onHover { inside in
-            if inside {
-                model.hoveredRowID = entry.id
-            } else if model.hoveredRowID == entry.id {
-                model.hoveredRowID = nil
-            }
+            hoverState.setHovered(inside)
+        }
+        .onDisappear {
+            hoverState.setHovered(false)
         }
     }
 
-    func hideMenu(_ entry: InboxEntry) -> some View {
+    private func hideMenu(_ entry: InboxEntry) -> some View {
         Menu {
             Button("Hide this alert") { model.hide(.alert(entry.id)) }
             if entry.app != "Unknown app" {
@@ -1065,9 +1293,11 @@ extension WorkflowView {
         .fixedSize()
         .accessibilityLabel("Hide alert")
         .help("Hide this alert or hide all matching its title or body")
-        .disabled(!ready || model.busy)
+        .disabled(!interactionsEnabled)
     }
+}
 
+extension WorkflowView {
     var hideRules: some View {
         Menu("Hide rules") {
             ForEach(model.rules) { rule in

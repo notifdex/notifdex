@@ -594,6 +594,7 @@ private struct AppWindowBackdrop: View {
                     )
                 }
             }
+            .drawingGroup()
         }
     }
 

@@ -474,7 +474,10 @@ public extension CaptureStore {
         try readProvenanceRows(whereClause: "", strings: [])
     }
 
-    func provenanceByObservationID(for observationIDs: [Int64]) throws -> [Int64: ObservationProvenance] {
+    func provenanceByObservationID(
+        for observationIDs: [Int64],
+        computeMissingLogicalKeys: Bool = true
+    ) throws -> [Int64: ObservationProvenance] {
         let uniqueIDs = Array(Set(observationIDs))
         guard !uniqueIDs.isEmpty else { return [:] }
         var result: [Int64: ObservationProvenance] = [:]
@@ -487,7 +490,8 @@ public extension CaptureStore {
             let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ", ")
             let partial = try readProvenanceRows(
                 whereClause: "WHERE o.id IN (\(placeholders))",
-                strings: batch.map(String.init)
+                strings: batch.map(String.init),
+                computeMissingLogicalKeys: computeMissingLogicalKeys
             )
             for (k, v) in partial {
                 result[k] = v
@@ -497,7 +501,11 @@ public extension CaptureStore {
         return result
     }
 
-    private func readProvenanceRows(whereClause: String, strings: [String?]) throws -> [Int64: ObservationProvenance] {
+    private func readProvenanceRows(
+        whereClause: String,
+        strings: [String?],
+        computeMissingLogicalKeys: Bool = true
+    ) throws -> [Int64: ObservationProvenance] {
         let rows = try readRows("""
             SELECT o.id, coalesce(l.sync_uuid, ''), o.source_id, o.origin,
                    coalesce(l.capture_channel, 'macos_ax'),
@@ -512,12 +520,17 @@ public extension CaptureStore {
             """, strings: strings) { row -> ObservationProvenance in
             let id = sqlite3_column_int64(row, 0)
             let existingKey = columnString(row, 6)
-            let logicalKey = existingKey.isEmpty ? SyncLogicalKey.make(
-                appLabel: columnString(row, 9),
-                title: columnString(row, 10),
-                subtitle: columnString(row, 11),
-                body: columnString(row, 12)
-            ) : existingKey
+            let logicalKey: String
+            if existingKey.isEmpty, computeMissingLogicalKeys {
+                logicalKey = SyncLogicalKey.make(
+                    appLabel: columnString(row, 9),
+                    title: columnString(row, 10),
+                    subtitle: columnString(row, 11),
+                    body: columnString(row, 12)
+                )
+            } else {
+                logicalKey = existingKey
+            }
             return ObservationProvenance(
                 observationID: id,
                 syncUUID: columnString(row, 1),

@@ -72,8 +72,50 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 17 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 18 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.5.3" rel="noopener">v0.5.3</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 11, 2026</span>
+      </div>
+      <h2>Smooth Inbox scrolling, Today workspace filtering, and iOS Workspaces &amp; People Map</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Eliminated <strong>Inbox</strong> scroll lockup and live-update lag by keeping
+            background refreshes and CloudKit sync work off the main thread and optimizing row
+            updates for large notification histories.
+          </li>
+          <li>
+            Added <strong>Workspace</strong> filtering to the <strong>Today</strong> tab so
+            follow-ups can be focused by workspace alongside <strong>All</strong> and
+            <strong>Unassigned</strong>.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Brought full <strong>Workspaces</strong>, an interactive <strong>People Map</strong>,
+            and a streamlined <strong>People</strong> workflow to iOS.
+          </li>
+          <li>
+            Fixed <strong>People Map</strong> pinch-to-zoom gestures and added dedicated
+            <code>+</code> / <code>&minus;</code> zoom controls.
+          </li>
+          <li>
+            Added <strong>Workspace</strong> filtering to the <strong>Today</strong> tab for
+            consistent cross-device triage.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">

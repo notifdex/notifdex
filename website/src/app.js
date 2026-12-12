@@ -1082,14 +1082,14 @@
 
     const isApps = activeUtilityModal === "apps";
     if (utilityModalIcon) utilityModalIcon.textContent = isApps ? "⊞" : "↻";
-    if (utilityModalTitle) utilityModalTitle.textContent = isApps ? "Apps" : "Recovery";
+    if (utilityModalTitle) utilityModalTitle.textContent = isApps ? "Apps" : "Settings";
     if (utilityModalBadge) {
       utilityModalBadge.textContent = isApps ? "4 enabled" : "Paired";
     }
     if (utilityModalSubtitle) {
       utilityModalSubtitle.textContent = isApps
         ? "Choose which Mac and forwarded iPhone apps Notifdex captures."
-        : "Notification Center wake scans, sleep coverage gaps, and iCloud Sync.";
+        : "Recovery scans, sleep coverage gaps, and iCloud Sync.";
     }
     if (utilityModalApps) utilityModalApps.hidden = !isApps;
     if (utilityModalRecovery) utilityModalRecovery.hidden = isApps;

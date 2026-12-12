@@ -264,6 +264,51 @@ if (failures.length === 0) {
   assert(sitemap.includes("<loc>https://notifdex.com/updates.html</loc>"), "sitemap.xml missing updates URL");
   assert(sitemap.includes("<loc>https://notifdex.com/faq.html</loc>"), "sitemap.xml missing faq URL");
   assert(sitemap.includes("<loc>https://notifdex.com/privacy.html</loc>"), "sitemap.xml missing privacy URL");
+
+  // iOS minimum version & current UI path consistency (#288)
+  const landingAndSetupPages = [
+    ["index.html", indexHtml],
+    ["macos-setup.html", macosSetupHtml],
+    ["ios-setup.html", iosSetupHtml],
+  ];
+  for (const [name, html] of landingAndSetupPages) {
+    assert(
+      !/\b(?:iOS|iPadOS)\s*(?:18|26)\b/i.test(html),
+      `${name} must not contain stale iOS 18 / iOS 26 version strings (see issue #288)`
+    );
+  }
+  const currentDocsPages = [
+    ["index.html", indexHtml],
+    ["macos-setup.html", macosSetupHtml],
+    ["ios-setup.html", iosSetupHtml],
+    ["faq.html", faqHtml],
+    ["privacy.html", privacyHtml],
+  ];
+  for (const [name, html] of currentDocsPages) {
+    assert(
+      !/Recovery\s*(?:&rarr;|→)\s*iOS\s*(?:&amp;|&)\s*iCloud Sync/i.test(html),
+      `${name} uses stale macOS path 'Recovery → iOS & iCloud Sync' instead of 'Settings → Sync'`
+    );
+    assert(
+      !/Setup\s*(?:&rarr;|→)\s*iCloud Sync/i.test(html),
+      `${name} uses stale iOS path 'Setup → iCloud Sync' instead of 'Setup → Sync & Status'`
+    );
+  }
+
+  // Open Graph & Twitter card metadata on all public content pages
+  for (const [name, html] of [
+    ["index.html", indexHtml],
+    ["macos-setup.html", macosSetupHtml],
+    ["ios-setup.html", iosSetupHtml],
+    ["updates.html", updatesHtml],
+    ["faq.html", faqHtml],
+    ["privacy.html", privacyHtml],
+  ]) {
+    assert(html.includes('property="og:title"'), `${name} missing og:title meta tag`);
+    assert(html.includes('property="og:description"'), `${name} missing og:description meta tag`);
+    assert(html.includes('property="og:image"'), `${name} missing og:image meta tag`);
+    assert(html.includes('name="twitter:card"'), `${name} missing twitter:card meta tag`);
+  }
 }
 
 if (failures.length > 0) {

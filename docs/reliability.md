@@ -70,7 +70,7 @@ A subtle macOS Continuity failure can cause **native Mac alerts** (such as Messa
 2. The iPhone continues forwarding notification payloads over IDS to macOS `usernotificationsd`, which drops every alert whose remote app placeholder is missing with LaunchServices error `-10814` (`kLSApplicationNotFoundErr`):
    - `Unable to find (remote) record for <private>: Error Domain=NSOSStatusErrorDomain Code=-10814`
    - `Dropping updates for unknown source <private>`
-3. Because macOS drops the alert upstream of Notification Center, Notifdex macOS never sees it. (If you have Notifdex iOS paired via opt-in CloudKit sync, Notifdex iOS still captures those alerts and macOS **Recovery → iOS & iCloud Sync** flags the affected apps automatically via `MacForwardingHealthAnalyzer`.)
+3. Because macOS drops the alert upstream of Notification Center, Notifdex macOS never sees it. (If you have Notifdex iOS paired via opt-in CloudKit sync, Notifdex iOS still captures those alerts and macOS **Settings → Sync** flags the affected apps automatically via `MacForwardingHealthAnalyzer`.)
 
 ### How to verify and fix in 30 seconds
 

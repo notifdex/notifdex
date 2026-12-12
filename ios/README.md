@@ -96,8 +96,8 @@ After this one-time setup, toggling an app on/off or pausing inside Notifdex's *
 - **No silent automation creation:** Users must authorize the Notification trigger in Shortcuts.
 - **Forward-only capture:** Shortcuts triggers fire on newly arriving notifications only; previously delivered Notification Center history is not readable on iOS.
 - **Delivery latency variance:** Initial physical-device testing on iPhone 17 (iOS 27.2) observed an occasional ~3-minute delay on an early X alert (`10:52` sent → `10:55` intent execution) while subsequent Gmail and X alerts arrived near-instantly. Follow-up RCA is needed to isolate upstream push delivery vs iOS Shortcuts background scheduling.
-- **Lock-screen & hidden previews:** If iOS *Show Previews* is set to *When Unlocked* or *Never*, lock-screen alerts may omit body text. Check **Settings → Recent Intent Executions** after locked/unlocked trials to record exact OS behavior.
-- **Opt-in CloudKit Sync (Phase 2):** Private iCloud sync (`iCloud.com.notifdex.shared`, zone `NotifdexSyncZone`) is off by default until paired in **Settings** (iOS) and **Recovery → iOS & iCloud Sync** (macOS). Hidden/muted Mac alerts stay local and never sync to iCloud or iPhone.
+- **Lock-screen & hidden previews:** If iOS *Show Previews* is set to *When Unlocked* or *Never*, lock-screen alerts may omit body text. Check **Setup → Sync & Status → Recent Intent Executions** after locked/unlocked trials to record exact OS behavior.
+- **Opt-in CloudKit Sync (Phase 2):** Private iCloud sync (`iCloud.com.notifdex.shared`, zone `NotifdexSyncZone`) is off by default until paired in **Setup → Sync & Status** (iOS) and **Settings → Sync** (macOS). Hidden/muted Mac alerts stay local and never sync to iCloud or iPhone.
 - **macOS `usernotificationsd -10814` forwarding drops (#98):** If macOS Notification Center stops showing forwarded alerts for an iPhone-only app (such as Gmail or X) while iOS Shortcuts still captures them, check **System Settings → Notifications → Allow notifications from iPhone**; updating the app in the iPhone App Store or **Offload & Reinstall** (preserving app data) forces `replicatord` → `appplaceholdersyncd` to emit a fresh remote placeholder record.
 
 ## Physical-Device Acceptance Checklist (iPhone 17 / iOS 27.2)
@@ -109,5 +109,5 @@ After this one-time setup, toggling an app on/off or pausing inside Notifdex's *
 - [x] Bidirectional CloudKit Private DB sync verified live between iPhone 17 (`com.notifdex.ios`) and signed Mac mini build (`com.notifdex.mac`, dirty-digest skip verified on second sync).
 - [x] Shortcuts burst timeout fixed (lock-free WAL UI reads + dedicated serial `ingestQueue` + `PRAGMA synchronous = NORMAL` on iOS; 25-alert concurrent burst XCTest completes in ~0.02s).
 - [ ] Verify real notification capture for **WeChat** via Shortcuts automation.
-- [ ] Verify dynamic toggle-off in **Capture** logs `SKIPPED` in **Settings → Recent Intent Executions** without deleting prior alerts.
+- [ ] Verify dynamic toggle-off in **Setup → Capture** logs `SKIPPED` in **Setup → Sync & Status → Recent Intent Executions** without deleting prior alerts.
 - [ ] Track/RCA occasional multi-minute trigger delay (observed once on early X alert: ~3 min lag; subsequent Gmail/X alerts were near-instant).

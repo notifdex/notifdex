@@ -13,6 +13,7 @@ struct InboxView: View {
     @State private var showingHideRules = false
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
+    @Namespace private var scopeIndicatorNamespace
 
     private var isInSelectionMode: Bool {
         isSelecting || !selectedIDs.isEmpty
@@ -96,7 +97,9 @@ struct InboxView: View {
                 }
             }
             .onChange(of: viewModel.inboxFilter) { _, _ in
-                clearSelection()
+                if isInSelectionMode {
+                    clearSelection()
+                }
             }
             .navigationTitle(isInSelectionMode ? "\(selectedIDs.count) selected" : "Inbox")
             .navigationBarTitleDisplayMode(.inline)
@@ -664,12 +667,41 @@ struct InboxView: View {
     }
 
     private var scopePicker: some View {
-        Picker("Filter", selection: $viewModel.inboxFilter) {
+        HStack(spacing: 2) {
             ForEach(InboxTabFilter.allCases) { tab in
-                Text(tab.rawValue).tag(tab)
+                let isSelected = viewModel.inboxFilter == tab
+                Button {
+                    guard viewModel.inboxFilter != tab else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.snappy(duration: 0.22)) {
+                        viewModel.inboxFilter = tab
+                    }
+                } label: {
+                    Text(tab.rawValue)
+                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color(.systemBackground))
+                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "inbox-scope-pill", in: scopeIndicatorNamespace)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .pickerStyle(.segmented)
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+        )
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 6)

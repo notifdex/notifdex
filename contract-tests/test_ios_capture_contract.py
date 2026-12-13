@@ -345,3 +345,16 @@ class IOSCaptureContractTests(unittest.TestCase):
         # Unified bottom Undo toast in RootTabView.
         self.assertIn("viewModel.toastUndoAction != nil", root_tab_view)
         self.assertIn("viewModel.performToastUndo()", root_tab_view)
+
+        # Scope bar inside List must use native SwiftUI buttons (not UISegmentedControl)
+        # and inbox reloads must use off-main-thread async snapshots with generation cancellation.
+        scope_start = inbox_view.index("private var scopePicker")
+        scope_end = inbox_view.index("private var filterBar", scope_start)
+        scope_block = inbox_view[scope_start:scope_end]
+        self.assertNotIn(".pickerStyle(.segmented)", scope_block)
+        self.assertIn("matchedGeometryEffect", scope_block)
+
+        capture_service = (ROOT / "ios" / "NotifdexiOS" / "Core" / "CaptureService.swift").read_text(encoding="utf-8")
+        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
+        self.assertIn("func fetchInboxSnapshot(", capture_service)
+        self.assertIn("inboxQueryGeneration", app_view_model)

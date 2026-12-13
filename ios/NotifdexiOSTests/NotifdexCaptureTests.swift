@@ -1937,4 +1937,46 @@ final class NotifdexCaptureTests: XCTestCase {
         viewModel.expandAllAppSections()
         XCTAssertTrue(viewModel.inboxSections.allSatisfy { $0.expanded })
     }
+
+    @MainActor
+    func testAsyncInboxScopeSwitchingCancelsStaleQueriesAndSettlesOnLatestScope() async throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_040_000
+
+        let (unreadID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Messages", title: "Unread Alert", subtitle: "", body: "Body 1",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (flaggedID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Gmail", title: "Flagged Read Alert", subtitle: "", body: "Body 2",
+            capturedAt: baseTime + 10, origin: .iphone, channel: .iosShortcuts
+        )
+        try service.setRead(flaggedID, read: true)
+        try service.setFlag(flaggedID, flagged: true)
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true, synchronousReloads: false)
+        // Rapidly switch scopes; only the final scope (.flagged) should win.
+        viewModel.inboxFilter = .unread
+        viewModel.inboxFilter = .saved
+        viewModel.inboxFilter = .hidden
+        viewModel.inboxFilter = .flagged
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while viewModel.hybridItems.map(\.id) != [flaggedID] && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [flaggedID])
+
+        // Switch to .unread and verify async fetch returns only unreadID
+        viewModel.inboxFilter = .unread
+        let unreadDeadline = Date().addingTimeInterval(2.0)
+        while viewModel.hybridItems.map(\.id) != [unreadID] && Date() < unreadDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [unreadID])
+        XCTAssertEqual(viewModel.scopedUnreadCount, 1)
+    }
 }

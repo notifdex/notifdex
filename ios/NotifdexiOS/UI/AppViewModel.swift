@@ -95,13 +95,25 @@ final class AppViewModel: ObservableObject {
     @Published var executionLogs: [IntentExecutionLogEntry] = []
 
     @Published var inboxFilter: InboxTabFilter = .all {
-        didSet { reloadInboxOnly() }
+        didSet {
+            if inboxFilter != oldValue {
+                reloadInboxOnly()
+            }
+        }
     }
     @Published var selectedAppFilter: String? = nil {
-        didSet { reloadInboxOnly() }
+        didSet {
+            if selectedAppFilter != oldValue {
+                reloadInboxOnly()
+            }
+        }
     }
     @Published var searchText: String = "" {
-        didSet { reloadInboxOnly() }
+        didSet {
+            if searchText != oldValue {
+                reloadInboxOnly(debounced: !searchText.isEmpty)
+            }
+        }
     }
     @Published var selectedWorkspaceID: String? = nil
     @Published var selectedTodayWorkspaceID: String? = nil {
@@ -146,15 +158,23 @@ final class AppViewModel: ObservableObject {
 
     let service: CaptureService
     let isScreenshotDemo: Bool
+    private let synchronousReloads: Bool
     private var observer: NSObjectProtocol?
     private var reloadTask: Task<Void, Never>?
+    private var inboxReloadTask: Task<Void, Never>?
+    private var inboxQueryGeneration: UInt64 = 0
     private var toastDismissTask: Task<Void, Never>?
     private var autoSyncEngine: AutoSyncEngine?
     private var isSceneActive: Bool = false
 
-    init(service: CaptureService = .shared, isScreenshotDemo: Bool = false) {
+    init(
+        service: CaptureService = .shared,
+        isScreenshotDemo: Bool = false,
+        synchronousReloads: Bool? = nil
+    ) {
         self.service = service
         self.isScreenshotDemo = isScreenshotDemo
+        self.synchronousReloads = synchronousReloads ?? isScreenshotDemo
         if !isScreenshotDemo {
             setupAutoSyncEngine()
         }
@@ -182,6 +202,7 @@ final class AppViewModel: ObservableObject {
 
     deinit {
         reloadTask?.cancel()
+        inboxReloadTask?.cancel()
         toastDismissTask?.cancel()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
@@ -908,27 +929,56 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func reloadInboxOnly() {
-        do {
-            let (scope, readFilter) = currentInboxScopeAndReadFilter
-            hybridItems = try service.hybridInbox(
-                scope: scope,
-                readFilter: readFilter,
-                search: searchText,
-                order: inboxCaptureOrder
-            )
-            if supportsScopedMarkAllRead {
-                scopedUnreadCount = try service.countUnread(
+    private func reloadInboxOnly(debounced: Bool = false) {
+        let (scope, readFilter) = currentInboxScopeAndReadFilter
+        let search = searchText
+        let order = inboxCaptureOrder
+        let includeUnreadCount = supportsScopedMarkAllRead
+
+        inboxQueryGeneration &+= 1
+        let generation = inboxQueryGeneration
+        inboxReloadTask?.cancel()
+
+        if synchronousReloads {
+            do {
+                hybridItems = try service.hybridInbox(
                     scope: scope,
-                    search: searchText,
-                    excludeHidden: false
+                    readFilter: readFilter,
+                    search: search,
+                    order: order
                 )
-            } else {
-                scopedUnreadCount = 0
+                scopedUnreadCount = includeUnreadCount
+                    ? try service.countUnread(scope: scope, search: search, excludeHidden: false)
+                    : 0
+                errorMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
             }
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
+            return
+        }
+
+        let service = self.service
+        inboxReloadTask = Task { @MainActor [weak self] in
+            if debounced {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            do {
+                let snapshot = try await service.fetchInboxSnapshot(
+                    scope: scope,
+                    readFilter: readFilter,
+                    search: search,
+                    order: order,
+                    includeUnreadCount: includeUnreadCount
+                )
+                guard let self, !Task.isCancelled, self.inboxQueryGeneration == generation else { return }
+                self.hybridItems = snapshot.items
+                self.scopedUnreadCount = snapshot.unreadCount
+                self.errorMessage = nil
+            } catch {
+                guard let self, !Task.isCancelled, self.inboxQueryGeneration == generation else { return }
+                self.errorMessage = error.localizedDescription
+            }
         }
     }
 

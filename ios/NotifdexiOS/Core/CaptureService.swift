@@ -208,8 +208,10 @@ public final class CaptureService: @unchecked Sendable {
         search: String = "",
         order: InboxQuery.Order = .newestFirst
     ) throws -> [HybridInboxItem] {
-        let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: order)
-        return try coreStore.collapsedInbox(query)
+        try ingestQueue.sync {
+            let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: order)
+            return try coreStore.collapsedInbox(query)
+        }
     }
 
     public func countUnread(
@@ -217,8 +219,39 @@ public final class CaptureService: @unchecked Sendable {
         search: String = "",
         excludeHidden: Bool = false
     ) throws -> Int {
-        let query = InboxQuery(scope: scope, search: search, limit: 1, readFilter: .unread)
-        return try coreStore.countUnread(matching: query, excludeHidden: excludeHidden)
+        try ingestQueue.sync {
+            let query = InboxQuery(scope: scope, search: search, limit: 1, readFilter: .unread)
+            return try coreStore.countUnread(matching: query, excludeHidden: excludeHidden)
+        }
+    }
+
+    /// Executes both the collapsed inbox fetch and optional unread count off the main thread,
+    /// serialized on `ingestQueue` so reads never block `@MainActor` or race with background writes.
+    public func fetchInboxSnapshot(
+        scope: InboxQuery.Scope,
+        readFilter: InboxQuery.ReadFilter,
+        search: String,
+        order: InboxQuery.Order,
+        includeUnreadCount: Bool
+    ) async throws -> (items: [HybridInboxItem], unreadCount: Int) {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [coreStore] in
+                do {
+                    let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: order)
+                    let items = try coreStore.collapsedInbox(query)
+                    let unreadCount: Int
+                    if includeUnreadCount {
+                        let unreadQuery = InboxQuery(scope: scope, search: search, limit: 1, readFilter: .unread)
+                        unreadCount = try coreStore.countUnread(matching: unreadQuery, excludeHidden: false)
+                    } else {
+                        unreadCount = 0
+                    }
+                    continuation.resume(returning: (items, unreadCount))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     @discardableResult
@@ -238,9 +271,11 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func hybridFollowUps(workspaceID: String? = nil) throws -> [HybridInboxItem] {
-        try coreStore.collapsedInbox(
-            InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: workspaceID)
-        )
+        try ingestQueue.sync {
+            try coreStore.collapsedInbox(
+                InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: workspaceID)
+            )
+        }
     }
 
     public func followUps() throws -> [InboxEntry] {
@@ -248,19 +283,23 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func coreAppCounts() throws -> [String: Int] {
-        let collapsed = try coreStore.collapsedInbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
-        var counts: [String: Int] = [:]
-        for item in collapsed {
-            counts[item.primary.app, default: 0] += 1
+        try ingestQueue.sync {
+            let collapsed = try coreStore.collapsedInbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
+            var counts: [String: Int] = [:]
+            for item in collapsed {
+                counts[item.primary.app, default: 0] += 1
+            }
+            return counts
         }
-        return counts
     }
 
     public func entry(id: Int64) throws -> InboxEntry? {
-        if let visible = try coreStore.selectedInboxEntry(id, in: InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1)) {
-            return visible
+        try ingestQueue.sync {
+            if let visible = try coreStore.selectedInboxEntry(id, in: InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1)) {
+                return visible
+            }
+            return try coreStore.selectedInboxEntry(id, in: InboxQuery(scope: .hidden(app: nil), limit: 1))
         }
-        return try coreStore.selectedInboxEntry(id, in: InboxQuery(scope: .hidden(app: nil), limit: 1))
     }
 
     public func setRead(_ id: Int64, read: Bool) throws {

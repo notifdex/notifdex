@@ -1979,4 +1979,42 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(viewModel.hybridItems.map(\.id), [unreadID])
         XCTAssertEqual(viewModel.scopedUnreadCount, 1)
     }
+
+    @MainActor
+    func testAsyncFullReloadPopulatesStateWithoutClobberingNewerInboxScope() async throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_050_000
+
+        let (plainID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Messages", title: "Plain Alert", subtitle: "", body: "Body A",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (flaggedID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Gmail", title: "Flagged Alert", subtitle: "", body: "Body B",
+            capturedAt: baseTime + 10, origin: .iphone, channel: .iosShortcuts
+        )
+        try service.setFlag(flaggedID, flagged: true)
+        try service.scheduleFollowUp(plainID, dueAt: baseTime + 3600)
+        _ = try service.createWorkspace(name: "Product")
+        try service.savePersonalNote(folderID: nil, title: "Async Note", body: "Loaded off MainActor")
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true, synchronousReloads: false)
+        // Start an async full reload while on .all, then immediately switch scope to .flagged.
+        viewModel.reload()
+        viewModel.inboxFilter = .flagged
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while (viewModel.workspaces.isEmpty || viewModel.personalNotes.isEmpty || viewModel.hybridItems.map(\.id) != [flaggedID])
+            && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        XCTAssertEqual(viewModel.workspaces.map(\.name), ["Product"])
+        XCTAssertEqual(viewModel.personalNotes.map(\.title), ["Async Note"])
+        XCTAssertEqual(viewModel.followUps.map(\.id), [plainID])
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [flaggedID])
+    }
 }

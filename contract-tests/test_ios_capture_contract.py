@@ -357,4 +357,6 @@ class IOSCaptureContractTests(unittest.TestCase):
         capture_service = (ROOT / "ios" / "NotifdexiOS" / "Core" / "CaptureService.swift").read_text(encoding="utf-8")
         app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
         self.assertIn("func fetchInboxSnapshot(", capture_service)
+        self.assertIn("func fetchFullSnapshot(", capture_service)
         self.assertIn("inboxQueryGeneration", app_view_model)
+        self.assertIn("fullReloadGeneration", app_view_model)

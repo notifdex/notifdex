@@ -161,8 +161,14 @@ final class AppViewModel: ObservableObject {
     private let synchronousReloads: Bool
     private var observer: NSObjectProtocol?
     private var reloadTask: Task<Void, Never>?
+    private var fullReloadTask: Task<Void, Never>?
+    private var fullReloadGeneration: UInt64 = 0
     private var inboxReloadTask: Task<Void, Never>?
     private var inboxQueryGeneration: UInt64 = 0
+    private var todayReloadTask: Task<Void, Never>?
+    private var todayReloadGeneration: UInt64 = 0
+    private var relationshipReloadTask: Task<Void, Never>?
+    private var relationshipReloadGeneration: UInt64 = 0
     private var toastDismissTask: Task<Void, Never>?
     private var autoSyncEngine: AutoSyncEngine?
     private var isSceneActive: Bool = false
@@ -202,7 +208,10 @@ final class AppViewModel: ObservableObject {
 
     deinit {
         reloadTask?.cancel()
+        fullReloadTask?.cancel()
         inboxReloadTask?.cancel()
+        todayReloadTask?.cancel()
+        relationshipReloadTask?.cancel()
         toastDismissTask?.cancel()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
@@ -849,68 +858,148 @@ final class AppViewModel: ObservableObject {
     }
 
     func reload() {
-        do {
-            settings = try service.settings()
-            stats = try service.stats()
-            coreAppCounts = try service.coreAppCounts()
-            people = try service.people()
-            workspaces = try service.workspaces()
-            identitiesByPerson = try service.allIdentitiesByPerson()
-            let snapshot = try service.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
-            relationshipSnapshot = snapshot
-            var wsMap: [String: Set<String>] = [:]
-            for node in snapshot.nodes {
-                wsMap[node.personID] = Set(node.workspaceIDs)
+        let (scope, readFilter) = currentInboxScopeAndReadFilter
+        let search = searchText
+        let order = inboxCaptureOrder
+        let includeUnreadCount = supportsScopedMarkAllRead
+        let window = mapActivityWindow
+        let todayWorkspaceID = selectedTodayWorkspaceID
+
+        fullReloadGeneration &+= 1
+        let fullGen = fullReloadGeneration
+        let capturedInboxGen = inboxQueryGeneration
+        let capturedTodayGen = todayReloadGeneration
+        let capturedMapGen = relationshipReloadGeneration
+        fullReloadTask?.cancel()
+
+        if synchronousReloads {
+            do {
+                let snapshot = try service.loadFullSnapshot(
+                    mapActivityWindow: window,
+                    selectedTodayWorkspaceID: todayWorkspaceID,
+                    inboxScope: scope,
+                    inboxReadFilter: readFilter,
+                    inboxSearch: search,
+                    inboxOrder: order,
+                    includeUnreadCount: includeUnreadCount
+                )
+                applyFullSnapshot(
+                    snapshot,
+                    applyInbox: true,
+                    applyToday: true,
+                    applyRelationship: true
+                )
+            } catch {
+                errorMessage = error.localizedDescription
             }
-            workspaceIDsByPerson = wsMap
-            if let selectedWS = selectedWorkspaceID, !workspaces.contains(where: { $0.id == selectedWS }) {
-                selectedWorkspaceID = nil
+            return
+        }
+
+        let service = self.service
+        fullReloadTask = Task { @MainActor [weak self] in
+            do {
+                let snapshot = try await service.fetchFullSnapshot(
+                    mapActivityWindow: window,
+                    selectedTodayWorkspaceID: todayWorkspaceID,
+                    inboxScope: scope,
+                    inboxReadFilter: readFilter,
+                    inboxSearch: search,
+                    inboxOrder: order,
+                    includeUnreadCount: includeUnreadCount
+                )
+                guard let self, !Task.isCancelled, self.fullReloadGeneration == fullGen else { return }
+                self.applyFullSnapshot(
+                    snapshot,
+                    applyInbox: self.inboxQueryGeneration == capturedInboxGen,
+                    applyToday: self.todayReloadGeneration == capturedTodayGen,
+                    applyRelationship: self.relationshipReloadGeneration == capturedMapGen
+                )
+            } catch {
+                guard let self, !Task.isCancelled, self.fullReloadGeneration == fullGen else { return }
+                self.errorMessage = error.localizedDescription
             }
-            if let selectedTodayWS = selectedTodayWorkspaceID,
-               !workspaces.contains(where: { $0.id == selectedTodayWS }) {
-                selectedTodayWorkspaceID = nil
-            }
-            let allFollowUps = try service.hybridFollowUps(workspaceID: nil)
-            allFollowUpsCount = allFollowUps.count
-            var followUpCounts: [String: Int] = [:]
-            for item in allFollowUps {
-                guard let personID = item.primary.personID,
-                      let memberWorkspaces = wsMap[personID] else { continue }
-                for wsID in memberWorkspaces {
-                    followUpCounts[wsID, default: 0] += 1
-                }
-            }
-            todayFollowUpCountsByWorkspace = followUpCounts
-            if let activeTodayWS = selectedTodayWorkspaceID {
-                followUps = try service.hybridFollowUps(workspaceID: activeTodayWS)
-            } else {
-                followUps = allFollowUps
-            }
-            if let selectedCategory = mapCategoryFilter,
-               !snapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
-                mapCategoryFilter = nil
-            }
-            personalNotes = try service.personalNotes()
-            noteFolders = try service.noteFolders()
-            hideRules = try service.inboxFilters()
-            executionLogs = try service.executionLogs(limit: 50)
-            isSyncPaired = try service.isSyncPaired()
-            autoSyncEnabled = try service.isAutoSyncEnabled()
-            syncDevices = try service.syncDevices()
-            reloadInboxOnly()
-            dataRevision &+= 1
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
 
+    private func applyFullSnapshot(
+        _ snapshot: AppReloadSnapshot,
+        applyInbox: Bool,
+        applyToday: Bool,
+        applyRelationship: Bool
+    ) {
+        settings = snapshot.settings
+        stats = snapshot.stats
+        coreAppCounts = snapshot.coreAppCounts
+        people = snapshot.people
+        workspaces = snapshot.workspaces
+        identitiesByPerson = snapshot.identitiesByPerson
+        workspaceIDsByPerson = snapshot.workspaceIDsByPerson
+
+        if let selectedWS = selectedWorkspaceID, !workspaces.contains(where: { $0.id == selectedWS }) {
+            selectedWorkspaceID = nil
+        }
+        if selectedTodayWorkspaceID != snapshot.resolvedTodayWorkspaceID {
+            selectedTodayWorkspaceID = snapshot.resolvedTodayWorkspaceID
+        }
+
+        allFollowUpsCount = snapshot.allFollowUpsCount
+        todayFollowUpCountsByWorkspace = snapshot.todayFollowUpCountsByWorkspace
+        if applyToday {
+            followUps = snapshot.followUps
+        }
+
+        if applyRelationship {
+            relationshipSnapshot = snapshot.relationshipSnapshot
+            if let selectedCategory = mapCategoryFilter,
+               !snapshot.relationshipSnapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
+                mapCategoryFilter = nil
+            }
+        }
+
+        personalNotes = snapshot.personalNotes
+        noteFolders = snapshot.noteFolders
+        hideRules = snapshot.hideRules
+        executionLogs = snapshot.executionLogs
+        isSyncPaired = snapshot.isSyncPaired
+        autoSyncEnabled = snapshot.autoSyncEnabled
+        syncDevices = snapshot.syncDevices
+
+        if applyInbox {
+            hybridItems = snapshot.hybridItems
+            scopedUnreadCount = snapshot.scopedUnreadCount
+        }
+
+        dataRevision &+= 1
+        errorMessage = nil
+    }
+
     private func reloadTodayOnly() {
-        do {
-            followUps = try service.hybridFollowUps(workspaceID: selectedTodayWorkspaceID)
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
+        let workspaceID = selectedTodayWorkspaceID
+        todayReloadGeneration &+= 1
+        let generation = todayReloadGeneration
+        todayReloadTask?.cancel()
+
+        if synchronousReloads {
+            do {
+                followUps = try service.hybridFollowUps(workspaceID: workspaceID)
+                errorMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+
+        let service = self.service
+        todayReloadTask = Task { @MainActor [weak self] in
+            do {
+                let items = try await service.fetchTodayFollowUps(workspaceID: workspaceID)
+                guard let self, !Task.isCancelled, self.todayReloadGeneration == generation else { return }
+                self.followUps = items
+                self.errorMessage = nil
+            } catch {
+                guard let self, !Task.isCancelled, self.todayReloadGeneration == generation else { return }
+                self.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -1160,15 +1249,39 @@ final class AppViewModel: ObservableObject {
     }
 
     func reloadRelationshipSnapshot() {
-        do {
-            let snapshot = try service.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
-            relationshipSnapshot = snapshot
-            if let selectedCategory = mapCategoryFilter,
-               !snapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
-                mapCategoryFilter = nil
+        let window = mapActivityWindow
+        relationshipReloadGeneration &+= 1
+        let generation = relationshipReloadGeneration
+        relationshipReloadTask?.cancel()
+
+        if synchronousReloads {
+            do {
+                let snapshot = try service.relationshipNetworkSnapshot(window: window, includeExcluded: true)
+                relationshipSnapshot = snapshot
+                if let selectedCategory = mapCategoryFilter,
+                   !snapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
+                    mapCategoryFilter = nil
+                }
+            } catch {
+                errorMessage = error.localizedDescription
             }
-        } catch {
-            errorMessage = error.localizedDescription
+            return
+        }
+
+        let service = self.service
+        relationshipReloadTask = Task { @MainActor [weak self] in
+            do {
+                let snapshot = try await service.fetchRelationshipSnapshot(window: window, includeExcluded: true)
+                guard let self, !Task.isCancelled, self.relationshipReloadGeneration == generation else { return }
+                self.relationshipSnapshot = snapshot
+                if let selectedCategory = self.mapCategoryFilter,
+                   !snapshot.categories.contains(where: { $0.caseInsensitiveCompare(selectedCategory) == .orderedSame }) {
+                    self.mapCategoryFilter = nil
+                }
+            } catch {
+                guard let self, !Task.isCancelled, self.relationshipReloadGeneration == generation else { return }
+                self.errorMessage = error.localizedDescription
+            }
         }
     }
 

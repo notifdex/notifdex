@@ -5,6 +5,30 @@ public extension Notification.Name {
     static let notifdexCaptureStoreDidChange = Notification.Name("com.notifdex.ios.captureStoreDidChange")
 }
 
+public struct AppReloadSnapshot: @unchecked Sendable {
+    public let settings: CaptureSettingsState
+    public let stats: CaptureStats
+    public let coreAppCounts: [String: Int]
+    public let people: [PersonRecord]
+    public let workspaces: [WorkspaceRecord]
+    public let identitiesByPerson: [String: [PersonIdentity]]
+    public let relationshipSnapshot: RelationshipNetworkSnapshot
+    public let workspaceIDsByPerson: [String: Set<String>]
+    public let allFollowUpsCount: Int
+    public let todayFollowUpCountsByWorkspace: [String: Int]
+    public let followUps: [HybridInboxItem]
+    public let resolvedTodayWorkspaceID: String?
+    public let personalNotes: [PersonalNote]
+    public let noteFolders: [NoteFolder]
+    public let hideRules: [InboxFilter]
+    public let executionLogs: [IntentExecutionLogEntry]
+    public let isSyncPaired: Bool
+    public let autoSyncEnabled: Bool
+    public let syncDevices: [SyncDeviceRecord]
+    public let hybridItems: [HybridInboxItem]
+    public let scopedUnreadCount: Int
+}
+
 /// Authoritative capture & workflow service shared by `CaptureNotificationIntent` and the SwiftUI app.
 /// Mirrors `spec/IOSCapture.tla` and `spec/HybridSync.tla`, backed by shared `NotifdexCore.CaptureStore`.
 public final class CaptureService: @unchecked Sendable {
@@ -252,6 +276,219 @@ public final class CaptureService: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    public func fetchTodayFollowUps(workspaceID: String? = nil) async throws -> [HybridInboxItem] {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [coreStore] in
+                do {
+                    let items = try coreStore.collapsedInbox(
+                        InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: workspaceID)
+                    )
+                    continuation.resume(returning: items)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    public func fetchRelationshipSnapshot(
+        window: RelationshipActivityWindow,
+        includeExcluded: Bool = true
+    ) async throws -> RelationshipNetworkSnapshot {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [coreStore] in
+                do {
+                    let snapshot = try coreStore.relationshipNetworkSnapshot(
+                        window: window,
+                        includeExcluded: includeExcluded
+                    )
+                    continuation.resume(returning: snapshot)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Loads a full, consistent app state snapshot synchronously on `ingestQueue` (used by unit tests & screenshot demos).
+    public func loadFullSnapshot(
+        mapActivityWindow: RelationshipActivityWindow,
+        selectedTodayWorkspaceID: String?,
+        inboxScope: InboxQuery.Scope,
+        inboxReadFilter: InboxQuery.ReadFilter,
+        inboxSearch: String,
+        inboxOrder: InboxQuery.Order,
+        includeUnreadCount: Bool
+    ) throws -> AppReloadSnapshot {
+        try ingestQueue.sync {
+            try loadFullSnapshotLocked(
+                mapActivityWindow: mapActivityWindow,
+                selectedTodayWorkspaceID: selectedTodayWorkspaceID,
+                inboxScope: inboxScope,
+                inboxReadFilter: inboxReadFilter,
+                inboxSearch: inboxSearch,
+                inboxOrder: inboxOrder,
+                includeUnreadCount: includeUnreadCount
+            )
+        }
+    }
+
+    /// Loads a full, consistent app state snapshot off the main thread on `ingestQueue`
+    /// so foregrounding, CloudKit sync completion, and mutations never block `@MainActor`.
+    public func fetchFullSnapshot(
+        mapActivityWindow: RelationshipActivityWindow,
+        selectedTodayWorkspaceID: String?,
+        inboxScope: InboxQuery.Scope,
+        inboxReadFilter: InboxQuery.ReadFilter,
+        inboxSearch: String,
+        inboxOrder: InboxQuery.Order,
+        includeUnreadCount: Bool
+    ) async throws -> AppReloadSnapshot {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [self] in
+                do {
+                    let snapshot = try self.loadFullSnapshotLocked(
+                        mapActivityWindow: mapActivityWindow,
+                        selectedTodayWorkspaceID: selectedTodayWorkspaceID,
+                        inboxScope: inboxScope,
+                        inboxReadFilter: inboxReadFilter,
+                        inboxSearch: inboxSearch,
+                        inboxOrder: inboxOrder,
+                        includeUnreadCount: includeUnreadCount
+                    )
+                    continuation.resume(returning: snapshot)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Must be called on `ingestQueue`.
+    private func loadFullSnapshotLocked(
+        mapActivityWindow: RelationshipActivityWindow,
+        selectedTodayWorkspaceID: String?,
+        inboxScope: InboxQuery.Scope,
+        inboxReadFilter: InboxQuery.ReadFilter,
+        inboxSearch: String,
+        inboxOrder: InboxQuery.Order,
+        includeUnreadCount: Bool
+    ) throws -> AppReloadSnapshot {
+        let settings = try store.loadOrCreateSettings()
+        let summaries = try coreStore.appSummaries()
+        var total = 0
+        var lastCapturedAt: Double?
+        var countByApp: [String: Int] = [:]
+        var lastCapturedByApp: [String: Double] = [:]
+        for summary in summaries {
+            total += summary.count
+            countByApp[summary.appLabel] = summary.count
+            lastCapturedByApp[summary.appLabel] = summary.lastCapturedAt
+            if let existing = lastCapturedAt {
+                lastCapturedAt = max(existing, summary.lastCapturedAt)
+            } else {
+                lastCapturedAt = summary.lastCapturedAt
+            }
+        }
+        let stats = CaptureStats(
+            totalCount: total,
+            lastCapturedAt: lastCapturedAt,
+            countByApp: countByApp,
+            lastCapturedByApp: lastCapturedByApp
+        )
+
+        let collapsedForCounts = try coreStore.collapsedInbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
+        var coreAppCounts: [String: Int] = [:]
+        for item in collapsedForCounts {
+            coreAppCounts[item.primary.app, default: 0] += 1
+        }
+
+        let people = try coreStore.people(in: nil)
+        let workspaces = try coreStore.workspaces()
+        let identitiesByPerson = try coreStore.allIdentitiesByPerson()
+        let relationshipSnapshot = try coreStore.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
+
+        var wsMap: [String: Set<String>] = [:]
+        for node in relationshipSnapshot.nodes {
+            wsMap[node.personID] = Set(node.workspaceIDs)
+        }
+
+        let resolvedTodayWS: String?
+        if let selectedTodayWorkspaceID, workspaces.contains(where: { $0.id == selectedTodayWorkspaceID }) {
+            resolvedTodayWS = selectedTodayWorkspaceID
+        } else {
+            resolvedTodayWS = nil
+        }
+
+        let allFollowUps = try coreStore.collapsedInbox(
+            InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: nil)
+        )
+        var followUpCounts: [String: Int] = [:]
+        for item in allFollowUps {
+            guard let personID = item.primary.personID,
+                  let memberWorkspaces = wsMap[personID] else { continue }
+            for wsID in memberWorkspaces {
+                followUpCounts[wsID, default: 0] += 1
+            }
+        }
+        let followUps: [HybridInboxItem]
+        if let activeTodayWS = resolvedTodayWS {
+            followUps = try coreStore.collapsedInbox(
+                InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: activeTodayWS)
+            )
+        } else {
+            followUps = allFollowUps
+        }
+
+        let personalNotes = try coreStore.personalNotes()
+        let noteFolders = try coreStore.noteFolders()
+        let hideRules = try coreStore.inboxFilters()
+        let executionLogs = try store.fetchExecutionLogs(limit: 50)
+        let isSyncPaired = try coreStore.isSyncPaired()
+        let autoSyncEnabled = try coreStore.isAutoSyncEnabled()
+        let syncDevices = try coreStore.syncDevices()
+
+        let inboxQuery = InboxQuery(
+            scope: inboxScope,
+            search: inboxSearch,
+            limit: 200,
+            readFilter: inboxReadFilter,
+            order: inboxOrder
+        )
+        let hybridItems = try coreStore.collapsedInbox(inboxQuery)
+        let scopedUnreadCount: Int
+        if includeUnreadCount {
+            let unreadQuery = InboxQuery(scope: inboxScope, search: inboxSearch, limit: 1, readFilter: .unread)
+            scopedUnreadCount = try coreStore.countUnread(matching: unreadQuery, excludeHidden: false)
+        } else {
+            scopedUnreadCount = 0
+        }
+
+        return AppReloadSnapshot(
+            settings: settings,
+            stats: stats,
+            coreAppCounts: coreAppCounts,
+            people: people,
+            workspaces: workspaces,
+            identitiesByPerson: identitiesByPerson,
+            relationshipSnapshot: relationshipSnapshot,
+            workspaceIDsByPerson: wsMap,
+            allFollowUpsCount: allFollowUps.count,
+            todayFollowUpCountsByWorkspace: followUpCounts,
+            followUps: followUps,
+            resolvedTodayWorkspaceID: resolvedTodayWS,
+            personalNotes: personalNotes,
+            noteFolders: noteFolders,
+            hideRules: hideRules,
+            executionLogs: executionLogs,
+            isSyncPaired: isSyncPaired,
+            autoSyncEnabled: autoSyncEnabled,
+            syncDevices: syncDevices,
+            hybridItems: hybridItems,
+            scopedUnreadCount: scopedUnreadCount
+        )
     }
 
     @discardableResult

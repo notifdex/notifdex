@@ -6,6 +6,28 @@ struct TodayView: View {
     @ObservedObject var viewModel: AppViewModel
     @State private var inspectedItem: HybridInboxItem?
     @State private var completingIDs: Set<Int64> = []
+    @State private var selectedIDs: Set<Int64> = []
+    @State private var isSelecting = false
+
+    private var isInSelectionMode: Bool {
+        isSelecting || !selectedIDs.isEmpty
+    }
+
+    private var visibleEntries: [InboxEntry] {
+        viewModel.followUps.map(\.primary)
+    }
+
+    private var visibleIDs: Set<Int64> {
+        Set(visibleEntries.map(\.id))
+    }
+
+    private var selectedEntries: [InboxEntry] {
+        InboxSelectionState.resolveTargets(ids: selectedIDs, visibleEntries: visibleEntries)
+    }
+
+    private var bulkSummary: InboxBulkActionSummary {
+        InboxBulkActionSummary(entries: selectedEntries)
+    }
 
     var body: some View {
         NavigationStack {
@@ -36,20 +58,37 @@ struct TodayView: View {
                             ForEach(viewModel.followUps) { item in
                                 let entry = item.primary
                                 let isCompleting = completingIDs.contains(item.id)
+                                let isSelected = selectedIDs.contains(item.id)
                                 HStack(alignment: .top, spacing: 12) {
-                                    Button {
-                                        completeWithAnimation(entry)
-                                    } label: {
-                                        Image(systemName: isCompleting ? "checkmark.circle.fill" : "circle")
-                                            .font(.title3)
-                                            .contentTransition(.symbolEffect(.replace))
-                                            .foregroundStyle(isCompleting ? NotifdexTheme.celadon : NotifdexTheme.prussian)
+                                    if isInSelectionMode {
+                                        Button {
+                                            toggleSelection(item.id)
+                                        } label: {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .font(.title3)
+                                                .foregroundStyle(isSelected ? NotifdexTheme.prussian : .secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(isSelected ? "Deselect follow-up" : "Select follow-up")
+                                    } else {
+                                        Button {
+                                            completeWithAnimation(entry)
+                                        } label: {
+                                            Image(systemName: isCompleting ? "checkmark.circle.fill" : "circle")
+                                                .font(.title3)
+                                                .contentTransition(.symbolEffect(.replace))
+                                                .foregroundStyle(isCompleting ? NotifdexTheme.celadon : NotifdexTheme.prussian)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Complete follow-up")
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Complete follow-up")
 
                                     Button {
-                                        inspectedItem = item
+                                        if isInSelectionMode {
+                                            toggleSelection(item.id)
+                                        } else {
+                                            inspectedItem = item
+                                        }
                                     } label: {
                                         VStack(alignment: .leading, spacing: 4) {
                                             HStack(spacing: 6) {
@@ -101,13 +140,48 @@ struct TodayView: View {
                                 }
                                 .padding(.vertical, 4)
                                 .opacity(isCompleting ? 0.55 : 1.0)
+                                .listRowBackground(isSelected ? NotifdexTheme.prussian.opacity(0.10) : Color.clear)
                                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                     Button {
                                         completeWithAnimation(entry)
                                     } label: {
-                                        Label("Done", systemImage: "checkmark")
+                                        Label("Done", systemImage: "checkmark.circle")
                                     }
                                     .tint(NotifdexTheme.celadon)
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        withAnimation(.snappy(duration: 0.25)) {
+                                            viewModel.snoozeFollowUps([entry], preset: .tomorrow)
+                                        }
+                                    } label: {
+                                        Label("Tomorrow", systemImage: "clock.arrow.circlepath")
+                                    }
+                                    .tint(NotifdexTheme.sienna)
+                                }
+                                .contextMenu {
+                                    Button {
+                                        toggleSelection(item.id)
+                                    } label: {
+                                        Label(isSelected ? "Deselect" : "Select",
+                                              systemImage: isSelected ? "checkmark.circle.fill" : "checkmark.circle")
+                                    }
+                                    Divider()
+                                    Button {
+                                        completeWithAnimation(entry)
+                                    } label: {
+                                        Label("Mark Done", systemImage: "checkmark.circle")
+                                    }
+                                    Menu {
+                                        ForEach(FollowUpSnoozePreset.allCases) { preset in
+                                            Button(preset.title) {
+                                                viewModel.snoozeFollowUps([entry], preset: preset)
+                                            }
+                                        }
+                                    } label: {
+                                        Label("Snooze", systemImage: "clock.arrow.circlepath")
+                                    }
                                 }
                             }
                         }
@@ -116,10 +190,121 @@ struct TodayView: View {
                     .refreshable { viewModel.reload() }
                 }
             }
-            .navigationTitle("Today")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !selectedIDs.isEmpty {
+                    todayBulkActionBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: selectedIDs.isEmpty)
+            .onChange(of: viewModel.followUps.map(\.id)) { _, newIDs in
+                let pruned = InboxSelectionState.pruningUnavailable(selection: selectedIDs, visibleIDs: Set(newIDs))
+                if pruned != selectedIDs {
+                    selectedIDs = pruned
+                    if pruned.isEmpty { isSelecting = false }
+                }
+            }
+            .navigationTitle(isInSelectionMode ? "\(selectedIDs.count) selected" : "Today")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if isInSelectionMode {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Cancel") {
+                            clearSelection()
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        let allSelected = !visibleIDs.isEmpty && visibleIDs.isSubset(of: selectedIDs)
+                        Button(allSelected ? "Clear" : "Select All") {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            selectedIDs = InboxSelectionState.toggledSelectAll(current: selectedIDs, visibleIDs: visibleIDs)
+                            if selectedIDs.isEmpty { isSelecting = false }
+                        }
+                        .disabled(visibleIDs.isEmpty)
+                    }
+                } else if !viewModel.followUps.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Select") {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.snappy(duration: 0.18)) {
+                                isSelecting = true
+                            }
+                        }
+                    }
+                }
+            }
             .sheet(item: $inspectedItem) { item in
                 HybridNotificationDetailSheet(item: item, viewModel: viewModel)
             }
+        }
+    }
+
+    private var todayBulkActionBar: some View {
+        let summary = bulkSummary
+        return HStack(spacing: 12) {
+            Button {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                viewModel.completeFollowUps(selectedEntries)
+                clearSelection()
+            } label: {
+                Label(summary.markDoneTitle, systemImage: "checkmark.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NotifdexTheme.celadon)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.plain)
+            .disabled(!summary.canMarkDone)
+
+            Divider()
+                .frame(height: 20)
+
+            Menu {
+                ForEach(FollowUpSnoozePreset.allCases) { preset in
+                    Button(preset.title) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        viewModel.snoozeFollowUps(selectedEntries, preset: preset)
+                        clearSelection()
+                    }
+                }
+            } label: {
+                Label("Snooze", systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NotifdexTheme.sienna)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .disabled(!summary.canSnooze)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func toggleSelection(_ id: Int64) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.snappy(duration: 0.18)) {
+            if selectedIDs.contains(id) {
+                selectedIDs.remove(id)
+                if selectedIDs.isEmpty { isSelecting = false }
+            } else {
+                selectedIDs.insert(id)
+                isSelecting = true
+            }
+        }
+    }
+
+    private func clearSelection() {
+        withAnimation(.snappy(duration: 0.18)) {
+            selectedIDs.removeAll()
+            isSelecting = false
         }
     }
 

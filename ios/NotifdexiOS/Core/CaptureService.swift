@@ -205,10 +205,36 @@ public final class CaptureService: @unchecked Sendable {
     public func hybridInbox(
         scope: InboxQuery.Scope = .inbox(app: nil, saved: false),
         readFilter: InboxQuery.ReadFilter = .all,
-        search: String = ""
+        search: String = "",
+        order: InboxQuery.Order = .newestFirst
     ) throws -> [HybridInboxItem] {
-        let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: .newestFirst)
+        let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: order)
         return try coreStore.collapsedInbox(query)
+    }
+
+    public func countUnread(
+        scope: InboxQuery.Scope,
+        search: String = "",
+        excludeHidden: Bool = false
+    ) throws -> Int {
+        let query = InboxQuery(scope: scope, search: search, limit: 1, readFilter: .unread)
+        return try coreStore.countUnread(matching: query, excludeHidden: excludeHidden)
+    }
+
+    @discardableResult
+    public func markAllRead(
+        scope: InboxQuery.Scope,
+        search: String = "",
+        excludeHidden: Bool = false
+    ) throws -> [Int64] {
+        try ingestQueue.sync {
+            let query = InboxQuery(scope: scope, search: search, limit: 1, readFilter: .unread)
+            let transitioned = try coreStore.markAllRead(matching: query, excludeHidden: excludeHidden)
+            if !transitioned.isEmpty {
+                notifyChanged()
+            }
+            return transitioned
+        }
     }
 
     public func hybridFollowUps(workspaceID: String? = nil) throws -> [HybridInboxItem] {
@@ -244,9 +270,29 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    public func setRead(_ ids: [Int64], read: Bool) throws -> [Int64] {
+        guard !ids.isEmpty else { return [] }
+        return try ingestQueue.sync {
+            let transitioned = try coreStore.setReadReturningTransitioned(ids, read: read)
+            if !transitioned.isEmpty {
+                notifyChanged()
+            }
+            return transitioned
+        }
+    }
+
     public func setFlag(_ id: Int64, flagged: Bool) throws {
         try ingestQueue.sync {
             try coreStore.setFlag(id, flagged: flagged)
+            notifyChanged()
+        }
+    }
+
+    public func setFlag(_ ids: [Int64], flagged: Bool) throws {
+        guard !ids.isEmpty else { return }
+        try ingestQueue.sync {
+            try coreStore.setFlag(ids, flagged: flagged)
             notifyChanged()
         }
     }
@@ -258,9 +304,25 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func setSaved(_ ids: [Int64], saved: Bool) throws {
+        guard !ids.isEmpty else { return }
+        try ingestQueue.sync {
+            try coreStore.setSaved(ids, saved: saved)
+            notifyChanged()
+        }
+    }
+
     public func scheduleFollowUp(_ id: Int64, dueAt: Double) throws {
         try ingestQueue.sync {
             try coreStore.schedule(id, dueAt: dueAt)
+            notifyChanged()
+        }
+    }
+
+    public func scheduleFollowUps(_ ids: [Int64], dueAt: Double) throws {
+        guard !ids.isEmpty else { return }
+        try ingestQueue.sync {
+            try coreStore.schedule(ids, dueAt: dueAt)
             notifyChanged()
         }
     }
@@ -272,6 +334,14 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func completeFollowUps(_ ids: [Int64]) throws {
+        guard !ids.isEmpty else { return }
+        try ingestQueue.sync {
+            try coreStore.complete(ids)
+            notifyChanged()
+        }
+    }
+
     public func hideAlert(_ id: Int64) throws {
         try ingestQueue.sync {
             try coreStore.hideAlert(id)
@@ -279,9 +349,25 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func hideAlerts(_ ids: [Int64]) throws {
+        guard !ids.isEmpty else { return }
+        try ingestQueue.sync {
+            try coreStore.hideAlerts(ids)
+            notifyChanged()
+        }
+    }
+
     public func restoreAlert(_ id: Int64) throws {
         try ingestQueue.sync {
             try coreStore.restoreAlert(id)
+            notifyChanged()
+        }
+    }
+
+    public func restoreAlerts(_ ids: [Int64]) throws {
+        guard !ids.isEmpty else { return }
+        try ingestQueue.sync {
+            try coreStore.restoreAlerts(ids)
             notifyChanged()
         }
     }
@@ -299,6 +385,18 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    public func addHideRules(_ matches: [InboxRuleMatch]) throws -> [InboxRuleMatch] {
+        guard !matches.isEmpty else { return [] }
+        return try ingestQueue.sync {
+            let added = try coreStore.addHideRules(matches)
+            if !added.isEmpty {
+                notifyChanged()
+            }
+            return added
+        }
+    }
+
     public func setHideRuleEnabled(_ match: InboxRuleMatch, enabled: Bool) throws {
         try ingestQueue.sync {
             try coreStore.setHideRuleEnabled(match, enabled: enabled)
@@ -309,6 +407,14 @@ public final class CaptureService: @unchecked Sendable {
     public func removeHideRule(_ match: InboxRuleMatch) throws {
         try ingestQueue.sync {
             try coreStore.removeHideRule(match)
+            notifyChanged()
+        }
+    }
+
+    public func removeHideRules(_ matches: [InboxRuleMatch]) throws {
+        guard !matches.isEmpty else { return }
+        try ingestQueue.sync {
+            try coreStore.removeHideRules(matches)
             notifyChanged()
         }
     }

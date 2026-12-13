@@ -13,16 +13,24 @@ enum InboxTabFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum IOSHideAction: Equatable {
-    case alert(Int64)
-    case rule(InboxRuleMatch)
+struct FollowUpRestorePoint: Equatable {
+    let id: Int64
+    let dueAt: Double
+}
 
-    var bannerText: String {
-        switch self {
-        case .alert: "Alert hidden."
-        case .rule(let match): "Hid matching \(match.app) alerts."
-        }
-    }
+enum IOSTriageUndoAction: Equatable {
+    case restoreAlerts([Int64])
+    case removeHideRules([InboxRuleMatch])
+    case setRead([Int64], read: Bool)
+    case rescheduleFollowUps([FollowUpRestorePoint])
+}
+
+struct HybridInboxSection: Identifiable {
+    let app: String?
+    let items: [HybridInboxItem]
+    let expanded: Bool
+
+    var id: String { app ?? "__all__" }
 }
 
 struct SafariSheetURL: Identifiable, Equatable {
@@ -72,7 +80,15 @@ final class AppViewModel: ObservableObject {
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
     @Published var hideRules: [InboxFilter] = []
-    @Published var lastHideAction: IOSHideAction? = nil
+    @Published var scopedUnreadCount: Int = 0
+    @Published var inboxCaptureOrder: InboxQuery.Order = .newestFirst {
+        didSet {
+            if inboxCaptureOrder != oldValue {
+                reloadInboxOnly()
+            }
+        }
+    }
+    @Published var inboxPresentation: InboxPresentation = InboxPresentation(order: .recent)
 
     @Published var settings: CaptureSettingsState = CaptureSettingsState(deviceID: "initializing")
     @Published var stats: CaptureStats = CaptureStats()
@@ -117,6 +133,7 @@ final class AppViewModel: ObservableObject {
 
     @Published var errorMessage: String? = nil
     @Published var toastMessage: String? = nil
+    @Published var toastUndoAction: IOSTriageUndoAction? = nil
     @Published var safariSheetItem: SafariSheetURL? = nil
     @Published var dataRevision: Int = 0
 
@@ -443,17 +460,56 @@ final class AppViewModel: ObservableObject {
         return noteFolders.first(where: { $0.id == folderID })?.name
     }
 
-    func showToast(_ message: String) {
+    var inboxSections: [HybridInboxSection] {
+        guard !hybridItems.isEmpty else { return [] }
+        if inboxPresentation.order == .recent {
+            return [HybridInboxSection(app: nil, items: hybridItems, expanded: true)]
+        }
+        let grouped = Dictionary(grouping: hybridItems, by: { $0.primary.app })
+        return grouped.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.compactMap { app in
+            grouped[app].map { HybridInboxSection(app: app, items: $0, expanded: inboxPresentation.isExpanded(app)) }
+        }
+    }
+
+    var supportsScopedMarkAllRead: Bool {
+        inboxFilter != .hidden
+    }
+
+    var scopedMarkAllReadTitle: String {
+        InboxSelectionState.markAllReadButtonTitle(
+            unreadCount: scopedUnreadCount,
+            app: selectedAppFilter,
+            search: searchText
+        )
+    }
+
+    func toggleAppSection(_ app: String) {
+        inboxPresentation.toggle(app)
+    }
+
+    func expandAllAppSections() {
+        inboxPresentation.expandAll()
+    }
+
+    func collapseAllAppSections() {
+        let apps = Array(Set(hybridItems.map { $0.primary.app }))
+        inboxPresentation.collapseAll(apps: apps)
+    }
+
+    func showToast(_ message: String, undoAction: IOSTriageUndoAction? = nil) {
         toastDismissTask?.cancel()
         withAnimation(.snappy(duration: 0.28)) {
             toastMessage = message
+            toastUndoAction = undoAction
         }
+        let durationNs: UInt64 = undoAction == nil ? 2_600_000_000 : 4_800_000_000
         toastDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            try? await Task.sleep(nanoseconds: durationNs)
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.25)) {
                 if self?.toastMessage == message {
                     self?.toastMessage = nil
+                    self?.toastUndoAction = nil
                 }
             }
         }
@@ -463,6 +519,28 @@ final class AppViewModel: ObservableObject {
         toastDismissTask?.cancel()
         withAnimation(.easeOut(duration: 0.2)) {
             toastMessage = nil
+            toastUndoAction = nil
+        }
+    }
+
+    func performToastUndo() {
+        guard let undo = toastUndoAction else { return }
+        toastDismissTask?.cancel()
+        toastMessage = nil
+        toastUndoAction = nil
+        performAction(toast: "Undone.") {
+            switch undo {
+            case .restoreAlerts(let ids):
+                try service.restoreAlerts(ids)
+            case .removeHideRules(let rules):
+                try service.removeHideRules(rules)
+            case .setRead(let ids, let read):
+                _ = try service.setRead(ids, read: read)
+            case .rescheduleFollowUps(let restorePoints):
+                for point in restorePoints {
+                    try service.scheduleFollowUp(point.id, dueAt: point.dueAt)
+                }
+            }
         }
     }
 
@@ -815,28 +893,39 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    private var currentInboxScopeAndReadFilter: (scope: InboxQuery.Scope, readFilter: InboxQuery.ReadFilter) {
+        switch inboxFilter {
+        case .all:
+            return (.inbox(app: selectedAppFilter, saved: false), .all)
+        case .unread:
+            return (.inbox(app: selectedAppFilter, saved: false), .unread)
+        case .flagged:
+            return (.flagged(app: selectedAppFilter), .all)
+        case .saved:
+            return (.inbox(app: selectedAppFilter, saved: true), .all)
+        case .hidden:
+            return (.hidden(app: selectedAppFilter), .all)
+        }
+    }
+
     private func reloadInboxOnly() {
         do {
-            let scope: InboxQuery.Scope
-            let readFilter: InboxQuery.ReadFilter
-            switch inboxFilter {
-            case .all:
-                scope = .inbox(app: selectedAppFilter, saved: false)
-                readFilter = .all
-            case .unread:
-                scope = .inbox(app: selectedAppFilter, saved: false)
-                readFilter = .unread
-            case .flagged:
-                scope = .flagged(app: selectedAppFilter)
-                readFilter = .all
-            case .saved:
-                scope = .inbox(app: selectedAppFilter, saved: true)
-                readFilter = .all
-            case .hidden:
-                scope = .hidden(app: selectedAppFilter)
-                readFilter = .all
+            let (scope, readFilter) = currentInboxScopeAndReadFilter
+            hybridItems = try service.hybridInbox(
+                scope: scope,
+                readFilter: readFilter,
+                search: searchText,
+                order: inboxCaptureOrder
+            )
+            if supportsScopedMarkAllRead {
+                scopedUnreadCount = try service.countUnread(
+                    scope: scope,
+                    search: searchText,
+                    excludeHidden: false
+                )
+            } else {
+                scopedUnreadCount = 0
             }
-            hybridItems = try service.hybridInbox(scope: scope, readFilter: readFilter, search: searchText)
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -846,15 +935,72 @@ final class AppViewModel: ObservableObject {
     // MARK: - Workflow Actions
 
     func toggleRead(_ entry: InboxEntry) {
-        performAction { try service.setRead(entry.id, read: !entry.isRead) }
+        setRead([entry.id], read: !entry.isRead)
+    }
+
+    func setRead(_ ids: [Int64], read: Bool) {
+        guard !ids.isEmpty else { return }
+        var transitioned: [Int64] = []
+        performAction {
+            transitioned = try service.setRead(ids, read: read)
+        }
+        if !transitioned.isEmpty {
+            let label = transitioned.count == 1 ? "alert" : "alerts"
+            showToast(
+                "Marked \(transitioned.count) \(label) \(read ? "read" : "unread").",
+                undoAction: .setRead(transitioned, read: !read)
+            )
+        }
+    }
+
+    func markAllScopedRead() {
+        guard supportsScopedMarkAllRead else { return }
+        let (scope, _) = currentInboxScopeAndReadFilter
+        var transitioned: [Int64] = []
+        performAction {
+            transitioned = try service.markAllRead(
+                scope: scope,
+                search: searchText,
+                excludeHidden: false
+            )
+        }
+        if !transitioned.isEmpty {
+            let label = transitioned.count == 1 ? "alert" : "alerts"
+            showToast(
+                "Marked \(transitioned.count) \(label) read.",
+                undoAction: .setRead(transitioned, read: false)
+            )
+        }
     }
 
     func toggleFlag(_ entry: InboxEntry) {
-        performAction { try service.setFlag(entry.id, flagged: !entry.isFlagged) }
+        setFlag([entry.id], flagged: !entry.isFlagged)
+    }
+
+    func setFlag(_ ids: [Int64], flagged: Bool) {
+        guard !ids.isEmpty else { return }
+        let label = ids.count == 1 ? "alert" : "alerts"
+        let msg = ids.count == 1
+            ? (flagged ? "Alert flagged." : "Flag removed.")
+            : (flagged ? "Flagged \(ids.count) \(label)." : "Removed flag from \(ids.count) \(label).")
+        performAction(toast: msg) {
+            try service.setFlag(ids, flagged: flagged)
+        }
     }
 
     func toggleSaved(_ entry: InboxEntry) {
-        performAction { try service.setSaved(entry.id, saved: !entry.saved) }
+        setSaved([entry.id], saved: !entry.saved)
+    }
+
+    func setSaved(_ ids: [Int64], saved: Bool) {
+        guard !ids.isEmpty else { return }
+        let label = ids.count == 1 ? "alert" : "alerts"
+        let msg = ids.count == 1
+            ? (saved ? "Saved for later." : "Removed from Saved.")
+            : (saved ? "Saved \(ids.count) \(label)." : "Removed \(ids.count) \(label) from Saved.")
+        performAction(toast: msg) {
+            try service.setSaved(ids, saved: saved)
+        }
     }
 
     func scheduleFollowUp(_ entry: InboxEntry, dueDate: Date) {
@@ -863,35 +1009,91 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func completeFollowUp(_ entry: InboxEntry) {
-        performAction(toast: "Follow-up completed.") {
-            try service.completeFollowUp(entry.id)
+    func scheduleFollowUps(_ ids: [Int64], preset: FollowUpSchedulePreset) {
+        guard !ids.isEmpty else { return }
+        let label = ids.count == 1 ? "follow-up" : "follow-ups"
+        performAction(toast: "Scheduled \(ids.count) \(label) for \(preset.title).") {
+            try service.scheduleFollowUps(ids, dueAt: preset.targetDueAt())
         }
+    }
+
+    func snoozeFollowUps(_ entries: [InboxEntry], preset: FollowUpSnoozePreset) {
+        let openEntries = entries.filter { $0.dueAt != nil && !$0.done }
+        guard !openEntries.isEmpty else { return }
+        let restorePoints = openEntries.compactMap { entry in
+            entry.dueAt.map { FollowUpRestorePoint(id: entry.id, dueAt: $0) }
+        }
+        let ids = openEntries.map(\.id)
+        performAction {
+            try service.scheduleFollowUps(ids, dueAt: preset.targetDueAt())
+        }
+        let label = ids.count == 1 ? "follow-up" : "follow-ups"
+        showToast(
+            "Snoozed \(ids.count) \(label) to \(preset.title).",
+            undoAction: restorePoints.isEmpty ? nil : .rescheduleFollowUps(restorePoints)
+        )
+    }
+
+    func completeFollowUp(_ entry: InboxEntry) {
+        completeFollowUps([entry])
+    }
+
+    func completeFollowUps(_ entries: [InboxEntry]) {
+        guard !entries.isEmpty else { return }
+        let restorePoints = entries.compactMap { entry in
+            entry.dueAt.map { FollowUpRestorePoint(id: entry.id, dueAt: $0) }
+        }
+        let ids = entries.map(\.id)
+        performAction {
+            try service.completeFollowUps(ids)
+        }
+        let msg = ids.count == 1 ? "Follow-up completed." : "Completed \(ids.count) follow-ups."
+        showToast(
+            msg,
+            undoAction: restorePoints.isEmpty ? nil : .rescheduleFollowUps(restorePoints)
+        )
     }
 
     func hideAlert(_ entry: InboxEntry) {
-        performAction(toast: "Alert hidden.") {
-            try service.hideAlert(entry.id)
-            lastHideAction = .alert(entry.id)
+        hideAlerts([entry.id])
+    }
+
+    func hideAlerts(_ ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        performAction {
+            try service.hideAlerts(ids)
         }
+        let msg = ids.count == 1 ? "Alert hidden." : "Hid \(ids.count) alerts."
+        showToast(msg, undoAction: .restoreAlerts(ids))
     }
 
     func restoreAlert(_ entry: InboxEntry) {
-        performAction(toast: "Alert restored.") {
-            try service.restoreAlert(entry.id)
-            if lastHideAction == .alert(entry.id) {
-                lastHideAction = nil
-            }
+        restoreAlerts([entry.id])
+    }
+
+    func restoreAlerts(_ ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        let msg = ids.count == 1 ? "Alert restored." : "Restored \(ids.count) alerts."
+        performAction(toast: msg) {
+            try service.restoreAlerts(ids)
         }
     }
 
     func addHideRule(app: String, field: InboxRuleMatch.Field, text: String) {
-        let match = InboxRuleMatch(app: app, field: field, text: text)
-        performAction(toast: "Hide rule added.") {
-            let added = try service.addHideRule(match)
-            if added {
-                lastHideAction = .rule(match)
-            }
+        addHideRules([InboxRuleMatch(app: app, field: field, text: text)])
+    }
+
+    func addHideRules(_ matches: [InboxRuleMatch]) {
+        guard !matches.isEmpty else { return }
+        var added: [InboxRuleMatch] = []
+        performAction {
+            added = try service.addHideRules(matches)
+        }
+        if !added.isEmpty {
+            let msg = added.count == 1
+                ? "Hid matching \(added[0].app) alerts."
+                : "Added \(added.count) hide rules."
+            showToast(msg, undoAction: .removeHideRules(added))
         }
     }
 
@@ -904,22 +1106,6 @@ final class AppViewModel: ObservableObject {
     func removeHideRule(_ match: InboxRuleMatch) {
         performAction(toast: "Hide rule removed.") {
             try service.removeHideRule(match)
-            if lastHideAction == .rule(match) {
-                lastHideAction = nil
-            }
-        }
-    }
-
-    func undoLastHide() {
-        guard let action = lastHideAction else { return }
-        performAction(toast: "Hide undone.") {
-            switch action {
-            case .alert(let id):
-                try service.restoreAlert(id)
-            case .rule(let match):
-                try service.removeHideRule(match)
-            }
-            lastHideAction = nil
         }
     }
 
@@ -988,8 +1174,17 @@ final class AppViewModel: ObservableObject {
     }
 
     func deleteAlert(_ item: HybridInboxItem) {
-        performAction(toast: "Deleted alert from this iPhone.", triggersSync: false) {
-            _ = try service.deleteObservations(item.observationIDs)
+        deleteAlerts([item])
+    }
+
+    func deleteAlerts(_ items: [HybridInboxItem]) {
+        let allIDs = items.flatMap(\.observationIDs)
+        guard !allIDs.isEmpty else { return }
+        let msg = items.count == 1
+            ? "Deleted alert from this iPhone."
+            : "Deleted \(items.count) alerts from this iPhone."
+        performAction(toast: msg, triggersSync: false) {
+            _ = try service.deleteObservations(allIDs)
         }
     }
 

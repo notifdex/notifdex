@@ -1759,4 +1759,182 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertNil(viewModel.selectedTodayWorkspaceID)
         XCTAssertEqual(viewModel.followUps.map(\.primary.id), [workAlert, friendsAlert, sharedAlert, unlinkedAlert])
     }
+
+    // MARK: - Issue #295: Gmail-Style Bulk Triage, Sort/Group, and Unified Undo
+
+    @MainActor
+    func testBulkReadMarkAllReadAndUndoRestoreOnlyTransitionedAlerts() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_000_000
+
+        let (id1, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Messages", title: "Alex", subtitle: "", body: "First unread",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (id2, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Messages", title: "Priya", subtitle: "", body: "Already read",
+            capturedAt: baseTime + 10, origin: .iphone, channel: .iosShortcuts
+        )
+        let (id3, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Gmail", title: "Maya", subtitle: "", body: "Second unread",
+            capturedAt: baseTime + 20, origin: .iphone, channel: .iosShortcuts
+        )
+        try service.setRead(id2, read: true)
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        XCTAssertEqual(viewModel.scopedUnreadCount, 2)
+        XCTAssertEqual(viewModel.scopedMarkAllReadTitle, "Mark all read (2)")
+
+        // Scoped to Messages: Mark all read only marks id1, leaving Gmail (id3) unread
+        viewModel.selectedAppFilter = "Messages"
+        XCTAssertEqual(viewModel.scopedUnreadCount, 1)
+        XCTAssertEqual(viewModel.scopedMarkAllReadTitle, "Mark 1 Messages read")
+
+        viewModel.markAllScopedRead()
+        XCTAssertEqual(viewModel.scopedUnreadCount, 0)
+        XCTAssertEqual(try service.entry(id: id1)?.isRead, true)
+        XCTAssertEqual(try service.entry(id: id2)?.isRead, true)
+        XCTAssertEqual(try service.entry(id: id3)?.isRead, false)
+        XCTAssertEqual(viewModel.toastUndoAction, .setRead([id1], read: false))
+
+        // Undo only restores id1 (not id2 which was already read)
+        viewModel.performToastUndo()
+        XCTAssertEqual(try service.entry(id: id1)?.isRead, false)
+        XCTAssertEqual(try service.entry(id: id2)?.isRead, true)
+        XCTAssertEqual(try service.entry(id: id3)?.isRead, false)
+        XCTAssertNil(viewModel.toastUndoAction)
+    }
+
+    @MainActor
+    func testBulkFlagSaveHideHideRulesAndUndo() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_010_000
+
+        let (id1, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Slack", title: "Build Bot", subtitle: "", body: "Deploy succeeded",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (id2, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Slack", title: "Release Bot", subtitle: "", body: "Build finished",
+            capturedAt: baseTime + 10, origin: .iphone, channel: .iosShortcuts
+        )
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        viewModel.setFlag([id1, id2], flagged: true)
+        XCTAssertEqual(try service.entry(id: id1)?.isFlagged, true)
+        XCTAssertEqual(try service.entry(id: id2)?.isFlagged, true)
+
+        viewModel.setSaved([id1, id2], saved: true)
+        XCTAssertEqual(try service.entry(id: id1)?.saved, true)
+        XCTAssertEqual(try service.entry(id: id2)?.saved, true)
+
+        // Bulk hide alerts + Undo restores both
+        viewModel.hideAlerts([id1, id2])
+        XCTAssertTrue(viewModel.hybridItems.isEmpty)
+        XCTAssertEqual(viewModel.toastUndoAction, .restoreAlerts([id1, id2]))
+        viewModel.performToastUndo()
+        XCTAssertEqual(viewModel.hybridItems.count, 2)
+
+        // Bulk hide by title rules + Undo removes rules
+        let summary = InboxBulkActionSummary(entries: viewModel.hybridItems.map(\.primary))
+        XCTAssertTrue(summary.canHideByTitle)
+        XCTAssertTrue(summary.canHideByBody)
+        viewModel.addHideRules(summary.titleHideRules)
+        XCTAssertTrue(viewModel.hybridItems.isEmpty)
+        XCTAssertEqual(viewModel.hideRules.count, 2)
+        viewModel.performToastUndo()
+        XCTAssertEqual(viewModel.hideRules.count, 0)
+        XCTAssertEqual(viewModel.hybridItems.count, 2)
+    }
+
+    @MainActor
+    func testBulkFollowUpScheduleSnoozeCompleteAndUndo() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_020_000
+
+        let (id1, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Messages", title: "Alex", subtitle: "", body: "Follow up 1",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (id2, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Gmail", title: "Priya", subtitle: "", body: "Follow up 2",
+            capturedAt: baseTime + 10, origin: .iphone, channel: .iosShortcuts
+        )
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        viewModel.scheduleFollowUps([id1, id2], preset: .today)
+        XCTAssertEqual(viewModel.followUps.count, 2)
+
+        let originalDueByID = Dictionary(uniqueKeysWithValues: viewModel.followUps.compactMap { item in
+            item.primary.dueAt.map { (item.primary.id, $0) }
+        })
+
+        // Bulk snooze + Undo restores original due dates
+        viewModel.snoozeFollowUps(viewModel.followUps.map(\.primary), preset: .nextWeek)
+        let snoozedDue1 = try XCTUnwrap(try service.entry(id: id1)?.dueAt)
+        XCTAssertGreaterThan(snoozedDue1, try XCTUnwrap(originalDueByID[id1]))
+        viewModel.performToastUndo()
+        XCTAssertEqual(try service.entry(id: id1)?.dueAt, originalDueByID[id1])
+        XCTAssertEqual(try service.entry(id: id2)?.dueAt, originalDueByID[id2])
+
+        // Bulk complete + Undo re-opens follow-ups
+        viewModel.completeFollowUps(viewModel.followUps.map(\.primary))
+        XCTAssertTrue(viewModel.followUps.isEmpty)
+        viewModel.performToastUndo()
+        XCTAssertEqual(viewModel.followUps.count, 2)
+    }
+
+    @MainActor
+    func testInboxSortOrderAndGroupByAppSections() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_030_000
+
+        let (oldestID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "WhatsApp", title: "Oldest", subtitle: "", body: "1",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (middleID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Gmail", title: "Middle", subtitle: "", body: "2",
+            capturedAt: baseTime + 60, origin: .iphone, channel: .iosShortcuts
+        )
+        let (newestID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "WhatsApp", title: "Newest", subtitle: "", body: "3",
+            capturedAt: baseTime + 120, origin: .iphone, channel: .iosShortcuts
+        )
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [newestID, middleID, oldestID])
+
+        // Sort: Oldest first
+        viewModel.inboxCaptureOrder = .oldestFirst
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [oldestID, middleID, newestID])
+
+        // Group by App
+        viewModel.inboxPresentation.order = .byApp
+        XCTAssertEqual(viewModel.inboxSections.map(\.app), ["Gmail", "WhatsApp"])
+        XCTAssertEqual(viewModel.inboxSections.first(where: { $0.app == "WhatsApp" })?.items.map(\.id), [oldestID, newestID])
+
+        // Collapse / Expand app groups
+        viewModel.collapseAllAppSections()
+        XCTAssertTrue(viewModel.inboxSections.allSatisfy { !$0.expanded })
+        viewModel.toggleAppSection("Gmail")
+        XCTAssertEqual(viewModel.inboxSections.first(where: { $0.app == "Gmail" })?.expanded, true)
+        XCTAssertEqual(viewModel.inboxSections.first(where: { $0.app == "WhatsApp" })?.expanded, false)
+        viewModel.expandAllAppSections()
+        XCTAssertTrue(viewModel.inboxSections.allSatisfy { $0.expanded })
+    }
 }

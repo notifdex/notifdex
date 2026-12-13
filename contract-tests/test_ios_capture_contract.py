@@ -296,7 +296,7 @@ class IOSCaptureContractTests(unittest.TestCase):
 
         list_idx = body.index("List {")
         header_idx = body.index("inboxHeaderControls")
-        items_idx = body.index("ForEach(viewModel.hybridItems)")
+        items_idx = body.index("ForEach(viewModel.inboxSections)")
 
         # Upper header/filter controls must live inside the List above the notification rows
         # so they scroll away smoothly instead of staying pinned above the List.
@@ -305,13 +305,13 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertNotIn("scopePicker", body[:list_idx], "scopePicker must not be pinned above List")
         self.assertNotIn("filterBar", body[:list_idx], "filterBar must not be pinned above List")
 
-        # Native collapsing navigation title, search, pull-to-refresh, and top-anchor scroll-to-top.
-        self.assertIn(".navigationBarTitleDisplayMode(.large)", body)
+        # Compact inline navigation title, search, pull-to-refresh, top-anchor scroll-to-top, and bottom bulk bar.
+        self.assertIn(".navigationBarTitleDisplayMode(.inline)", body)
         self.assertIn(".searchable(text: $viewModel.searchText", body)
         self.assertIn(".refreshable {", body)
         self.assertIn(".id(Self.topAnchorID)", body)
         self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", body)
-        self.assertIn(".safeAreaInset(edge: .top", body)
+        self.assertIn(".safeAreaInset(edge: .bottom", body)
 
         # Verify inboxHeaderControls actually embeds scopePicker and filterBar.
         header_def_start = inbox_view.index("private var inboxHeaderControls")
@@ -319,3 +319,29 @@ class IOSCaptureContractTests(unittest.TestCase):
         header_def = inbox_view[header_def_start:header_def_end]
         self.assertIn("scopePicker", header_def)
         self.assertIn("filterBar", header_def)
+
+    def test_ios_inbox_and_today_bulk_triage_and_sort_group_contract(self):
+        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
+        today_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "TodayView.swift").read_text(encoding="utf-8")
+        root_tab_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "RootTabView.swift").read_text(encoding="utf-8")
+
+        # Inbox uses shared NotifdexCore bulk summary, selection presets, and macOS-parity Sort & Group.
+        self.assertIn("InboxBulkActionSummary(", inbox_view)
+        self.assertIn("InboxSelectionPreset", inbox_view)
+        self.assertIn("FollowUpSchedulePreset.allCases", inbox_view)
+        self.assertIn("Sort & Group", inbox_view)
+        self.assertIn("viewModel.inboxPresentation.order", inbox_view)
+        self.assertIn("viewModel.inboxCaptureOrder", inbox_view)
+        self.assertIn("summary.hideByTitleTitle", inbox_view)
+        self.assertIn("summary.hideByBodyTitle", inbox_view)
+        self.assertIn("onTapAvatar:", inbox_view)
+
+        # Today supports bulk Done + Snooze with shared core presets.
+        self.assertIn(".navigationBarTitleDisplayMode(.inline)", today_view)
+        self.assertIn("InboxBulkActionSummary(", today_view)
+        self.assertIn("FollowUpSnoozePreset.allCases", today_view)
+        self.assertIn("todayBulkActionBar", today_view)
+
+        # Unified bottom Undo toast in RootTabView.
+        self.assertIn("viewModel.toastUndoAction != nil", root_tab_view)
+        self.assertIn("viewModel.performToastUndo()", root_tab_view)

@@ -9,8 +9,34 @@ struct InboxView: View {
     var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
     @State private var inspectedItem: HybridInboxItem?
-    @State private var itemPendingDelete: HybridInboxItem?
+    @State private var itemsPendingDelete: [HybridInboxItem] = []
     @State private var showingHideRules = false
+    @State private var selectedIDs: Set<Int64> = []
+    @State private var isSelecting = false
+
+    private var isInSelectionMode: Bool {
+        isSelecting || !selectedIDs.isEmpty
+    }
+
+    private var visibleEntries: [InboxEntry] {
+        viewModel.hybridItems.map(\.primary)
+    }
+
+    private var visibleIDs: Set<Int64> {
+        Set(visibleEntries.map(\.id))
+    }
+
+    private var selectedEntries: [InboxEntry] {
+        InboxSelectionState.resolveTargets(ids: selectedIDs, visibleEntries: visibleEntries)
+    }
+
+    private var selectedItems: [HybridInboxItem] {
+        viewModel.hybridItems.filter { selectedIDs.contains($0.id) }
+    }
+
+    private var bulkSummary: InboxBulkActionSummary {
+        InboxBulkActionSummary(entries: selectedEntries)
+    }
 
     var body: some View {
         NavigationStack {
@@ -30,108 +56,17 @@ struct InboxView: View {
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     } else {
-                        ForEach(viewModel.hybridItems) { item in
-                            Button {
-                                inspectedItem = item
-                            } label: {
-                                HybridInboxRowView(item: item)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .id(item.id)
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    withAnimation(.snappy(duration: 0.25)) {
-                                        viewModel.toggleRead(item.primary)
+                        ForEach(viewModel.inboxSections) { section in
+                            if let app = section.app {
+                                Section {
+                                    if section.expanded {
+                                        sectionRows(section.items)
                                     }
-                                } label: {
-                                    Label(item.primary.isRead ? "Unread" : "Read",
-                                          systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
+                                } header: {
+                                    appGroupHeader(app: app, count: section.items.count, expanded: section.expanded)
                                 }
-                                .tint(NotifdexTheme.prussian)
-
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    withAnimation(.snappy(duration: 0.25)) {
-                                        viewModel.toggleFlag(item.primary)
-                                    }
-                                } label: {
-                                    Label(item.primary.isFlagged ? "Unflag" : "Flag",
-                                          systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
-                                }
-                                .tint(NotifdexTheme.sienna)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if viewModel.inboxFilter == .hidden {
-                                    Button {
-                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                        withAnimation(.snappy(duration: 0.25)) {
-                                            viewModel.restoreAlert(item.primary)
-                                        }
-                                    } label: {
-                                        Label("Restore", systemImage: "arrow.uturn.backward")
-                                    }
-                                    .tint(NotifdexTheme.celadon)
-                                } else {
-                                    Button(role: .destructive) {
-                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                        withAnimation(.snappy(duration: 0.25)) {
-                                            viewModel.hideAlert(item.primary)
-                                        }
-                                    } label: {
-                                        Label("Hide", systemImage: "eye.slash")
-                                    }
-                                }
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    withAnimation(.snappy(duration: 0.25)) {
-                                        viewModel.toggleSaved(item.primary)
-                                    }
-                                } label: {
-                                    Label(item.primary.saved ? "Unsave" : "Save",
-                                          systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
-                                }
-                                .tint(NotifdexTheme.celadon)
-                            }
-                            .contextMenu {
-                                Button {
-                                    viewModel.toggleRead(item.primary)
-                                } label: {
-                                    Label(item.primary.isRead ? "Mark Unread" : "Mark Read",
-                                          systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
-                                }
-                                Button {
-                                    viewModel.toggleFlag(item.primary)
-                                } label: {
-                                    Label(item.primary.isFlagged ? "Remove Flag" : "Flag Alert",
-                                          systemImage: item.primary.isFlagged ? "flag.slash" : "flag.fill")
-                                }
-                                Button {
-                                    viewModel.toggleSaved(item.primary)
-                                } label: {
-                                    Label(item.primary.saved ? "Remove from Saved" : "Save Alert",
-                                          systemImage: item.primary.saved ? "bookmark.slash" : "bookmark.fill")
-                                }
-                                Divider()
-                                if viewModel.inboxFilter == .hidden {
-                                    Button {
-                                        viewModel.restoreAlert(item.primary)
-                                    } label: {
-                                        Label("Restore Alert", systemImage: "arrow.uturn.backward")
-                                    }
-                                } else {
-                                    Button {
-                                        viewModel.hideAlert(item.primary)
-                                    } label: {
-                                        Label("Hide Alert", systemImage: "eye.slash")
-                                    }
-                                }
-                                Button(role: .destructive) {
-                                    itemPendingDelete = item
-                                } label: {
-                                    Label("Delete Permanently…", systemImage: "trash")
-                                }
+                            } else {
+                                sectionRows(section.items)
                             }
                         }
                     }
@@ -146,37 +81,46 @@ struct InboxView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let lastHide = viewModel.lastHideAction {
-                    undoHideBanner(lastHide)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !selectedIDs.isEmpty {
+                    bulkActionBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.snappy(duration: 0.25), value: viewModel.lastHideAction)
-            .navigationTitle("Inbox")
-            .navigationBarTitleDisplayMode(.large)
+            .animation(.snappy(duration: 0.22), value: selectedIDs.isEmpty)
+            .onChange(of: viewModel.hybridItems.map(\.id)) { _, newIDs in
+                let pruned = InboxSelectionState.pruningUnavailable(selection: selectedIDs, visibleIDs: Set(newIDs))
+                if pruned != selectedIDs {
+                    selectedIDs = pruned
+                    if pruned.isEmpty { isSelecting = false }
+                }
+            }
+            .onChange(of: viewModel.inboxFilter) { _, _ in
+                clearSelection()
+            }
+            .navigationTitle(isInSelectionMode ? "\(selectedIDs.count) selected" : "Inbox")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $viewModel.searchText, prompt: "Search app, title, or message")
             .toolbar {
-                if !viewModel.hideRules.isEmpty {
+                if isInSelectionMode {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            showingHideRules = true
-                        } label: {
-                            Label("Rules (\(viewModel.hideRules.count))", systemImage: "line.3.horizontal.decrease.circle")
+                        Button("Cancel") {
+                            clearSelection()
                         }
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        selectionPresetMenu
+                    }
+                } else {
                     if viewModel.settings.paused {
-                        Label("Paused", systemImage: "pause.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(NotifdexTheme.sienna)
-                    } else {
-                        Button {
-                            viewModel.reload()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
+                        ToolbarItem(placement: .topBarLeading) {
+                            Label("Paused", systemImage: "pause.circle.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(NotifdexTheme.sienna)
                         }
-                        .accessibilityLabel("Refresh Inbox")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        inboxOverflowMenu
                     }
                 }
             }
@@ -187,32 +131,502 @@ struct InboxView: View {
                 HideRulesSheet(viewModel: viewModel)
             }
             .confirmationDialog(
-                "Delete alert permanently?",
+                itemsPendingDelete.count == 1 ? "Delete alert permanently?" : "Delete \(itemsPendingDelete.count) alerts permanently?",
                 isPresented: Binding(
-                    get: { itemPendingDelete != nil },
-                    set: { if !$0 { itemPendingDelete = nil } }
+                    get: { !itemsPendingDelete.isEmpty },
+                    set: { if !$0 { itemsPendingDelete = [] } }
                 ),
                 titleVisibility: .visible
             ) {
-                if let target = itemPendingDelete {
-                    Button("Delete Permanently", role: .destructive) {
-                        itemPendingDelete = nil
-                        viewModel.deleteAlert(target)
+                if !itemsPendingDelete.isEmpty {
+                    Button(
+                        itemsPendingDelete.count == 1 ? "Delete Permanently" : "Delete \(itemsPendingDelete.count) Permanently",
+                        role: .destructive
+                    ) {
+                        let targets = itemsPendingDelete
+                        itemsPendingDelete = []
+                        viewModel.deleteAlerts(targets)
+                        clearSelection()
                     }
                 }
                 Button("Cancel", role: .cancel) {
-                    itemPendingDelete = nil
+                    itemsPendingDelete = []
                 }
             } message: {
-                Text("This device only: permanently removes this notification from this iPhone. People, Notes, and your paired Mac are not affected.")
+                Text("This device only: permanently removes the selected notification(s) from this iPhone. People, Notes, and your paired Mac are not affected.")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionRows(_ items: [HybridInboxItem]) -> some View {
+        ForEach(items) { item in
+            let isSelected = selectedIDs.contains(item.id)
+            HybridInboxRowView(
+                item: item,
+                isSelected: isSelected,
+                onTapAvatar: {
+                    toggleRowSelection(item.id)
+                },
+                onTapBody: {
+                    if isInSelectionMode {
+                        toggleRowSelection(item.id)
+                    } else {
+                        inspectedItem = item
+                    }
+                }
+            )
+            .listRowBackground(isSelected ? NotifdexTheme.prussian.opacity(0.10) : Color.clear)
+            .id(item.id)
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.toggleRead(item.primary)
+                    }
+                } label: {
+                    Label(item.primary.isRead ? "Unread" : "Read",
+                          systemImage: item.primary.isRead ? "envelope.badge" : "envelope.open")
+                }
+                .tint(NotifdexTheme.prussian)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.toggleFlag(item.primary)
+                    }
+                } label: {
+                    Label(item.primary.isFlagged ? "Unflag" : "Flag",
+                          systemImage: item.primary.isFlagged ? "flag.slash" : "flag")
+                }
+                .tint(NotifdexTheme.sienna)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if viewModel.inboxFilter == .hidden {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        withAnimation(.snappy(duration: 0.25)) {
+                            viewModel.restoreAlert(item.primary)
+                        }
+                    } label: {
+                        Label("Restore", systemImage: "arrow.uturn.backward")
+                    }
+                    .tint(NotifdexTheme.celadon)
+                } else {
+                    Button(role: .destructive) {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        withAnimation(.snappy(duration: 0.25)) {
+                            viewModel.hideAlert(item.primary)
+                        }
+                    } label: {
+                        Label("Hide", systemImage: "eye.slash")
+                    }
+                }
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.snappy(duration: 0.25)) {
+                        viewModel.toggleSaved(item.primary)
+                    }
+                } label: {
+                    Label(item.primary.saved ? "Unsave" : "Save",
+                          systemImage: item.primary.saved ? "bookmark.slash" : "bookmark")
+                }
+                .tint(NotifdexTheme.celadon)
+            }
+            .contextMenu {
+                rowContextMenu(for: item)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(for item: HybridInboxItem) -> some View {
+        let entry = item.primary
+        let summary = InboxBulkActionSummary(entries: [entry])
+        Button {
+            toggleRowSelection(item.id)
+        } label: {
+            Label(selectedIDs.contains(item.id) ? "Deselect" : "Select",
+                  systemImage: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "checkmark.circle")
+        }
+        Divider()
+        Button {
+            viewModel.toggleRead(entry)
+        } label: {
+            Label(entry.isRead ? "Mark Unread" : "Mark Read",
+                  systemImage: entry.isRead ? "envelope.badge" : "envelope.open")
+        }
+        Button {
+            viewModel.toggleFlag(entry)
+        } label: {
+            Label(entry.isFlagged ? "Remove Flag" : "Flag Alert",
+                  systemImage: entry.isFlagged ? "flag.slash" : "flag")
+        }
+        Button {
+            viewModel.toggleSaved(entry)
+        } label: {
+            Label(entry.saved ? "Remove from Saved" : "Save for Later",
+                  systemImage: entry.saved ? "bookmark.slash" : "bookmark")
+        }
+        if viewModel.inboxFilter != .hidden {
+            Divider()
+            Menu {
+                ForEach(FollowUpSchedulePreset.allCases) { preset in
+                    Button(preset.title) {
+                        viewModel.scheduleFollowUps([entry.id], preset: preset)
+                    }
+                }
+                if summary.canMarkDone {
+                    Divider()
+                    Button(summary.markDoneTitle) {
+                        viewModel.completeFollowUps([entry])
+                    }
+                }
+            } label: {
+                Label("Follow Up", systemImage: "calendar.badge.plus")
+            }
+        }
+        Divider()
+        if viewModel.inboxFilter == .hidden {
+            Button {
+                viewModel.restoreAlert(entry)
+            } label: {
+                Label("Restore Alert", systemImage: "arrow.uturn.backward")
+            }
+        } else {
+            Button {
+                viewModel.hideAlert(entry)
+            } label: {
+                Label("Hide Alert", systemImage: "eye.slash")
+            }
+            if summary.canHideByTitle {
+                Button {
+                    viewModel.addHideRules(summary.titleHideRules)
+                } label: {
+                    Label(summary.hideByTitleTitle, systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
+            if summary.canHideByBody {
+                Button {
+                    viewModel.addHideRules(summary.bodyHideRules)
+                } label: {
+                    Label(summary.hideByBodyTitle, systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
+        }
+        Button(role: .destructive) {
+            itemsPendingDelete = [item]
+        } label: {
+            Label("Delete Permanently…", systemImage: "trash")
+        }
+    }
+
+    private func appGroupHeader(app: String, count: Int, expanded: Bool) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) {
+                viewModel.toggleAppSection(app)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(NotifdexTheme.color(for: app))
+                    .frame(width: 8, height: 8)
+                Text(app)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var inboxOverflowMenu: some View {
+        Menu {
+            if !viewModel.hybridItems.isEmpty {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.snappy(duration: 0.2)) {
+                        isSelecting = true
+                    }
+                } label: {
+                    Label("Select Alerts", systemImage: "checkmark.circle")
+                }
+            }
+
+            if viewModel.supportsScopedMarkAllRead && viewModel.scopedUnreadCount > 0 {
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    viewModel.markAllScopedRead()
+                } label: {
+                    Label(viewModel.scopedMarkAllReadTitle, systemImage: "envelope.open")
+                }
+            }
+
+            Menu {
+                Picker("Group by", selection: $viewModel.inboxPresentation.order) {
+                    Text("None").tag(InboxPresentation.Order.recent)
+                    Text("App").tag(InboxPresentation.Order.byApp)
+                }
+                Picker("Sort", selection: $viewModel.inboxCaptureOrder) {
+                    Text("Newest first").tag(InboxQuery.Order.newestFirst)
+                    Text("Oldest first").tag(InboxQuery.Order.oldestFirst)
+                }
+                if viewModel.inboxPresentation.order == .byApp && !viewModel.hybridItems.isEmpty {
+                    Divider()
+                    if viewModel.inboxPresentation.hasCollapsedApps {
+                        Button("Expand All App Groups") {
+                            viewModel.expandAllAppSections()
+                        }
+                    }
+                    Button("Collapse All App Groups") {
+                        viewModel.collapseAllAppSections()
+                    }
+                }
+            } label: {
+                Label("Sort & Group", systemImage: "arrow.up.arrow.down")
+            }
+
+            Divider()
+
+            if !viewModel.hideRules.isEmpty {
+                Button {
+                    showingHideRules = true
+                } label: {
+                    Label("Hide Rules (\(viewModel.hideRules.count))", systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
+
+            Button {
+                viewModel.reload()
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .accessibilityLabel("Inbox options")
+        }
+    }
+
+    private var selectionPresetMenu: some View {
+        let selectedVisibleCount = selectedIDs.intersection(visibleIDs).count
+        let allSelected = !visibleIDs.isEmpty && selectedVisibleCount == visibleIDs.count
+        let someSelected = selectedVisibleCount > 0 && !allSelected
+        let symbol = allSelected ? "checkmark.square.fill" : (someSelected ? "minus.square.fill" : "square")
+        let presets: [InboxSelectionPreset] = (viewModel.inboxFilter == .flagged || viewModel.inboxFilter == .hidden)
+            ? [.all, .none, .unread, .read]
+            : InboxSelectionPreset.allCases
+
+        return Menu {
+            ForEach(presets) { preset in
+                Button(preset.title) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    selectedIDs = preset.matchingIDs(in: visibleEntries)
+                    if preset == .none {
+                        isSelecting = false
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                Text("Select")
+                    .font(.subheadline.weight(.medium))
+            }
+        }
+        .disabled(visibleIDs.isEmpty)
+        .accessibilityLabel("Selection options")
+    }
+
+    private var bulkActionBar: some View {
+        let summary = bulkSummary
+        return HStack(spacing: 4) {
+            if viewModel.inboxFilter == .hidden {
+                if summary.canRestore {
+                    bulkBarButton(title: "Restore", systemImage: "arrow.uturn.backward", tint: NotifdexTheme.celadon) {
+                        viewModel.restoreAlerts(summary.individuallyHiddenIDs)
+                        clearSelection()
+                    }
+                }
+                bulkBarButton(title: "Delete", systemImage: "trash", tint: NotifdexTheme.vermilion) {
+                    itemsPendingDelete = selectedItems
+                }
+            } else {
+                if summary.canMarkRead && summary.canMarkUnread {
+                    Menu {
+                        Button {
+                            viewModel.setRead(summary.ids, read: true)
+                            clearSelection()
+                        } label: {
+                            Label(summary.markReadTitle, systemImage: "envelope.open")
+                        }
+                        Button {
+                            viewModel.setRead(summary.ids, read: false)
+                            clearSelection()
+                        } label: {
+                            Label(summary.markUnreadTitle, systemImage: "envelope.badge")
+                        }
+                    } label: {
+                        bulkBarLabel(title: "Read", systemImage: "envelope.open", tint: NotifdexTheme.prussian)
+                    }
+                } else {
+                    bulkBarButton(
+                        title: summary.bulkReadTarget ? "Read" : "Unread",
+                        systemImage: summary.bulkReadTarget ? "envelope.open" : "envelope.badge",
+                        tint: NotifdexTheme.prussian
+                    ) {
+                        viewModel.setRead(summary.ids, read: summary.bulkReadTarget)
+                        clearSelection()
+                    }
+                }
+
+                bulkBarButton(
+                    title: summary.bulkFlagTarget ? "Flag" : "Unflag",
+                    systemImage: summary.bulkFlagTarget ? "flag" : "flag.slash",
+                    tint: NotifdexTheme.sienna
+                ) {
+                    viewModel.setFlag(summary.ids, flagged: summary.bulkFlagTarget)
+                    clearSelection()
+                }
+
+                bulkBarButton(
+                    title: summary.bulkSaveTarget ? "Save" : "Unsave",
+                    systemImage: summary.bulkSaveTarget ? "bookmark" : "bookmark.slash",
+                    tint: NotifdexTheme.celadon
+                ) {
+                    viewModel.setSaved(summary.ids, saved: summary.bulkSaveTarget)
+                    clearSelection()
+                }
+
+                Menu {
+                    ForEach(FollowUpSchedulePreset.allCases) { preset in
+                        Button(preset.title) {
+                            viewModel.scheduleFollowUps(summary.ids, preset: preset)
+                            clearSelection()
+                        }
+                    }
+                    if summary.canMarkDone {
+                        Divider()
+                        Button {
+                            let openEntries = selectedEntries.filter { $0.dueAt != nil && !$0.done }
+                            viewModel.completeFollowUps(openEntries)
+                            clearSelection()
+                        } label: {
+                            Label(summary.markDoneTitle, systemImage: "checkmark.circle")
+                        }
+                    }
+                } label: {
+                    bulkBarLabel(title: "Follow Up", systemImage: "calendar.badge.plus", tint: .primary)
+                }
+
+                Menu {
+                    Button {
+                        viewModel.hideAlerts(summary.ids)
+                        clearSelection()
+                    } label: {
+                        Label(summary.hideTitle, systemImage: "eye.slash")
+                    }
+                    if summary.canHideByTitle || summary.canHideByBody {
+                        Divider()
+                    }
+                    if summary.canHideByTitle {
+                        Button {
+                            viewModel.addHideRules(summary.titleHideRules)
+                            clearSelection()
+                        } label: {
+                            Label(summary.hideByTitleTitle, systemImage: "line.3.horizontal.decrease.circle")
+                        }
+                    }
+                    if summary.canHideByBody {
+                        Button {
+                            viewModel.addHideRules(summary.bodyHideRules)
+                            clearSelection()
+                        } label: {
+                            Label(summary.hideByBodyTitle, systemImage: "line.3.horizontal.decrease.circle")
+                        }
+                    }
+                } label: {
+                    bulkBarLabel(title: "Hide", systemImage: "eye.slash", tint: NotifdexTheme.vermilion)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func bulkBarButton(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            bulkBarLabel(title: title, systemImage: systemImage, tint: tint)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func bulkBarLabel(title: String, systemImage: String, tint: Color) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .medium))
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(tint)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private func toggleRowSelection(_ id: Int64) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.snappy(duration: 0.18)) {
+            if selectedIDs.contains(id) {
+                selectedIDs.remove(id)
+                if selectedIDs.isEmpty {
+                    isSelecting = false
+                }
+            } else {
+                selectedIDs.insert(id)
+                isSelecting = true
+            }
+        }
+    }
+
+    private func clearSelection() {
+        withAnimation(.snappy(duration: 0.18)) {
+            selectedIDs.removeAll()
+            isSelecting = false
         }
     }
 
     private var inboxHeaderControls: some View {
         VStack(spacing: 0) {
             scopePicker
-            if !viewModel.availableAppsInInbox.isEmpty {
+            if !viewModel.availableAppsInInbox.isEmpty
+                || viewModel.inboxPresentation.order == .byApp
+                || viewModel.inboxCaptureOrder == .oldestFirst
+                || (viewModel.inboxFilter == .unread && viewModel.scopedUnreadCount > 0) {
                 filterBar
             }
             if viewModel.inboxFilter == .hidden && !viewModel.hideRules.isEmpty {
@@ -222,36 +636,6 @@ struct InboxView: View {
                 Divider()
             }
         }
-    }
-
-    private func undoHideBanner(_ lastHide: IOSHideAction) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "eye.slash")
-                .foregroundStyle(.secondary)
-            Text(lastHide.bannerText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("Undo") {
-                viewModel.undoLastHide()
-            }
-            .font(.caption.weight(.semibold))
-            Button {
-                viewModel.lastHideAction = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
-        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private var hideRulesBanner: some View {
@@ -294,32 +678,93 @@ struct InboxView: View {
     private var filterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                FilterChip(
-                    title: "All",
-                    count: viewModel.coreAppCounts.values.reduce(0, +),
-                    color: NotifdexTheme.prussian,
-                    isSelected: viewModel.selectedAppFilter == nil
-                ) {
-                    viewModel.selectedAppFilter = nil
+                if viewModel.inboxFilter == .unread && viewModel.scopedUnreadCount > 0 && !isInSelectionMode {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        viewModel.markAllScopedRead()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "envelope.open")
+                                .font(.caption2.weight(.semibold))
+                            Text("Mark all read")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.14)))
+                        .foregroundStyle(NotifdexTheme.prussian)
+                    }
+                    .buttonStyle(.plain)
                 }
 
-                ForEach(viewModel.availableAppsInInbox, id: \.self) { app in
+                if viewModel.inboxPresentation.order == .byApp {
+                    Button {
+                        viewModel.inboxPresentation.order = .recent
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "square.grid.2x2")
+                                .font(.caption2)
+                            Text("By App")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(NotifdexTheme.sienna.opacity(0.16)))
+                        .foregroundStyle(NotifdexTheme.sienna)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if viewModel.inboxCaptureOrder == .oldestFirst {
+                    Button {
+                        viewModel.inboxCaptureOrder = .newestFirst
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up")
+                                .font(.caption2)
+                            Text("Oldest first")
+                                .font(.caption.weight(.semibold))
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(NotifdexTheme.sienna.opacity(0.16)))
+                        .foregroundStyle(NotifdexTheme.sienna)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if !viewModel.availableAppsInInbox.isEmpty {
                     FilterChip(
-                        title: app,
-                        count: viewModel.coreAppCounts[app] ?? 0,
-                        color: NotifdexTheme.color(for: app),
-                        isSelected: viewModel.selectedAppFilter?.caseInsensitiveCompare(app) == .orderedSame
+                        title: "All",
+                        count: viewModel.coreAppCounts.values.reduce(0, +),
+                        color: NotifdexTheme.prussian,
+                        isSelected: viewModel.selectedAppFilter == nil
                     ) {
-                        if viewModel.selectedAppFilter?.caseInsensitiveCompare(app) == .orderedSame {
-                            viewModel.selectedAppFilter = nil
-                        } else {
-                            viewModel.selectedAppFilter = app
+                        viewModel.selectedAppFilter = nil
+                    }
+
+                    ForEach(viewModel.availableAppsInInbox, id: \.self) { app in
+                        FilterChip(
+                            title: app,
+                            count: viewModel.coreAppCounts[app] ?? 0,
+                            color: NotifdexTheme.color(for: app),
+                            isSelected: viewModel.selectedAppFilter?.caseInsensitiveCompare(app) == .orderedSame
+                        ) {
+                            if viewModel.selectedAppFilter?.caseInsensitiveCompare(app) == .orderedSame {
+                                viewModel.selectedAppFilter = nil
+                            } else {
+                                viewModel.selectedAppFilter = app
+                            }
                         }
                     }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
         }
     }
 
@@ -404,108 +849,137 @@ struct FilterChip: View {
 
 private struct HybridInboxRowView: View {
     let item: HybridInboxItem
+    var isSelected: Bool = false
+    var onTapAvatar: (() -> Void)? = nil
+    var onTapBody: (() -> Void)? = nil
 
     var body: some View {
         let entry = item.primary
-        HStack(alignment: .top, spacing: 12) {
-            ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(NotifdexTheme.color(for: entry.app).opacity(0.14))
-                    .frame(width: 38, height: 38)
-                Image(systemName: NotifdexTheme.symbol(for: entry.app))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(NotifdexTheme.color(for: entry.app))
-                    .frame(width: 38, height: 38)
-                if !entry.isRead {
-                    Circle()
-                        .fill(NotifdexTheme.prussian)
-                        .frame(width: 9, height: 9)
-                        .offset(x: 2, y: -2)
+        HStack(alignment: .top, spacing: 10) {
+            Button {
+                onTapAvatar?()
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    if isSelected {
+                        Circle()
+                            .fill(NotifdexTheme.prussian)
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                    } else {
+                        Circle()
+                            .fill(NotifdexTheme.color(for: entry.app).opacity(0.14))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: NotifdexTheme.symbol(for: entry.app))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(NotifdexTheme.color(for: entry.app))
+                            .frame(width: 34, height: 34)
+                        if !entry.isRead {
+                            Circle()
+                                .fill(NotifdexTheme.prussian)
+                                .frame(width: 8, height: 8)
+                                .offset(x: 1, y: -1)
+                        }
+                    }
                 }
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isSelected ? "Deselect \(entry.app) alert" : "Select \(entry.app) alert")
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(entry.app)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(NotifdexTheme.color(for: entry.app))
+            Button {
+                onTapBody?()
+            } label: {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 5) {
+                        Text(entry.app)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NotifdexTheme.color(for: entry.app))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
 
-                    ForEach(item.provenanceBadges, id: \.self) { badge in
-                        Text(badge)
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color(.secondarySystemFill)))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    if entry.isFlagged {
-                        Image(systemName: "flag.fill")
-                            .font(.caption2)
-                            .foregroundStyle(NotifdexTheme.sienna)
-                    }
-                    if entry.saved {
-                        Image(systemName: "bookmark.fill")
-                            .font(.caption2)
-                            .foregroundStyle(NotifdexTheme.celadon)
-                    }
-
-                    CalmRelativeTimeText(timestamp: entry.capturedAt)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                Text(entry.title.isEmpty ? entry.app : entry.title)
-                    .font(.subheadline.weight(entry.isRead ? .regular : .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                if !entry.subtitle.isEmpty {
-                    Text(entry.subtitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Text(entry.body.isEmpty ? "No message body exposed" : entry.body)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-
-                let linkedPerson = entry.linkedPersonDisplayName
-                let activeDueAt = entry.done ? nil : entry.dueAt
-                if linkedPerson != nil || activeDueAt != nil {
-                    HStack(spacing: 8) {
-                        if let linkedPerson {
+                        if let linkedPerson = entry.linkedPersonDisplayName {
                             HStack(spacing: 3) {
+                                Text("·")
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
                                 Image(systemName: "person.fill")
+                                    .font(.system(size: 9))
                                     .accessibilityHidden(true)
                                 Text(linkedPerson)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
-                            .font(.caption2.weight(.medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(NotifdexTheme.prussian)
                             .layoutPriority(-1)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Linked to \(linkedPerson)")
                         }
-                        if let dueAt = activeDueAt {
-                            Label(Date(timeIntervalSince1970: dueAt).formatted(date: .abbreviated, time: .shortened),
-                                  systemImage: "calendar.badge.clock")
+
+                        ForEach(item.provenanceBadges, id: \.self) { badge in
+                            Text(badge)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color(.secondarySystemFill)))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        if entry.isFlagged {
+                            Image(systemName: "flag.fill")
                                 .font(.caption2)
                                 .foregroundStyle(NotifdexTheme.sienna)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
                         }
+                        if entry.saved {
+                            Image(systemName: "bookmark.fill")
+                                .font(.caption2)
+                                .foregroundStyle(NotifdexTheme.celadon)
+                        }
+
+                        CalmRelativeTimeText(timestamp: entry.capturedAt)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    .padding(.top, 2)
+
+                    Text(entry.title.isEmpty ? entry.app : entry.title)
+                        .font(.subheadline.weight(entry.isRead ? .regular : .semibold))
+                        .foregroundStyle(entry.isRead ? .secondary : .primary)
+                        .lineLimit(1)
+
+                    if !entry.subtitle.isEmpty {
+                        Text(entry.subtitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Text(entry.body.isEmpty ? "No message body exposed" : entry.body)
+                        .font(.subheadline)
+                        .foregroundStyle(entry.isRead ? .tertiary : .secondary)
+                        .lineLimit(2)
+
+                    if let dueAt = entry.done ? nil : entry.dueAt {
+                        Label(Date(timeIntervalSince1970: dueAt).formatted(date: .abbreviated, time: .shortened),
+                              systemImage: "calendar.badge.clock")
+                            .font(.caption2)
+                            .foregroundStyle(NotifdexTheme.sienna)
+                            .lineLimit(1)
+                            .padding(.top, 1)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
     }
 }
 

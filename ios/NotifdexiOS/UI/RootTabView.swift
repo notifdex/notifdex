@@ -95,27 +95,39 @@ struct RootTabView: View {
         .tint(NotifdexTheme.prussian)
         .overlay(alignment: .bottom) {
             if let toast = viewModel.toastMessage {
-                Button {
-                    viewModel.dismissToast()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(NotifdexTheme.celadon)
-                        Text(toast)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
+                HStack(spacing: 10) {
+                    Button {
+                        viewModel.dismissToast()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(NotifdexTheme.celadon)
+                            Text(toast)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                    )
-                    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                    .buttonStyle(.plain)
+
+                    if viewModel.toastUndoAction != nil {
+                        Button("Undo") {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            viewModel.performToastUndo()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NotifdexTheme.prussian)
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 64)
                 .transition(.move(edge: .bottom).combined(with: .opacity))

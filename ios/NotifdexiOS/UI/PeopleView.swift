@@ -844,6 +844,35 @@ struct PersonProfileView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        if viewModel.canOpenAlertApp(entry.app) {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                viewModel.openAlertApp(entry.app)
+                            } label: {
+                                Label("Open in \(entry.app)", systemImage: "arrow.up.forward.app")
+                            }
+                            Divider()
+                        }
+                        Button {
+                            viewModel.toggleRead(entry)
+                        } label: {
+                            Label(entry.isRead ? "Mark Unread" : "Mark Read",
+                                  systemImage: entry.isRead ? "envelope.badge" : "envelope.open")
+                        }
+                        Button {
+                            viewModel.toggleFlag(entry)
+                        } label: {
+                            Label(entry.isFlagged ? "Remove Flag" : "Flag Alert",
+                                  systemImage: entry.isFlagged ? "flag.slash" : "flag")
+                        }
+                        Button {
+                            viewModel.toggleSaved(entry)
+                        } label: {
+                            Label(entry.saved ? "Remove from Saved" : "Save for Later",
+                                  systemImage: entry.saved ? "bookmark.slash" : "bookmark")
+                        }
+                    }
                 }
             }
         }

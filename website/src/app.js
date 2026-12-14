@@ -106,14 +106,18 @@
       siteHeader.classList.toggle("is-hidden", isHeaderHidden);
     }
 
+    function hasOpenDropdownInHeader() {
+      return Boolean(siteHeader.querySelector(".nav-dropdown.is-open"));
+    }
+
     function updateHeaderOnScroll() {
       const rawY = window.scrollY || 0;
       const currentY = Math.max(0, rawY);
       const headerHeight = siteHeader.offsetHeight || 64;
 
-      // Always reveal near the top (guards iOS Safari top rubber-band overscroll)
-      // or when keyboard focus is inside the header.
-      if (rawY <= TOP_REVEAL_Y || hasKeyboardFocusInHeader()) {
+      // Always reveal near the top (guards iOS Safari top rubber-band overscroll),
+      // when keyboard focus is inside the header, or while a header dropdown is open.
+      if (rawY <= TOP_REVEAL_Y || hasKeyboardFocusInHeader() || hasOpenDropdownInHeader()) {
         setHeaderHidden(false);
         lastScrollY = currentY;
         return;
@@ -170,6 +174,83 @@
       },
       { passive: true }
     );
+  }
+
+  /* =========================================================================
+     0c. Setup navigation dropdown — clean click/keyboard menu with silent
+         device-aware ordering (iOS first on iPhone/iPad, macOS first on desktop)
+     ========================================================================= */
+  const isIOSNavVisitor =
+    /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  const setupDropdowns = Array.from(document.querySelectorAll("[data-setup-dropdown]"));
+  for (const dropdown of setupDropdowns) {
+    const trigger = dropdown.querySelector(".nav-dropdown-trigger");
+    const menu = dropdown.querySelector(".nav-dropdown-menu");
+    if (!(trigger instanceof HTMLButtonElement) || !(menu instanceof HTMLElement)) continue;
+
+    if (isIOSNavVisitor) {
+      const iosItem = menu.querySelector('[data-setup-platform="ios"]');
+      const macItem = menu.querySelector('[data-setup-platform="macos"]');
+      if (iosItem && macItem && iosItem !== menu.firstElementChild) {
+        menu.insertBefore(iosItem, macItem);
+      }
+    }
+
+    function setOpen(nextOpen) {
+      dropdown.classList.toggle("is-open", nextOpen);
+      trigger.setAttribute("aria-expanded", String(nextOpen));
+    }
+
+    trigger.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const willOpen = !dropdown.classList.contains("is-open");
+      setOpen(willOpen);
+    });
+
+    dropdown.addEventListener("keydown", (ev) => {
+      const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+      if (ev.key === "Escape") {
+        if (dropdown.classList.contains("is-open")) {
+          setOpen(false);
+          trigger.focus();
+        }
+        return;
+      }
+      if (!items.length) return;
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (!dropdown.classList.contains("is-open")) {
+          setOpen(true);
+          items[0].focus();
+        } else {
+          const idx = items.indexOf(document.activeElement);
+          items[(idx + 1) % items.length].focus();
+        }
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (!dropdown.classList.contains("is-open")) {
+          setOpen(true);
+          items[items.length - 1].focus();
+        } else {
+          const idx = items.indexOf(document.activeElement);
+          items[(idx - 1 + items.length) % items.length].focus();
+        }
+      }
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (dropdown.classList.contains("is-open") && !dropdown.contains(ev.target)) {
+        setOpen(false);
+      }
+    });
+
+    document.addEventListener("focusin", (ev) => {
+      if (dropdown.classList.contains("is-open") && !dropdown.contains(ev.target)) {
+        setOpen(false);
+      }
+    });
   }
 
   /* =========================================================================

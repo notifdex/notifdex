@@ -6,6 +6,8 @@ import SwiftUI
 
 @MainActor
 final class MenuBarController: NSObject, NSPopoverDelegate {
+    private static let statusCountFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+
     private let model: AppModel
     private let appearance: AppearanceSettings
     private let uiState = MenuBarPopoverUIState()
@@ -55,6 +57,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         button.action = #selector(handleStatusButtonClick(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.imagePosition = .imageLeading
+        button.font = Self.statusCountFont
+        button.lineBreakMode = .byClipping
+        button.cell?.usesSingleLineMode = true
+        button.cell?.truncatesLastVisibleLine = false
     }
 
     private func observeState() {
@@ -129,11 +135,14 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         switch readout {
         case .count(let value, let degraded):
-            let formatted = value > 99 ? "99+" : "\(value)"
+            let formatted = MenuBarReadout.formattedCount(value)
             let color: NSColor = degraded == .error ? .systemRed : (degraded == .warning ? .systemOrange : .labelColor)
+            let paragraphStyle = NSMutableParagraphStyle()
+            paragraphStyle.lineBreakMode = .byClipping
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: color
+                .font: Self.statusCountFont,
+                .foregroundColor: color,
+                .paragraphStyle: paragraphStyle
             ]
             button.attributedTitle = NSAttributedString(string: " \(formatted)", attributes: attrs)
         case .privateLock:
@@ -146,8 +155,14 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             result.append(NSAttributedString(attachment: attachment))
             button.attributedTitle = result
         case .dot:
+            button.attributedTitle = NSAttributedString()
             button.title = ""
         }
+
+        button.invalidateIntrinsicContentSize()
+        button.needsLayout = true
+        button.needsDisplay = true
+        statusItem.length = NSStatusItem.variableLength
     }
 
     private func accentNSColor(for theme: AppColorTheme) -> NSColor {

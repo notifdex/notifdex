@@ -2017,4 +2017,230 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(viewModel.followUps.map(\.id), [plainID])
         XCTAssertEqual(viewModel.hybridItems.map(\.id), [flaggedID])
     }
+
+    // MARK: - Open in App (IOSAppLaunchResolver)
+
+    func testAppLaunchResolverCoversAppleDefaultsAndCommonCommunicationApps() {
+        let expectations: [(label: String, expectedSchemes: [String])] = [
+            ("Mail", ["message"]),
+            ("Messages", ["sms"]),
+            ("Gmail", ["googlegmail"]),
+            ("WhatsApp", ["whatsapp"]),
+            ("Slack", ["slack"]),
+            ("Discord", ["discord"]),
+            ("LinkedIn", ["linkedin"]),
+            ("X", ["x", "twitter"]),
+            ("Twitter", ["x", "twitter"]),
+            ("Telegram", ["tg", "telegram"]),
+            ("Outlook", ["ms-outlook"]),
+            ("Signal", ["sgnl"]),
+            ("Messenger", ["fb-messenger"]),
+            ("Instagram", ["instagram"]),
+            ("WeChat", ["weixin", "wechat"]),
+            ("微信", ["weixin", "wechat"]),
+            ("Teams", ["msteams"]),
+            ("Microsoft Teams", ["msteams"]),
+            ("Calendar", ["calshow"]),
+            ("Reminders", ["x-apple-reminderkit"]),
+            ("Notes", ["mobilenotes"]),
+            ("FaceTime", ["facetime"]),
+            ("Phone", ["mobilephone"])
+        ]
+
+        for (label, expectedSchemes) in expectations {
+            let target = IOSAppLaunchResolver.resolve(appLabel: label)
+            XCTAssertNotNil(target, "Expected launch target for \(label)")
+            XCTAssertEqual(
+                target?.candidateURLs.compactMap(\.scheme),
+                expectedSchemes,
+                "Unexpected scheme order for \(label)"
+            )
+            XCTAssertTrue(IOSAppLaunchResolver.canOpen(appLabel: label))
+        }
+    }
+
+    func testAppLaunchResolverNormalizesCaseWhitespaceDirectionMarksAndBundleIDs() {
+        // Edge direction marks (known WhatsApp macOS/iOS Accessibility pattern) + mixed case/spaces
+        let whatsapp = IOSAppLaunchResolver.resolve(appLabel: "\u{200E}  whatsapp \u{200F}")
+        XCTAssertEqual(whatsapp?.primaryURL.absoluteString, "whatsapp://")
+
+        // iOS vs macOS bundle IDs via explicit bundleID parameter
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.MobileSMS")?.primaryURL.absoluteString,
+            "sms://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.SMS")?.primaryURL.absoluteString,
+            "sms://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.mobilemail")?.primaryURL.absoluteString,
+            "message://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.mail")?.primaryURL.absoluteString,
+            "message://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.tinyspeck.slackmacgap")?.primaryURL.absoluteString,
+            "slack://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.atebits.Tweetie2")?.candidateURLs.map(\.absoluteString),
+            ["x://", "twitter://"]
+        )
+
+        // Bundle ID passed directly in appLabel (e.g. raw synced metadata)
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "  com.google.Gmail ")?.primaryURL.absoluteString,
+            "googlegmail://"
+        )
+    }
+
+    func testAppLaunchResolverReturnsNilForUnknownCustomOrBlankApps() {
+        let unsupported = [
+            "",
+            "   \u{200E}\n ",
+            "Unknown app",
+            "My Custom Enterprise App",
+            "https://example.com",
+            "com.example.unmapped"
+        ]
+        for label in unsupported {
+            XCTAssertNil(IOSAppLaunchResolver.resolve(appLabel: label), "Expected nil for \(label)")
+            XCTAssertFalse(IOSAppLaunchResolver.canOpen(appLabel: label))
+        }
+    }
+
+    @MainActor
+    func testAppLaunchResolverOpenTriesFallbackSchemesSequentiallyAndReportsFailure() {
+        // Primary fails, secondary succeeds (X: x:// -> twitter://)
+        var attempted: [String] = []
+        var outcome: Bool?
+        IOSAppLaunchResolver.open(
+            appLabel: "X",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(url.scheme == "twitter")
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertEqual(attempted, ["x://", "twitter://"])
+        XCTAssertEqual(outcome, true)
+
+        // Primary succeeds -> stops immediately without trying fallback
+        attempted = []
+        outcome = nil
+        IOSAppLaunchResolver.open(
+            appLabel: "X",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(true)
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertEqual(attempted, ["x://"])
+        XCTAssertEqual(outcome, true)
+
+        // All candidates fail (e.g. Mac-only or uninstalled app) -> returns false
+        attempted = []
+        outcome = nil
+        IOSAppLaunchResolver.open(
+            appLabel: "WeChat",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(false)
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertEqual(attempted, ["weixin://", "wechat://"])
+        XCTAssertEqual(outcome, false)
+
+        // Unknown app -> does not invoke opener and returns false
+        attempted = []
+        outcome = nil
+        IOSAppLaunchResolver.open(
+            appLabel: "Unmapped Custom App",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(true)
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertTrue(attempted.isEmpty)
+        XCTAssertEqual(outcome, false)
+    }
+
+    // MARK: - Issue #311: Auto-Mark Read When Opening Notification
+
+    @MainActor
+    func testMarkOpenedMarksUnreadAlertReadSilentlyAndIsNoOpWhenAlreadyRead() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_060_000
+
+        let (unreadID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Messages", title: "Alex", subtitle: "", body: "Unread message",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (alreadyReadID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Mail", title: "Priya", subtitle: "", body: "Already read message",
+            capturedAt: baseTime + 10, origin: .iphone, channel: .iosShortcuts
+        )
+        try service.setRead(alreadyReadID, read: true)
+
+        func workflowVersion(_ id: Int64) throws -> Int {
+            try XCTUnwrap(try service.coreStore.provenanceByObservationID(for: [id])[id]?.workflowVersion)
+        }
+
+        let unreadVersionBefore = try workflowVersion(unreadID)
+        let readVersionBefore = try workflowVersion(alreadyReadID)
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        viewModel.inboxFilter = .unread
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [unreadID])
+        XCTAssertEqual(viewModel.scopedUnreadCount, 1)
+
+        let openedItem = try XCTUnwrap(viewModel.hybridItems.first)
+        XCTAssertFalse(openedItem.primary.isRead)
+
+        // Opening an unread alert marks it read silently (no toast/undo), bumps workflow_version once,
+        // removes it from the .unread list, and latestEntry(for:) reflects isRead == true for the open sheet.
+        XCTAssertTrue(viewModel.markOpened(openedItem.primary))
+        XCTAssertEqual(try service.entry(id: unreadID)?.isRead, true)
+        XCTAssertEqual(try workflowVersion(unreadID), unreadVersionBefore + 1)
+        XCTAssertEqual(viewModel.scopedUnreadCount, 0)
+        XCTAssertTrue(viewModel.hybridItems.isEmpty)
+        XCTAssertNil(viewModel.toastMessage)
+        XCTAssertNil(viewModel.toastUndoAction)
+        XCTAssertTrue(viewModel.latestEntry(for: openedItem).isRead)
+
+        // Re-calling markOpened with a stale unread snapshot is a no-op (no extra version bump, no toast).
+        XCTAssertFalse(viewModel.markOpened(openedItem.primary))
+        XCTAssertEqual(try workflowVersion(unreadID), unreadVersionBefore + 1)
+        XCTAssertNil(viewModel.toastMessage)
+
+        // Opening an already-read alert is also a no-op.
+        let readEntry = try XCTUnwrap(try service.entry(id: alreadyReadID))
+        XCTAssertTrue(readEntry.isRead)
+        XCTAssertFalse(viewModel.markOpened(readEntry))
+        XCTAssertEqual(try workflowVersion(alreadyReadID), readVersionBefore)
+        XCTAssertNil(viewModel.toastMessage)
+
+        // User can still manually mark the opened alert unread from the detail sheet.
+        viewModel.toggleRead(viewModel.latestEntry(for: openedItem))
+        XCTAssertEqual(try service.entry(id: unreadID)?.isRead, false)
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [unreadID])
+        XCTAssertEqual(viewModel.scopedUnreadCount, 1)
+    }
 }

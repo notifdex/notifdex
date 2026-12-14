@@ -19,6 +19,7 @@ const requiredFiles = [
   "index.html",
   "macos-setup.html",
   "ios-setup.html",
+  "agents.html",
   "updates.html",
   "faq.html",
   "privacy.html",
@@ -51,6 +52,7 @@ if (failures.length === 0) {
   const indexHtml = readFileSync(path.join(distDir, "index.html"), "utf8");
   const macosSetupHtml = readFileSync(path.join(distDir, "macos-setup.html"), "utf8");
   const iosSetupHtml = readFileSync(path.join(distDir, "ios-setup.html"), "utf8");
+  const agentsHtml = readFileSync(path.join(distDir, "agents.html"), "utf8");
   const updatesHtml = readFileSync(path.join(distDir, "updates.html"), "utf8");
   const faqHtml = readFileSync(path.join(distDir, "faq.html"), "utf8");
   const privacyHtml = readFileSync(path.join(distDir, "privacy.html"), "utf8");
@@ -63,7 +65,7 @@ if (failures.length === 0) {
   const stylesCss = readFileSync(path.join(distDir, "styles.css"), "utf8");
 
   // Branding compliance (#38): avoid "Rolodex" in public website assets.
-  const publicBundle = `${indexHtml}\n${macosSetupHtml}\n${iosSetupHtml}\n${updatesHtml}\n${faqHtml}\n${privacyHtml}\n${notFoundHtml}\n${appJs}`;
+  const publicBundle = `${indexHtml}\n${macosSetupHtml}\n${iosSetupHtml}\n${agentsHtml}\n${updatesHtml}\n${faqHtml}\n${privacyHtml}\n${notFoundHtml}\n${appJs}`;
   assert(!/\brolodex\b/i.test(publicBundle), "Public website must not use the term 'Rolodex' (see issue #38)");
 
   // Public contact info compliance (#109): use @notifdex.com aliases and never expose @gmail.com addresses.
@@ -71,6 +73,7 @@ if (failures.length === 0) {
   assert(indexHtml.includes('href="mailto:support@notifdex.com"'), "index.html missing mailto:support@notifdex.com link");
   assert(macosSetupHtml.includes('href="mailto:support@notifdex.com"'), "macos-setup.html missing mailto:support@notifdex.com link");
   assert(iosSetupHtml.includes('href="mailto:support@notifdex.com"'), "ios-setup.html missing mailto:support@notifdex.com link");
+  assert(agentsHtml.includes('href="mailto:support@notifdex.com"'), "agents.html missing mailto:support@notifdex.com link");
   assert(updatesHtml.includes('href="mailto:support@notifdex.com"'), "updates.html missing mailto:support@notifdex.com link");
   assert(faqHtml.includes('href="mailto:support@notifdex.com"'), "faq.html missing mailto:support@notifdex.com link");
   assert(privacyHtml.includes('href="mailto:support@notifdex.com"'), "privacy.html missing mailto:support@notifdex.com link");
@@ -80,6 +83,7 @@ if (failures.length === 0) {
   assert(indexHtml.includes('rel="canonical" href="https://notifdex.com/"'), "index.html missing canonical link for https://notifdex.com/");
   assert(macosSetupHtml.includes('rel="canonical" href="https://notifdex.com/macos-setup"'), "macos-setup.html missing canonical link for https://notifdex.com/macos-setup");
   assert(iosSetupHtml.includes('rel="canonical" href="https://notifdex.com/ios-setup"'), "ios-setup.html missing canonical link for https://notifdex.com/ios-setup");
+  assert(agentsHtml.includes('rel="canonical" href="https://notifdex.com/agents"'), "agents.html missing canonical link for https://notifdex.com/agents");
   assert(updatesHtml.includes('rel="canonical" href="https://notifdex.com/updates.html"'), "updates.html missing canonical link");
   assert(faqHtml.includes('rel="canonical" href="https://notifdex.com/faq.html"'), "faq.html missing canonical link");
   assert(privacyHtml.includes('rel="canonical" href="https://notifdex.com/privacy.html"'), "privacy.html missing canonical link");
@@ -94,12 +98,24 @@ if (failures.length === 0) {
   assert(appJs.includes("data-copy-target"), "app.js missing generic [data-copy-target] copy handler");
   assert(indexHtml.includes('href="/macos-setup"'), "index.html missing link to /macos-setup");
   assert(indexHtml.includes('href="/ios-setup"'), "index.html missing link to /ios-setup");
+  assert(indexHtml.includes('href="/agents"'), "index.html missing link to /agents");
   assert(indexHtml.includes('href="/updates.html"'), "index.html missing link to /updates.html");
   assert(indexHtml.includes('href="/faq.html"'), "index.html missing link to /faq.html");
   assert(indexHtml.includes('href="/privacy.html"'), "index.html missing link to /privacy.html");
   assert(faqHtml.includes('href="/macos-setup"'), "faq.html missing link to /macos-setup");
   assert(faqHtml.includes('href="/ios-setup"'), "faq.html missing link to /ios-setup");
   assert(sitemap.includes("https://notifdex.com/macos-setup"), "sitemap.xml missing /macos-setup");
+  assert(sitemap.includes("https://notifdex.com/agents"), "sitemap.xml missing /agents");
+
+  // Unified Setup dropdown & /agents page checks
+  assert(/\.nav-dropdown-menu\b/.test(stylesCss), "styles.css missing .nav-dropdown-menu styles");
+  assert(appJs.includes("data-setup-dropdown"), "app.js missing Setup navigation dropdown controller");
+  assert(appJs.includes('data-setup-platform="ios"'), "app.js missing iOS-first Setup dropdown ordering");
+  assert(redirects.includes("/mcp /agents 301"), "_redirects missing /mcp -> /agents 301 redirect");
+  assert(agentsHtml.includes("Trusted Execution Environment (TEE)"), "agents.html missing TEE framing for Notifdex Cloud MCP");
+  assert(agentsHtml.includes("Google Drive"), "agents.html missing Google Drive Bring Your Own Cloud option");
+  assert(agentsHtml.includes("notifdex-mcp"), "agents.html missing notifdex-mcp config");
+  assert(agentsHtml.includes('id="copy-agents-mcp-btn"'), "agents.html missing #copy-agents-mcp-btn copy button");
 
   // Sticky header scroll offset protection, auto-hide on scroll, & dark mode toggle
   assert(/scroll-margin-top\s*:/.test(stylesCss), "styles.css should set scroll-margin-top so anchored sections clear the sticky header");
@@ -109,6 +125,7 @@ if (failures.length === 0) {
   assert(indexHtml.includes('id="theme-toggle"'), "index.html missing visible #theme-toggle button for dark/light mode");
   assert(macosSetupHtml.includes('id="theme-toggle"'), "macos-setup.html missing visible #theme-toggle button");
   assert(iosSetupHtml.includes('id="theme-toggle"'), "ios-setup.html missing visible #theme-toggle button");
+  assert(agentsHtml.includes('id="theme-toggle"'), "agents.html missing visible #theme-toggle button");
   assert(updatesHtml.includes('id="theme-toggle"'), "updates.html missing visible #theme-toggle button");
   assert(faqHtml.includes('id="theme-toggle"'), "faq.html missing visible #theme-toggle button");
   assert(privacyHtml.includes('id="theme-toggle"'), "privacy.html missing visible #theme-toggle button");
@@ -118,6 +135,7 @@ if (failures.length === 0) {
     ["index.html", indexHtml],
     ["macos-setup.html", macosSetupHtml],
     ["ios-setup.html", iosSetupHtml],
+    ["agents.html", agentsHtml],
     ["updates.html", updatesHtml],
     ["faq.html", faqHtml],
     ["privacy.html", privacyHtml],
@@ -152,12 +170,15 @@ if (failures.length === 0) {
     ["index.html", indexHtml],
     ["macos-setup.html", macosSetupHtml],
     ["ios-setup.html", iosSetupHtml],
+    ["agents.html", agentsHtml],
     ["updates.html", updatesHtml],
     ["faq.html", faqHtml],
     ["privacy.html", privacyHtml],
   ]) {
     assert(html.includes('href="/slack"'), `${name} missing /slack community link`);
     assert(html.includes('href="/x"'), `${name} missing /x link`);
+    assert(html.includes("data-setup-dropdown"), `${name} missing unified Setup dropdown in top nav`);
+    assert(html.includes('href="/agents"'), `${name} missing /agents link`);
   }
 
   // Local static asset links referenced from all HTML pages exist in dist/ (supporting Cloudflare Pages clean URLs & _redirects)
@@ -281,6 +302,7 @@ if (failures.length === 0) {
     ["index.html", indexHtml],
     ["macos-setup.html", macosSetupHtml],
     ["ios-setup.html", iosSetupHtml],
+    ["agents.html", agentsHtml],
     ["faq.html", faqHtml],
     ["privacy.html", privacyHtml],
   ];
@@ -300,6 +322,7 @@ if (failures.length === 0) {
     ["index.html", indexHtml],
     ["macos-setup.html", macosSetupHtml],
     ["ios-setup.html", iosSetupHtml],
+    ["agents.html", agentsHtml],
     ["updates.html", updatesHtml],
     ["faq.html", faqHtml],
     ["privacy.html", privacyHtml],

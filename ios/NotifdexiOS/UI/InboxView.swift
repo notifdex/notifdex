@@ -13,7 +13,6 @@ struct InboxView: View {
     @State private var showingHideRules = false
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
-    @Namespace private var scopeIndicatorNamespace
 
     private var isInSelectionMode: Bool {
         isSelecting || !selectedIDs.isEmpty
@@ -81,6 +80,9 @@ struct InboxView: View {
                         proxy.scrollTo(Self.topAnchorID, anchor: .top)
                     }
                 }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                scopePicker
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !selectedIDs.isEmpty {
@@ -621,7 +623,6 @@ struct InboxView: View {
 
     private var inboxHeaderControls: some View {
         VStack(spacing: 0) {
-            scopePicker
             if !viewModel.availableAppsInInbox.isEmpty
                 || viewModel.inboxPresentation.order == .byApp
                 || viewModel.inboxCaptureOrder == .oldestFirst
@@ -663,45 +664,15 @@ struct InboxView: View {
     }
 
     private var scopePicker: some View {
-        HStack(spacing: 2) {
+        Picker("Filter", selection: $viewModel.inboxFilter) {
             ForEach(InboxTabFilter.allCases) { tab in
-                let isSelected = viewModel.inboxFilter == tab
-                Button {
-                    guard viewModel.inboxFilter != tab else { return }
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        viewModel.inboxFilter = tab
-                    }
-                } label: {
-                    Text(tab.rawValue)
-                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(Color(.systemBackground).opacity(0.88))
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                    )
-                                    .shadow(color: .black.opacity(0.10), radius: 4, y: 1.5)
-                                    .matchedGeometryEffect(id: "inbox-scope-pill", in: scopeIndicatorNamespace)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                Text(tab.rawValue).tag(tab)
             }
         }
-        .padding(3)
-        .glassEffect(.regular, in: .capsule)
+        .pickerStyle(.segmented)
         .padding(.horizontal, 16)
         .padding(.top, 4)
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
     }
 
     private var filterBar: some View {

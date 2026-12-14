@@ -298,27 +298,29 @@ class IOSCaptureContractTests(unittest.TestCase):
         header_idx = body.index("inboxHeaderControls")
         items_idx = body.index("ForEach(viewModel.inboxSections)")
 
-        # Upper header/filter controls must live inside the List above the notification rows
-        # so they scroll away smoothly instead of staying pinned above the List.
+        # App filter chips live inside the List above the notification rows so they scroll away smoothly,
+        # while native segmented scopePicker lives in .safeAreaInset(edge: .top) outside List to avoid
+        # UISegmentedControl-in-UICollectionViewCell touch contention while preserving native Liquid Glass.
         self.assertGreater(header_idx, list_idx, "inboxHeaderControls must be inside List")
         self.assertLess(header_idx, items_idx, "inboxHeaderControls must precede notification rows")
-        self.assertNotIn("scopePicker", body[:list_idx], "scopePicker must not be pinned above List")
         self.assertNotIn("filterBar", body[:list_idx], "filterBar must not be pinned above List")
 
-        # Compact inline navigation title, search, pull-to-refresh, top-anchor scroll-to-top, and bottom bulk bar.
+        # Compact inline navigation title, search, pull-to-refresh, top-anchor scroll-to-top, and safe-area insets.
         self.assertIn(".navigationBarTitleDisplayMode(.inline)", body)
         self.assertIn(".searchable(text: $viewModel.searchText", body)
         self.assertIn(".refreshable {", body)
         self.assertIn(".id(Self.topAnchorID)", body)
         self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", body)
+        self.assertIn(".safeAreaInset(edge: .top", body)
+        self.assertIn("scopePicker", body)
         self.assertIn(".safeAreaInset(edge: .bottom", body)
 
-        # Verify inboxHeaderControls actually embeds scopePicker and filterBar.
+        # Verify inboxHeaderControls embeds filterBar (scroll-away) and does NOT embed scopePicker inside List.
         header_def_start = inbox_view.index("private var inboxHeaderControls")
         header_def_end = inbox_view.index("private var scopePicker", header_def_start)
         header_def = inbox_view[header_def_start:header_def_end]
-        self.assertIn("scopePicker", header_def)
         self.assertIn("filterBar", header_def)
+        self.assertNotIn("scopePicker", header_def)
 
     def test_ios_inbox_and_today_bulk_triage_and_sort_group_contract(self):
         inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
@@ -346,13 +348,12 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("viewModel.toastUndoAction != nil", root_tab_view)
         self.assertIn("viewModel.performToastUndo()", root_tab_view)
 
-        # Scope bar inside List must use native SwiftUI buttons (not UISegmentedControl)
+        # Scope bar uses native Liquid Glass segmented Picker (outside List)
         # and inbox reloads must use off-main-thread async snapshots with generation cancellation.
         scope_start = inbox_view.index("private var scopePicker")
         scope_end = inbox_view.index("private var filterBar", scope_start)
         scope_block = inbox_view[scope_start:scope_end]
-        self.assertNotIn(".pickerStyle(.segmented)", scope_block)
-        self.assertIn("matchedGeometryEffect", scope_block)
+        self.assertIn(".pickerStyle(.segmented)", scope_block)
 
         capture_service = (ROOT / "ios" / "NotifdexiOS" / "Core" / "CaptureService.swift").read_text(encoding="utf-8")
         app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")

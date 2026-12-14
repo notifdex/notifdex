@@ -65,4 +65,22 @@ final class PersonChannelsTests: XCTestCase {
     func testEmptyInputsReturnNoGroups() {
         XCTAssertTrue(PersonChannels.groups(identities: [], matchRules: []).isEmpty)
     }
+
+    func testNonExactRulesStayUnpairedAndDoNotSuggestSaveAsHandle() {
+        let identities = [
+            PersonIdentity(id: "id-x", platform: "X", identifier: "Maya Lin")
+        ]
+        let rules = [
+            PersonMatchRule(id: "r-starts", app: "X", title: "Maya Lin", matchMode: .startsWith, hasConflict: false),
+            PersonMatchRule(id: "r-contains", app: "X", title: "@mayalin", matchMode: .contains, hasConflict: false)
+        ]
+
+        let groups = PersonChannels.groups(identities: identities, matchRules: rules)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertNil(groups[0].handles[0].matchedRule)
+        XCTAssertEqual(groups[0].unpairedRules.map(\.rule.id), ["r-starts", "r-contains"])
+        XCTAssertEqual(groups[0].unpairedRules.map(\.rule.matchMode), [.startsWith, .contains])
+        XCTAssertTrue(groups[0].unpairedRules.allSatisfy { !$0.canSaveAsHandle })
+        XCTAssertFalse(PersonChannels.hasExactRule(app: "X", title: "Maya Lin", in: rules))
+    }
 }

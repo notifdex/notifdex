@@ -90,6 +90,7 @@ struct NotesView: View {
                 }
             }
             .navigationTitle("Notes")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $viewModel.notesSearchText, prompt: "Search notes")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

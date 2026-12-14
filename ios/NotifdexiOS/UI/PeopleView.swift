@@ -28,6 +28,7 @@ struct PeopleView: View {
                 }
             }
             .navigationTitle("People")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $viewModel.peopleSearchText, prompt: "Search people")
             .navigationDestination(for: String.self) { personID in
                 personDestination(for: personID)

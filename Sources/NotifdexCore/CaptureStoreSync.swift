@@ -803,15 +803,16 @@ public extension CaptureStore {
             }.filter { !tombstonedIdentities.contains($0.id) && !tombstonedPeople.contains($0.personID) }
 
             let syncedMatchRules = try readRows("""
-                SELECT id, app, title, person_id, updated_at
+                SELECT id, app, title, match_mode, person_id, updated_at
                 FROM person_match_rules ORDER BY id
                 """) { row in
                 SyncedPersonMatchRuleRecord(
                     id: columnString(row, 0),
                     app: columnString(row, 1),
                     title: columnString(row, 2),
-                    personID: columnString(row, 3),
-                    updatedAt: sqlite3_column_double(row, 4)
+                    matchMode: PersonMatchMode(rawValue: columnString(row, 3)) ?? .exact,
+                    personID: columnString(row, 4),
+                    updatedAt: sqlite3_column_double(row, 5)
                 )
             }.filter { !tombstonedMatchRules.contains($0.id) && !tombstonedPeople.contains($0.personID) }
 
@@ -1176,8 +1177,8 @@ public extension CaptureStore {
                 ) { (id: columnString($0, 0), updatedAt: sqlite3_column_double($0, 1)) }.first
 
                 let existingByKey = try readRows(
-                    "SELECT id, updated_at FROM person_match_rules WHERE app = ? AND title = ? LIMIT 1",
-                    strings: [rule.app, rule.title]
+                    "SELECT id, updated_at FROM person_match_rules WHERE app = ? AND match_mode = ? AND title = ? LIMIT 1",
+                    strings: [rule.app, rule.matchMode.rawValue, rule.title]
                 ) { (id: columnString($0, 0), updatedAt: sqlite3_column_double($0, 1)) }.first
 
                 if let match = existingByID {
@@ -1185,10 +1186,10 @@ public extension CaptureStore {
                         if existingByKey == nil || existingByKey?.id == match.id {
                             try execute("""
                                 UPDATE person_match_rules
-                                SET updated_at = max(updated_at, ?), app = ?, title = ?, person_id = ?
+                                SET updated_at = max(updated_at, ?), app = ?, title = ?, match_mode = ?, person_id = ?
                                 WHERE id = ?
                                 """, numbersFirst: [rule.updatedAt],
-                                     strings: [rule.app, rule.title, rule.personID, match.id])
+                                     strings: [rule.app, rule.title, rule.matchMode.rawValue, rule.personID, match.id])
                         }
                     }
                 } else if let match = existingByKey {
@@ -1201,9 +1202,9 @@ public extension CaptureStore {
                     }
                 } else {
                     try execute("""
-                        INSERT INTO person_match_rules (id, app, title, person_id, after_observation_id, updated_at)
-                        VALUES (?, ?, ?, ?, 0, ?)
-                        """, strings: [rule.id, rule.app, rule.title, rule.personID], numbers: [rule.updatedAt])
+                        INSERT INTO person_match_rules (id, app, title, match_mode, person_id, after_observation_id, updated_at)
+                        VALUES (?, ?, ?, ?, ?, 0, ?)
+                        """, strings: [rule.id, rule.app, rule.title, rule.matchMode.rawValue, rule.personID], numbers: [rule.updatedAt])
                 }
             }
 

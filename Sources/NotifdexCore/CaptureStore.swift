@@ -84,6 +84,7 @@ public final class CaptureStore {
     private var transactionDepth: Int = 0
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     public let isReadOnly: Bool
+    private var hasMatchModeColumn: Bool = false
 
     /// Opens an existing Notifdex database strictly read-only for external headless readers
     /// (e.g., CLI or MCP servers). Never creates files, modifies journal mode, or runs migrations.
@@ -109,12 +110,13 @@ public final class CaptureStore {
             try execute("PRAGMA query_only = ON")
             try execute("PRAGMA foreign_keys = ON")
             let version = try scalar("PRAGMA user_version")
-            guard (12...14).contains(version) else {
+            guard (12...15).contains(version) else {
                 throw StoreError(
                     description: "Unsupported or uninitialized read-only database version \(version)",
                     operation: "open_readonly_database"
                 )
             }
+            self.hasMatchModeColumn = try tableHasColumn("person_match_rules", column: "match_mode")
         } catch {
             sqlite3_close(database)
             database = nil
@@ -154,14 +156,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...14).contains(version) else {
+            guard (0...15).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 14 {
+            if version < 15 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...14).contains(current) else {
+                    guard (0...15).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -205,10 +207,14 @@ public final class CaptureStore {
                     }
                     if current < 14 {
                         try execute(Self.schema(named: "relationship-network"))
-                        try execute("PRAGMA user_version = 14")
+                    }
+                    if current < 15 {
+                        try migrateToV15InTransaction()
+                        try execute("PRAGMA user_version = 15")
                     }
                 }
             }
+            self.hasMatchModeColumn = true
         } catch {
             sqlite3_close(database)
             database = nil
@@ -250,6 +256,28 @@ public final class CaptureStore {
         // Reset stale v1 sync cursors/digests on upgrade to v13 so upgraded devices perform a full v2 sync
         // (pulling hide rules, workspaces, identities, and templates pushed while they were on v1).
         try execute("DELETE FROM sync_state WHERE key IN ('sync_change_token', 'sync_last_pushed_digest')")
+    }
+
+    private func migrateToV15InTransaction() throws {
+        guard !(try tableHasColumn("person_match_rules", column: "match_mode")) else { return }
+        try execute("""
+            CREATE TABLE person_match_rules_v15 (
+                id TEXT PRIMARY KEY NOT NULL,
+                app TEXT NOT NULL CHECK (length(app) > 0),
+                title TEXT NOT NULL CHECK (length(title) > 0),
+                match_mode TEXT NOT NULL DEFAULT 'exact'
+                    CHECK (match_mode IN ('exact', 'starts_with', 'ends_with', 'contains')),
+                person_id TEXT NOT NULL REFERENCES people(id),
+                after_observation_id INTEGER NOT NULL CHECK (after_observation_id >= 0),
+                updated_at REAL NOT NULL DEFAULT 0,
+                UNIQUE (app, match_mode, title)
+            );
+            INSERT INTO person_match_rules_v15 (id, app, title, match_mode, person_id, after_observation_id, updated_at)
+            SELECT id, app, title, 'exact', person_id, after_observation_id, updated_at FROM person_match_rules;
+            DROP TABLE person_match_rules;
+            ALTER TABLE person_match_rules_v15 RENAME TO person_match_rules;
+            CREATE INDEX person_match_rules_by_person ON person_match_rules(person_id);
+            """)
     }
 
     deinit { sqlite3_close(database) }
@@ -575,15 +603,70 @@ public final class CaptureStore {
 }
 
 public extension CaptureStore {
-    internal static let appCategory = "CASE WHEN o.app_label IN ('X', 'Twitter') THEN 'X' ELSE coalesce(nullif(o.app_label, ''), 'Unknown app') END"
+    internal static let appCategory = appCategoryFor("o")
 
-    private static let matchConflict = """
-        EXISTS (
-            SELECT 1 FROM observations o
-            JOIN person_observations conflicting ON conflicting.observation_id = o.id
-            WHERE o.title = m.title AND \(appCategory) = m.app AND conflicting.person_id <> m.person_id
+    internal static func appCategoryFor(_ alias: String) -> String {
+        "CASE WHEN \(alias).app_label IN ('X', 'Twitter') THEN 'X' ELSE coalesce(nullif(\(alias).app_label, ''), 'Unknown app') END"
+    }
+
+    private static func escapedLikeColumn(_ column: String) -> String {
+        "replace(replace(replace(\(column), '\\', '\\\\'), '%', '\\%'), '_', '\\_')"
+    }
+
+    private static func substringMatchSQL(obsAlias: String, ruleAlias: String) -> String {
+        let escaped = escapedLikeColumn("\(ruleAlias).title")
+        return """
+            (
+                (\(ruleAlias).match_mode = 'starts_with' AND \(obsAlias).title LIKE \(escaped) || '%' ESCAPE '\\')
+                OR (\(ruleAlias).match_mode = 'ends_with' AND \(obsAlias).title LIKE '%' || \(escaped) ESCAPE '\\')
+                OR (\(ruleAlias).match_mode = 'contains' AND \(obsAlias).title LIKE '%' || \(escaped) || '%' ESCAPE '\\')
+            )
+            """
+    }
+
+    private static func ruleMatchSQL(obsAlias: String, ruleAlias: String) -> String {
+        """
+        (
+            (\(ruleAlias).match_mode = 'exact' AND \(obsAlias).title = \(ruleAlias).title)
+            OR \(substringMatchSQL(obsAlias: obsAlias, ruleAlias: ruleAlias))
         )
         """
+    }
+
+    private static func matchConflictSQL(ruleAlias: String = "m", hasMatchMode: Bool = true) -> String {
+        let titleCondition = hasMatchMode
+            ? ruleMatchSQL(obsAlias: "oc", ruleAlias: ruleAlias)
+            : "oc.title = \(ruleAlias).title"
+        return """
+            EXISTS (
+                SELECT 1 FROM observations oc
+                JOIN person_observations conflicting ON conflicting.observation_id = oc.id
+                WHERE \(titleCondition)
+                  AND \(appCategoryFor("oc")) = \(ruleAlias).app
+                  AND conflicting.person_id <> \(ruleAlias).person_id
+            )
+            """
+    }
+
+    private static func likePattern(for text: String, mode: PersonMatchMode) -> String {
+        let escaped = text
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        switch mode {
+        case .exact: return text
+        case .startsWith: return "\(escaped)%"
+        case .endsWith: return "%\(escaped)"
+        case .contains: return "%\(escaped)%"
+        }
+    }
+
+    private static func titlePredicate(for mode: PersonMatchMode, alias: String = "o") -> String {
+        switch mode {
+        case .exact: return "\(alias).title = ?"
+        case .startsWith, .endsWith, .contains: return "\(alias).title LIKE ? ESCAPE '\\'"
+        }
+    }
 
     func personNotes(for person: String) throws -> [PersonNote] {
         try readRows("""
@@ -900,14 +983,45 @@ public extension CaptureStore {
         case .followUps: order = "w.due_at, o.id DESC"
         default: order = "o.id DESC"
         }
+        let ruleJoin: String
+        if hasMatchModeColumn {
+            let exactWhere = """
+                m1.app = \(app) AND m1.match_mode = 'exact' AND o.title = m1.title
+                AND o.id > m1.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m1", hasMatchMode: true)))
+                """
+            let subWhere = """
+                m2.app = \(app) AND m2.match_mode <> 'exact' AND \(Self.substringMatchSQL(obsAlias: "o", ruleAlias: "m2"))
+                AND o.id > m2.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m2", hasMatchMode: true)))
+                """
+            ruleJoin = """
+                LEFT JOIN person_match_rules m ON m.id = (
+                    CASE
+                        WHEN l.person_id IS NOT NULL
+                          OR EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
+                        THEN NULL
+                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 1
+                        THEN (SELECT m1.id FROM person_match_rules m1 WHERE \(exactWhere) ORDER BY m1.id LIMIT 1)
+                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) > 1
+                        THEN NULL
+                        WHEN (SELECT count(DISTINCT m2.person_id) FROM person_match_rules m2 WHERE \(subWhere)) = 1
+                        THEN (SELECT m2.id FROM person_match_rules m2 WHERE \(subWhere) ORDER BY m2.id LIMIT 1)
+                        ELSE NULL
+                    END
+                )
+                """
+        } else {
+            ruleJoin = """
+                LEFT JOIN person_match_rules m
+                  ON l.person_id IS NULL AND m.app = \(app) AND m.title = o.title
+                  AND o.id > m.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m", hasMatchMode: false)))
+                  AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
+                """
+        }
         let fromClause = """
             FROM observations o
             LEFT JOIN observation_work w ON w.observation_id = o.id
             LEFT JOIN person_observations l ON l.observation_id = o.id
-            LEFT JOIN person_match_rules m
-              ON l.person_id IS NULL AND m.app = \(app) AND m.title = o.title
-              AND o.id > m.after_observation_id AND NOT (\(Self.matchConflict))
-              AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
+            \(ruleJoin)
             LEFT JOIN people p ON p.id = coalesce(l.person_id, m.person_id)
             """
         return InboxQuerySQLParts(
@@ -1348,7 +1462,8 @@ public extension CaptureStore {
         workspace: String? = nil,
         workspaces: Set<String> = [],
         identity: (platform: String, identifier: String)? = nil,
-        rememberMatch: Bool = false
+        rememberMatch: Bool = false,
+        matchRule: (app: String, title: String, matchMode: PersonMatchMode)? = nil
     ) throws -> String {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !name.utf8.contains(0) else {
@@ -1371,7 +1486,15 @@ public extension CaptureStore {
                     try addIdentityInTransaction(person: id, platform: identity.platform, identifier: trimmedIdentifier)
                 }
             }
-            if rememberMatch, let observation {
+            if let matchRule {
+                try addPersonMatchRuleInTransaction(
+                    person: id,
+                    app: matchRule.app,
+                    title: matchRule.title,
+                    matchMode: matchRule.matchMode,
+                    includeExisting: true
+                )
+            } else if rememberMatch, let observation {
                 let preview = try previewPersonMatch(for: observation)
                 try confirmPersonMatchInTransaction(preview, includeExisting: true)
             }
@@ -1454,7 +1577,7 @@ public extension CaptureStore {
               !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw StoreError(description: "Link the alert to a person first. A rule needs an app and a title.")
         }
-        if try scalar("SELECT count(*) FROM person_match_rules WHERE app = ? AND title = ?", strings: [app, title]) > 0 {
+        if try scalar("SELECT count(*) FROM person_match_rules WHERE app = ? AND match_mode = 'exact' AND title = ?", strings: [app, title]) > 0 {
             throw StoreError(description: "A rule already uses this app and title. Remove the existing rule before creating another.")
         }
         let conflicts = try scalar("""
@@ -1484,8 +1607,8 @@ public extension CaptureStore {
         let cutoff = includeExisting ? 0 : try scalar("SELECT coalesce(max(id), 0) FROM observations")
         let now = Date().timeIntervalSince1970
         try execute("""
-            INSERT INTO person_match_rules (id, app, title, person_id, after_observation_id, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO person_match_rules (id, app, title, match_mode, person_id, after_observation_id, updated_at)
+            VALUES (?, ?, ?, 'exact', ?, ?, ?)
             """, strings: [UUID().uuidString, current.app, current.title, current.personID, String(cutoff)],
                  numbers: [now])
     }
@@ -1514,10 +1637,33 @@ public extension CaptureStore {
         return trimmed
     }
 
+    func countUnlinkedAlertsMatchingRule(
+        app: String,
+        title: String,
+        matchMode: PersonMatchMode = .exact
+    ) throws -> Int {
+        let normalizedApp = Self.normalizedRuleApp(app)
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedApp.isEmpty, normalizedApp != "Unknown app",
+              !trimmedTitle.isEmpty,
+              trimmedTitle.count >= matchMode.minimumLength else {
+            return 0
+        }
+        let predicate = Self.titlePredicate(for: matchMode)
+        let pattern = Self.likePattern(for: trimmedTitle, mode: matchMode)
+        return try scalar("""
+            SELECT count(*) FROM observations o
+            WHERE \(Self.appCategory) = ? AND \(predicate)
+              AND NOT EXISTS (SELECT 1 FROM person_observations l WHERE l.observation_id = o.id)
+              AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
+            """, strings: [normalizedApp, pattern])
+    }
+
     private func addPersonMatchRuleInTransaction(
         person: String,
         app: String,
         title: String,
+        matchMode: PersonMatchMode = .exact,
         includeExisting: Bool
     ) throws {
         let normalizedApp = Self.normalizedRuleApp(app)
@@ -1527,12 +1673,17 @@ public extension CaptureStore {
               !trimmedTitle.isEmpty, !trimmedTitle.utf8.contains(0) else {
             throw StoreError(description: "A matching rule needs an app and a title.")
         }
+        if trimmedTitle.count < matchMode.minimumLength {
+            throw StoreError(
+                description: "\(matchMode.displayName) rules need at least \(matchMode.minimumLength) characters."
+            )
+        }
         guard try scalar("SELECT count(*) FROM people WHERE id = ?", strings: [person]) == 1 else {
             throw StoreError(description: "That person no longer exists.")
         }
         let existingOwners = try readRows(
-            "SELECT person_id FROM person_match_rules WHERE app = ? AND title = ?",
-            strings: [normalizedApp, trimmedTitle]
+            "SELECT person_id FROM person_match_rules WHERE app = ? AND match_mode = ? AND title = ?",
+            strings: [normalizedApp, matchMode.rawValue, trimmedTitle]
         ) { columnString($0, 0) }
         if let owner = existingOwners.first {
             if owner == person {
@@ -1540,20 +1691,22 @@ public extension CaptureStore {
             }
             throw StoreError(description: "A rule already uses this app and title. Remove the existing rule before creating another.")
         }
+        let predicate = Self.titlePredicate(for: matchMode)
+        let pattern = Self.likePattern(for: trimmedTitle, mode: matchMode)
         let conflicts = try scalar("""
             SELECT count(*) FROM observations o
             JOIN person_observations l ON l.observation_id = o.id
-            WHERE \(Self.appCategory) = ? AND o.title = ? AND l.person_id <> ?
-            """, strings: [normalizedApp, trimmedTitle, person])
+            WHERE \(Self.appCategory) = ? AND \(predicate) AND l.person_id <> ?
+            """, strings: [normalizedApp, pattern, person])
         guard conflicts == 0 else {
             throw StoreError(description: "This app and title are linked to more than one person. Keep linking these alerts individually.")
         }
         let cutoff = includeExisting ? 0 : try scalar("SELECT coalesce(max(id), 0) FROM observations")
         let now = Date().timeIntervalSince1970
         try execute("""
-            INSERT INTO person_match_rules (id, app, title, person_id, after_observation_id, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """, strings: [UUID().uuidString, normalizedApp, trimmedTitle, person, String(cutoff)],
+            INSERT INTO person_match_rules (id, app, title, match_mode, person_id, after_observation_id, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, strings: [UUID().uuidString, normalizedApp, trimmedTitle, matchMode.rawValue, person, String(cutoff)],
                  numbers: [now])
     }
 
@@ -1561,6 +1714,7 @@ public extension CaptureStore {
         person: String,
         app: String,
         title: String,
+        matchMode: PersonMatchMode = .exact,
         includeExisting: Bool = false
     ) throws {
         try transaction {
@@ -1568,18 +1722,39 @@ public extension CaptureStore {
                 person: person,
                 app: app,
                 title: title,
+                matchMode: matchMode,
                 includeExisting: includeExisting
             )
         }
     }
 
     func personMatchRules(for person: String) throws -> [PersonMatchRule] {
-        try readRows("""
-            SELECT m.id, m.app, m.title, \(Self.matchConflict)
+        if hasMatchModeColumn {
+            return try readRows("""
+                SELECT m.id, m.app, m.title, m.match_mode, \(Self.matchConflictSQL(ruleAlias: "m", hasMatchMode: true))
+                FROM person_match_rules m WHERE m.person_id = ? ORDER BY m.app, m.match_mode, m.title
+                """, strings: [person]) { row in
+                let mode = PersonMatchMode(rawValue: columnString(row, 3)) ?? .exact
+                return PersonMatchRule(
+                    id: columnString(row, 0),
+                    app: columnString(row, 1),
+                    title: columnString(row, 2),
+                    matchMode: mode,
+                    hasConflict: sqlite3_column_int(row, 4) != 0
+                )
+            }
+        }
+        return try readRows("""
+            SELECT m.id, m.app, m.title, \(Self.matchConflictSQL(ruleAlias: "m", hasMatchMode: false))
             FROM person_match_rules m WHERE m.person_id = ? ORDER BY m.app, m.title
             """, strings: [person]) { row in
-            PersonMatchRule(id: columnString(row, 0), app: columnString(row, 1),
-                            title: columnString(row, 2), hasConflict: sqlite3_column_int(row, 3) != 0)
+            PersonMatchRule(
+                id: columnString(row, 0),
+                app: columnString(row, 1),
+                title: columnString(row, 2),
+                matchMode: .exact,
+                hasConflict: sqlite3_column_int(row, 3) != 0
+            )
         }
     }
 
@@ -1627,7 +1802,8 @@ public extension CaptureStore {
         person: String,
         platform: String,
         identifier: String,
-        createMatchRule: Bool = false
+        createMatchRule: Bool = false,
+        matchMode: PersonMatchMode = .exact
     ) throws {
         try transaction {
             try addIdentityInTransaction(person: person, platform: platform, identifier: identifier)
@@ -1636,6 +1812,7 @@ public extension CaptureStore {
                     person: person,
                     app: platform,
                     title: identifier,
+                    matchMode: matchMode,
                     includeExisting: false
                 )
             }

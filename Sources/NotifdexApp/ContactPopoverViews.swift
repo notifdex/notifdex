@@ -310,6 +310,12 @@ struct NewPersonPopoverView: View {
 
     var body: some View {
         let linkingAlert = model.newPersonLinkingAlertID != nil
+        let trimmedName = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHandle = model.newPersonHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canCopyName = !trimmedName.isEmpty && trimmedName != trimmedHandle
+        let effectivePattern = model.effectiveNewPersonMatchPattern
+        let showAutoLinkToggle = !effectivePattern.isEmpty && model.newPersonPlatform != "Unknown app"
+
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(linkingAlert ? "New Person & Link" : "New Person")
@@ -333,24 +339,70 @@ struct NewPersonPopoverView: View {
                 TextField("e.g. Maya Lin", text: $model.name)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
-                        if !model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if !trimmedName.isEmpty && !model.isNewPersonMatchPatternTooShort {
                             model.submitNewPersonPopover()
                         }
                     }
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("Handle or address (optional)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("Handle or address (optional)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        model.copyNewPersonNameToHandle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: model.newPersonHandleCopied ? "checkmark" : "arrow.down.doc")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(model.newPersonHandleCopied ? "Copied" : (trimmedName == trimmedHandle && !trimmedName.isEmpty ? "Matched" : "Use name"))
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundStyle(
+                            model.newPersonHandleCopied
+                                ? Color.green
+                                : (canCopyName ? tokens.accent : Color.secondary)
+                        )
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    .disabled(!ready || model.busy || !canCopyName)
+                    .help("Copy display name into handle")
+                    .accessibilityLabel("Use display name as handle")
+                }
+
                 HStack(spacing: 6) {
                     Picker("App", selection: $model.newPersonPlatform) {
                         ForEach(platforms, id: \.self) { Text($0).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
-                    TextField("Phone, email, or @handle", text: $model.newPersonHandle)
+                    .onChange(of: model.newPersonPlatform) { _, _ in
+                        model.refreshNewPersonMatchPreviewCount()
+                    }
+
+                    Picker(
+                        "Match",
+                        selection: Binding(
+                            get: { model.newPersonMatchMode },
+                            set: { model.updateNewPersonMatchMode($0) }
+                        )
+                    ) {
+                        ForEach(PersonMatchMode.allCases, id: \.self) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("How incoming \(model.newPersonPlatform) alert titles match this rule")
+
+                    TextField("Handle or text", text: $model.newPersonHandle)
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: model.newPersonHandle) { _, _ in
+                            model.newPersonHandleCopied = false
+                            model.refreshNewPersonMatchPreviewCount()
+                        }
                 }
             }
 
@@ -367,15 +419,28 @@ struct NewPersonPopoverView: View {
                 )
             }
 
-            if let alert = model.alert, model.newPersonLinkingAlertID == alert.id,
-               alert.app != "Unknown app",
-               !alert.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Toggle(isOn: $model.newPersonRememberMatch) {
-                    Text("Also link matching \(alert.app) alerts from “\(alert.title)”")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
+            if showAutoLinkToggle {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $model.newPersonRememberMatch) {
+                        let countSuffix = model.newPersonRememberMatch
+                            ? model.newPersonMatchPreviewCount.map { " · \($0) existing" } ?? ""
+                            : ""
+                        Text("Auto-link \(model.newPersonPlatform) alerts \(model.newPersonMatchMode.sentenceVerb) “\(effectivePattern)”\(countSuffix)")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .toggleStyle(.checkbox)
+                    .onChange(of: model.newPersonRememberMatch) { _, _ in
+                        model.refreshNewPersonMatchPreviewCount()
+                    }
+
+                    if model.isNewPersonMatchPatternTooShort {
+                        Text("\(model.newPersonMatchMode.displayName) rules need at least \(model.newPersonMatchMode.minimumLength) characters.")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .padding(.leading, 18)
+                    }
                 }
-                .toggleStyle(.checkbox)
             }
 
             if let error = model.popoverError {
@@ -396,11 +461,11 @@ struct NewPersonPopoverView: View {
                 }
                 .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                 .keyboardShortcut(.defaultAction)
-                .disabled(!ready || model.busy || model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!ready || model.busy || trimmedName.isEmpty || model.isNewPersonMatchPatternTooShort)
             }
         }
         .padding(16)
-        .frame(width: 320)
+        .frame(width: 368)
     }
 }
 

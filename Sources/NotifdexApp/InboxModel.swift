@@ -236,10 +236,14 @@ final class WorkflowModel: ObservableObject {
     @Published var inlineWorkspaceError: String?
     @Published var newPersonPlatform = "Messages"
     @Published var newPersonHandle = ""
+    @Published var newPersonMatchMode: PersonMatchMode = .exact
+    @Published var newPersonHandleCopied = false
+    @Published private(set) var newPersonMatchPreviewCount: Int?
     @Published var newPersonRememberMatch = false
     @Published var personSearchQuery = ""
     @Published var showingAddHandleInline = false
     @Published var addHandleCreateMatchRule = false
+    @Published var addHandleMatchMode: PersonMatchMode = .exact
     @Published var inlineMatchAlsoSaveHandle = true
     @Published var renamingPersonID: String?
     @Published var renamePersonDraft = ""
@@ -1254,14 +1258,84 @@ final class WorkflowModel: ObservableObject {
     func cancelNewPersonPopover() {
         name = ""
         newPersonHandle = ""
+        newPersonMatchMode = .exact
+        newPersonHandleCopied = false
+        newPersonMatchPreviewCount = nil
         newPersonWorkspaceIDs = []
         newPersonRememberMatch = false
         newPersonLinkingAlertID = nil
         closeContactPopovers()
     }
 
+    var effectiveNewPersonMatchPattern: String {
+        let trimmedHandle = newPersonHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedHandle.isEmpty {
+            return trimmedHandle
+        }
+        if let alert, newPersonLinkingAlertID == alert.id {
+            return alert.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+
+    var isNewPersonMatchPatternTooShort: Bool {
+        let pattern = effectiveNewPersonMatchPattern
+        guard newPersonRememberMatch, !pattern.isEmpty else { return false }
+        return pattern.count < newPersonMatchMode.minimumLength
+    }
+
+    func copyNewPersonNameToHandle() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        newPersonHandle = trimmed
+        newPersonHandleCopied = true
+        refreshNewPersonMatchPreviewCount()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+            self?.newPersonHandleCopied = false
+        }
+    }
+
+    func updateNewPersonMatchMode(_ mode: PersonMatchMode) {
+        newPersonMatchMode = mode
+        if mode != .exact,
+           newPersonHandle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedName.isEmpty {
+                newPersonHandle = trimmedName
+            }
+        }
+        refreshNewPersonMatchPreviewCount()
+    }
+
+    func refreshNewPersonMatchPreviewCount() {
+        let pattern = effectiveNewPersonMatchPattern
+        let platform = newPersonPlatform
+        let mode = newPersonMatchMode
+        guard newPersonRememberMatch,
+              !pattern.isEmpty,
+              pattern.count >= mode.minimumLength,
+              platform != "Unknown app" else {
+            newPersonMatchPreviewCount = nil
+            return
+        }
+        worker.withStore({
+            try $0.countUnlinkedAlertsMatchingRule(app: platform, title: pattern, matchMode: mode)
+        }) { [weak self] result in
+            guard let self else { return }
+            guard self.newPersonPlatform == platform,
+                  self.newPersonMatchMode == mode,
+                  self.effectiveNewPersonMatchPattern == pattern else { return }
+            if case .success(let count) = result {
+                self.newPersonMatchPreviewCount = count
+            }
+        }
+    }
+
     func openNewPersonPopover(for alert: InboxEntry?, inPeopleBar: Bool = false) {
         closeContactPopovers()
+        newPersonMatchMode = .exact
+        newPersonHandleCopied = false
+        newPersonMatchPreviewCount = nil
         if let alert {
             newPersonLinkingAlertID = alert.id
             newPersonPlatform = ContactSuggestions.defaultPlatform(for: alert.app)
@@ -1294,6 +1368,7 @@ final class WorkflowModel: ObservableObject {
         } else {
             showingNewPersonPopover = true
         }
+        refreshNewPersonMatchPreviewCount()
     }
 
     func openExistingPersonPopover(prefillQuery: String = "") {
@@ -1308,6 +1383,7 @@ final class WorkflowModel: ObservableObject {
         identifier = ""
         showingAddHandleInline = false
         addHandleCreateMatchRule = false
+        addHandleMatchMode = .exact
         renamingPersonID = nil
         showingContactCardPopover = true
     }
@@ -1325,7 +1401,13 @@ final class WorkflowModel: ObservableObject {
         let platform = newPersonPlatform
         let handle = newPersonHandle.trimmingCharacters(in: .whitespacesAndNewlines)
         let remember = newPersonRememberMatch
+        let matchMode = newPersonMatchMode
+        let matchPattern = effectiveNewPersonMatchPattern
         let isPeopleMode = mode == .people
+        let matchRule: (app: String, title: String, matchMode: PersonMatchMode)? =
+            (remember && !matchPattern.isEmpty && platform != "Unknown app")
+            ? (app: platform, title: matchPattern, matchMode: matchMode)
+            : nil
         var createdPersonID: String?
         edit({ store in
             createdPersonID = try store.createPerson(
@@ -1333,12 +1415,16 @@ final class WorkflowModel: ObservableObject {
                 linking: linkingID,
                 workspaces: workspaces,
                 identity: handle.isEmpty ? nil : (platform: platform, identifier: handle),
-                rememberMatch: remember
+                rememberMatch: remember && matchRule == nil,
+                matchRule: matchRule
             )
         }, inPopover: true) { [weak self] in
             guard let self else { return }
             self.name = ""
             self.newPersonHandle = ""
+            self.newPersonMatchMode = .exact
+            self.newPersonHandleCopied = false
+            self.newPersonMatchPreviewCount = nil
             self.newPersonWorkspaceIDs = []
             self.closeContactPopovers()
             if isPeopleMode, let createdPersonID {
@@ -1423,13 +1509,23 @@ final class WorkflowModel: ObservableObject {
     func addIdentity(to person: String, collapseAfter: Bool = false, createMatchRule: Bool = false) {
         let platform = identityApp
         let identifier = identifier
+        let matchMode = addHandleMatchMode
         let inPopover = showingContactCardPopover
         edit(
-            { try $0.addIdentity(person: person, platform: platform, identifier: identifier, createMatchRule: createMatchRule) },
+            {
+                try $0.addIdentity(
+                    person: person,
+                    platform: platform,
+                    identifier: identifier,
+                    createMatchRule: createMatchRule,
+                    matchMode: matchMode
+                )
+            },
             inPopover: inPopover
         ) { [weak self] in
             self?.identifier = ""
             self?.addHandleCreateMatchRule = false
+            self?.addHandleMatchMode = .exact
             if collapseAfter { self?.showingAddHandleInline = false }
         }
     }

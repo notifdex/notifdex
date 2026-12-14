@@ -209,4 +209,127 @@ final class PersonMatchTests: XCTestCase {
         XCTAssertEqual(try store.identities(for: alex).map(\.identifier), ["alex@acme.io"])
         XCTAssertEqual(try store.identities(for: alex).map(\.platform), ["Gmail"])
     }
+
+    func testSubstringMatchModesAllowMultipleRulesPerPersonAndDeduplicateInboxRows() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try CaptureStore(path: folder.appendingPathComponent("capture.db").path)
+        let run = try store.startRun(at: 1)
+
+        func capture(_ tag: String, app: String = "X", title: String) throws -> Int64 {
+            try store.record(
+                Observation(
+                    sourceID: "phone",
+                    sourceEventID: tag,
+                    capturedAt: 2,
+                    description: "\(app), \(title), \(tag), from iPhone",
+                    title: title,
+                    body: tag
+                ),
+                runID: run
+            )
+            return try XCTUnwrap(store.inbox(InboxQuery(search: tag)).first?.id)
+        }
+
+        let maya = try store.createPerson(name: "Maya Lin")
+        let exactMaya = try capture("m-exact", title: "Maya Lin")
+        let startsMaya = try capture("m-starts", title: "Maya Lin liked your post")
+        let endsMaya = try capture("m-ends", title: "#design · Maya Lin")
+        let containsMaya = try capture("m-contains", title: "Reply from @mayalin_dev in thread")
+        let wildcardAlert = try capture("m-wild", title: "100% real_user")
+        let nonWildcardAlert = try capture("m-nonwild", title: "1000 realXuser")
+        let unrelated = try capture("m-other", title: "Jordan Lee liked your post")
+
+        // Guardrail rejects overly short non-exact patterns (< 3 non-whitespace chars).
+        XCTAssertThrowsError(try store.addPersonMatchRule(person: maya, app: "X", title: "Ma", matchMode: .startsWith))
+        XCTAssertThrowsError(try store.addPersonMatchRule(person: maya, app: "X", title: "a", matchMode: .contains))
+
+        // Live preview count works for each mode and escapes SQL LIKE wildcards.
+        XCTAssertEqual(try store.countUnlinkedAlertsMatchingRule(app: "X", title: "Maya Lin", matchMode: .startsWith), 2)
+        XCTAssertEqual(try store.countUnlinkedAlertsMatchingRule(app: "X", title: "Maya Lin", matchMode: .endsWith), 2)
+        XCTAssertEqual(try store.countUnlinkedAlertsMatchingRule(app: "X", title: "@mayalin", matchMode: .contains), 1)
+        XCTAssertEqual(try store.countUnlinkedAlertsMatchingRule(app: "X", title: "100% real_user", matchMode: .contains), 1)
+
+        // Single person can hold multiple overlapping rules (Starts with + Ends with + Contains + wildcard literal).
+        try store.addPersonMatchRule(person: maya, app: "X", title: "Maya Lin", matchMode: .startsWith, includeExisting: true)
+        try store.addPersonMatchRule(person: maya, app: "X", title: "Maya Lin", matchMode: .endsWith, includeExisting: true)
+        try store.addPersonMatchRule(person: maya, app: "X", title: "@mayalin", matchMode: .contains, includeExisting: true)
+        try store.addPersonMatchRule(person: maya, app: "X", title: "100% real_user", matchMode: .contains, includeExisting: true)
+
+        let rules = try store.personMatchRules(for: maya)
+        XCTAssertEqual(rules.count, 4)
+        XCTAssertEqual(Set(rules.map(\.matchMode)), [.startsWith, .endsWith, .contains])
+
+        // exactMaya matches BOTH startsWith and endsWith, yet appears exactly ONCE in inbox.
+        let linkedIDs = try store.inbox(InboxQuery(scope: .person(maya))).map(\.id)
+        XCTAssertEqual(Set(linkedIDs), Set([exactMaya, startsMaya, endsMaya, containsMaya, wildcardAlert]))
+        XCTAssertEqual(linkedIDs.count, 5)
+        XCTAssertFalse(linkedIDs.contains(nonWildcardAlert))
+        XCTAssertFalse(linkedIDs.contains(unrelated))
+    }
+
+    func testExactBeatsSubstringAndAmbiguousSubstringAcrossPeopleStaysUnlinked() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try CaptureStore(path: folder.appendingPathComponent("capture.db").path)
+        let run = try store.startRun(at: 1)
+
+        func capture(_ tag: String, title: String) throws -> Int64 {
+            try store.record(
+                Observation(
+                    sourceID: "phone",
+                    sourceEventID: tag,
+                    capturedAt: 2,
+                    description: "Slack, \(title), \(tag), from iPhone",
+                    title: title,
+                    body: tag
+                ),
+                runID: run
+            )
+            return try XCTUnwrap(store.inbox(InboxQuery(search: tag)).first?.id)
+        }
+
+        let alexGeneric = try store.createPerson(name: "Alex")
+        let alexChen = try store.createPerson(name: "Alex Chen")
+        let chenOther = try store.createPerson(name: "Sam Chen")
+
+        let exactAlert = try capture("a-exact", title: "Alex Chen")
+        let ambiguousAlert = try capture("a-ambig", title: "Alex Chen in #general")
+        let onlyAlexAlert = try capture("a-only", title: "Alex in #design")
+
+        try store.addPersonMatchRule(person: alexGeneric, app: "Slack", title: "Alex", matchMode: .startsWith, includeExisting: true)
+        try store.addPersonMatchRule(person: alexChen, app: "Slack", title: "Alex Chen", matchMode: .exact, includeExisting: true)
+        try store.addPersonMatchRule(person: chenOther, app: "Slack", title: "Chen", matchMode: .contains, includeExisting: true)
+
+        // Exact rule beats substring rules for "Alex Chen".
+        XCTAssertEqual(try store.inbox(InboxQuery(scope: .person(alexChen))).map(\.id), [exactAlert])
+        // "Alex Chen in #general" matches both alexGeneric (Starts with "Alex") and chenOther (Contains "Chen") -> stays unlinked.
+        XCTAssertEqual(try store.inbox(InboxQuery(scope: .person(alexGeneric))).map(\.id), [onlyAlexAlert])
+        XCTAssertTrue(try store.inbox(InboxQuery(scope: .person(chenOther))).isEmpty)
+        let ambigEntry = try XCTUnwrap(store.inbox(InboxQuery(search: "a-ambig")).first)
+        XCTAssertEqual(ambigEntry.id, ambiguousAlert)
+        XCTAssertNil(ambigEntry.personID)
+    }
+
+    func testSyncedPersonMatchRuleBackwardCompatibilityAndModeRoundTrip() throws {
+        // Legacy JSON without matchMode decodes as .exact.
+        let legacyJSON = #"{"id":"r1","app":"X","title":"Maya","personID":"p1","updatedAt":123}"#
+        let decoded = try JSONDecoder().decode(SyncedPersonMatchRuleRecord.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.matchMode, .exact)
+
+        // Round-trip non-exact matchMode.
+        let modern = SyncedPersonMatchRuleRecord(
+            id: "r2",
+            app: "Slack",
+            title: "Maya Lin",
+            matchMode: .startsWith,
+            personID: "p1",
+            updatedAt: 456
+        )
+        let data = try JSONEncoder().encode(modern)
+        let roundTripped = try JSONDecoder().decode(SyncedPersonMatchRuleRecord.self, from: data)
+        XCTAssertEqual(roundTripped, modern)
+    }
 }

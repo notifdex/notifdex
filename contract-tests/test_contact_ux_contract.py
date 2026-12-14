@@ -87,6 +87,15 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertIn("Also auto-link future", channels_view)
         self.assertIn("Also save “\\(trimmedTitle)” as a \\(platform) handle", workflow)
 
+    def test_new_person_popover_has_use_name_copy_button_and_match_mode_picker(self):
+        popovers = POPOVERS.read_text(encoding="utf-8")
+        channels_view = (APP_DIR / "PersonChannelsView.swift").read_text(encoding="utf-8")
+        self.assertIn("copyNewPersonNameToHandle()", popovers)
+        self.assertIn("Use name", popovers)
+        self.assertIn("newPersonMatchMode", popovers)
+        self.assertIn("PersonMatchMode.allCases", popovers)
+        self.assertIn("addHandleMatchMode", channels_view)
+
     def test_notification_rows_display_linked_person_consistently_across_macos_and_ios(self):
         mac_inbox = (APP_DIR / "InboxListView.swift").read_text(encoding="utf-8")
         ios_inbox = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")

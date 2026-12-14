@@ -236,6 +236,37 @@ public enum InboxDestination {
 }
 
 
+public enum PersonMatchMode: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case exact = "exact"
+    case startsWith = "starts_with"
+    case endsWith = "ends_with"
+    case contains = "contains"
+
+    public static let minimumSubstringLength = 3
+
+    public var displayName: String {
+        switch self {
+        case .exact: return "Exact"
+        case .startsWith: return "Starts with"
+        case .endsWith: return "Ends with"
+        case .contains: return "Contains"
+        }
+    }
+
+    public var sentenceVerb: String {
+        switch self {
+        case .exact: return "matching"
+        case .startsWith: return "starting with"
+        case .endsWith: return "ending with"
+        case .contains: return "containing"
+        }
+    }
+
+    public var minimumLength: Int {
+        self == .exact ? 1 : Self.minimumSubstringLength
+    }
+}
+
 public struct PersonMatchPreview: Identifiable {
     public var id: Int64 { observationID }
     public let observationID: Int64
@@ -250,12 +281,20 @@ public struct PersonMatchRule: Identifiable, Equatable, Sendable {
     public let id: String
     public let app: String
     public let title: String
+    public let matchMode: PersonMatchMode
     public let hasConflict: Bool
 
-    public init(id: String, app: String, title: String, hasConflict: Bool) {
+    public init(
+        id: String,
+        app: String,
+        title: String,
+        matchMode: PersonMatchMode = .exact,
+        hasConflict: Bool
+    ) {
         self.id = id
         self.app = app
         self.title = title
+        self.matchMode = matchMode
         self.hasConflict = hasConflict
     }
 }

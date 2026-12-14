@@ -2017,4 +2017,165 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(viewModel.followUps.map(\.id), [plainID])
         XCTAssertEqual(viewModel.hybridItems.map(\.id), [flaggedID])
     }
+
+    // MARK: - Open in App (IOSAppLaunchResolver)
+
+    func testAppLaunchResolverCoversAppleDefaultsAndCommonCommunicationApps() {
+        let expectations: [(label: String, expectedSchemes: [String])] = [
+            ("Mail", ["message"]),
+            ("Messages", ["sms"]),
+            ("Gmail", ["googlegmail"]),
+            ("WhatsApp", ["whatsapp"]),
+            ("Slack", ["slack"]),
+            ("Discord", ["discord"]),
+            ("LinkedIn", ["linkedin"]),
+            ("X", ["x", "twitter"]),
+            ("Twitter", ["x", "twitter"]),
+            ("Telegram", ["tg", "telegram"]),
+            ("Outlook", ["ms-outlook"]),
+            ("Signal", ["sgnl"]),
+            ("Messenger", ["fb-messenger"]),
+            ("Instagram", ["instagram"]),
+            ("WeChat", ["weixin", "wechat"]),
+            ("微信", ["weixin", "wechat"]),
+            ("Teams", ["msteams"]),
+            ("Microsoft Teams", ["msteams"]),
+            ("Calendar", ["calshow"]),
+            ("Reminders", ["x-apple-reminderkit"]),
+            ("Notes", ["mobilenotes"]),
+            ("FaceTime", ["facetime"]),
+            ("Phone", ["mobilephone"])
+        ]
+
+        for (label, expectedSchemes) in expectations {
+            let target = IOSAppLaunchResolver.resolve(appLabel: label)
+            XCTAssertNotNil(target, "Expected launch target for \(label)")
+            XCTAssertEqual(
+                target?.candidateURLs.compactMap(\.scheme),
+                expectedSchemes,
+                "Unexpected scheme order for \(label)"
+            )
+            XCTAssertTrue(IOSAppLaunchResolver.canOpen(appLabel: label))
+        }
+    }
+
+    func testAppLaunchResolverNormalizesCaseWhitespaceDirectionMarksAndBundleIDs() {
+        // Edge direction marks (known WhatsApp macOS/iOS Accessibility pattern) + mixed case/spaces
+        let whatsapp = IOSAppLaunchResolver.resolve(appLabel: "\u{200E}  whatsapp \u{200F}")
+        XCTAssertEqual(whatsapp?.primaryURL.absoluteString, "whatsapp://")
+
+        // iOS vs macOS bundle IDs via explicit bundleID parameter
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.MobileSMS")?.primaryURL.absoluteString,
+            "sms://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.SMS")?.primaryURL.absoluteString,
+            "sms://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.mobilemail")?.primaryURL.absoluteString,
+            "message://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.apple.mail")?.primaryURL.absoluteString,
+            "message://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.tinyspeck.slackmacgap")?.primaryURL.absoluteString,
+            "slack://"
+        )
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "Custom Label", bundleID: "com.atebits.Tweetie2")?.candidateURLs.map(\.absoluteString),
+            ["x://", "twitter://"]
+        )
+
+        // Bundle ID passed directly in appLabel (e.g. raw synced metadata)
+        XCTAssertEqual(
+            IOSAppLaunchResolver.resolve(appLabel: "  com.google.Gmail ")?.primaryURL.absoluteString,
+            "googlegmail://"
+        )
+    }
+
+    func testAppLaunchResolverReturnsNilForUnknownCustomOrBlankApps() {
+        let unsupported = [
+            "",
+            "   \u{200E}\n ",
+            "Unknown app",
+            "My Custom Enterprise App",
+            "https://example.com",
+            "com.example.unmapped"
+        ]
+        for label in unsupported {
+            XCTAssertNil(IOSAppLaunchResolver.resolve(appLabel: label), "Expected nil for \(label)")
+            XCTAssertFalse(IOSAppLaunchResolver.canOpen(appLabel: label))
+        }
+    }
+
+    @MainActor
+    func testAppLaunchResolverOpenTriesFallbackSchemesSequentiallyAndReportsFailure() {
+        // Primary fails, secondary succeeds (X: x:// -> twitter://)
+        var attempted: [String] = []
+        var outcome: Bool?
+        IOSAppLaunchResolver.open(
+            appLabel: "X",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(url.scheme == "twitter")
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertEqual(attempted, ["x://", "twitter://"])
+        XCTAssertEqual(outcome, true)
+
+        // Primary succeeds -> stops immediately without trying fallback
+        attempted = []
+        outcome = nil
+        IOSAppLaunchResolver.open(
+            appLabel: "X",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(true)
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertEqual(attempted, ["x://"])
+        XCTAssertEqual(outcome, true)
+
+        // All candidates fail (e.g. Mac-only or uninstalled app) -> returns false
+        attempted = []
+        outcome = nil
+        IOSAppLaunchResolver.open(
+            appLabel: "WeChat",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(false)
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertEqual(attempted, ["weixin://", "wechat://"])
+        XCTAssertEqual(outcome, false)
+
+        // Unknown app -> does not invoke opener and returns false
+        attempted = []
+        outcome = nil
+        IOSAppLaunchResolver.open(
+            appLabel: "Unmapped Custom App",
+            opener: { url, done in
+                attempted.append(url.absoluteString)
+                done(true)
+            },
+            completion: { succeeded in
+                outcome = succeeded
+            }
+        )
+        XCTAssertTrue(attempted.isEmpty)
+        XCTAssertEqual(outcome, false)
+    }
 }

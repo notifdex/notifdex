@@ -1668,6 +1668,34 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func canOpenAlertApp(_ appLabel: String) -> Bool {
+        IOSAppLaunchResolver.canOpen(appLabel: appLabel)
+    }
+
+    func openAlertApp(_ appLabel: String, onFailure: ((String) -> Void)? = nil) {
+        let displayApp = CaptureNormalizer.normalizeAppLabel(appLabel)
+        let labelForMessage = displayApp.isEmpty ? "this app" : displayApp
+        IOSAppLaunchResolver.open(
+            appLabel: appLabel,
+            opener: { url, done in
+                UIApplication.shared.open(url, options: [:]) { succeeded in
+                    Task { @MainActor in
+                        done(succeeded)
+                    }
+                }
+            },
+            completion: { [weak self] succeeded in
+                guard !succeeded else { return }
+                let message = "Couldn't open \(labelForMessage) on this device."
+                if let onFailure {
+                    onFailure(message)
+                } else {
+                    self?.showToast(message)
+                }
+            }
+        )
+    }
+
     func openShortcutsAutomations() {
         let candidates = [
             URL(string: "shortcuts://automations"),

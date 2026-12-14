@@ -254,6 +254,14 @@ struct InboxView: View {
             Label(selectedIDs.contains(item.id) ? "Deselect" : "Select",
                   systemImage: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "checkmark.circle")
         }
+        if viewModel.inboxFilter != .hidden && viewModel.canOpenAlertApp(entry.app) {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                viewModel.openAlertApp(entry.app)
+            } label: {
+                Label("Open in \(entry.app)", systemImage: "arrow.up.forward.app")
+            }
+        }
         Divider()
         Button {
             viewModel.toggleRead(entry)
@@ -994,6 +1002,8 @@ struct HybridNotificationDetailSheet: View {
     @State private var followUpDate: Date
     @State private var followUpJustScheduled = false
     @State private var followUpFeedbackTask: Task<Void, Never>?
+    @State private var openAppFailureMessage: String?
+    @State private var openAppFailureTask: Task<Void, Never>?
 
     init(item: HybridInboxItem, viewModel: AppViewModel) {
         self.item = item
@@ -1033,6 +1043,18 @@ struct HybridNotificationDetailSheet: View {
                             .textSelection(.enabled)
                     }
                     .padding(.vertical, 4)
+                    if viewModel.canOpenAlertApp(entry.app) {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            viewModel.openAlertApp(entry.app) { message in
+                                showOpenAppFailure(message)
+                            }
+                        } label: {
+                            Label("Open in \(entry.app)", systemImage: "arrow.up.forward.app")
+                                .fontWeight(.medium)
+                                .foregroundStyle(NotifdexTheme.prussian)
+                        }
+                    }
                 }
 
                 Section("Follow-up") {
@@ -1307,8 +1329,54 @@ struct HybridNotificationDetailSheet: View {
             } message: {
                 Text("This device only: permanently removes this notification from this iPhone. People, Notes, and your paired Mac are not affected.")
             }
+            .overlay(alignment: .bottom) {
+                if let message = openAppFailureMessage {
+                    Button {
+                        openAppFailureTask?.cancel()
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            openAppFailureMessage = nil
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(NotifdexTheme.sienna)
+                            Text(message)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .glassEffect(.regular, in: .capsule)
+                        .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.28), value: openAppFailureMessage)
             .onDisappear {
                 followUpFeedbackTask?.cancel()
+                openAppFailureTask?.cancel()
+            }
+        }
+    }
+
+    private func showOpenAppFailure(_ message: String) {
+        openAppFailureTask?.cancel()
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        withAnimation(.snappy(duration: 0.28)) {
+            openAppFailureMessage = message
+        }
+        openAppFailureTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                if openAppFailureMessage == message {
+                    openAppFailureMessage = nil
+                }
             }
         }
     }

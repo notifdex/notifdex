@@ -167,6 +167,14 @@ struct TodayView: View {
                                         Label(isSelected ? "Deselect" : "Select",
                                               systemImage: isSelected ? "checkmark.circle.fill" : "checkmark.circle")
                                     }
+                                    if viewModel.canOpenAlertApp(entry.app) {
+                                        Button {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            viewModel.openAlertApp(entry.app)
+                                        } label: {
+                                            Label("Open in \(entry.app)", systemImage: "arrow.up.forward.app")
+                                        }
+                                    }
                                     Divider()
                                     Button {
                                         completeWithAnimation(entry)

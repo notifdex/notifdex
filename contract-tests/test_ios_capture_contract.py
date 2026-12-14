@@ -360,3 +360,27 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("func fetchFullSnapshot(", capture_service)
         self.assertIn("inboxQueryGeneration", app_view_model)
         self.assertIn("fullReloadGeneration", app_view_model)
+
+    def test_ios_open_in_app_contract(self):
+        resolver = (ROOT / "ios" / "NotifdexiOS" / "Core" / "AppLaunchResolver.swift").read_text(encoding="utf-8")
+        pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+        info_plist = (ROOT / "ios" / "NotifdexiOS" / "Info.plist").read_text(encoding="utf-8")
+        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
+        today_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "TodayView.swift").read_text(encoding="utf-8")
+        people_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
+        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
+
+        self.assertIn("enum IOSAppLaunchResolver", resolver)
+        self.assertIn("AppLaunchResolver.swift in Sources", pbxproj)
+
+        # Keep LSApplicationQueriesSchemes minimal (shortcuts only) — open on user tap avoids installed-app enumeration.
+        self.assertIn("<string>shortcuts</string>", info_plist)
+        self.assertNotIn("<string>whatsapp</string>", info_plist)
+        self.assertNotIn("<string>googlegmail</string>", info_plist)
+
+        # Wired into Alert Detail and row context menus across Inbox, Today, and People.
+        self.assertIn("func openAlertApp(", app_view_model)
+        self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', inbox_view)
+        self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', today_view)
+        self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', people_view)
+        self.assertIn("showOpenAppFailure(", inbox_view)

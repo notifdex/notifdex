@@ -11,6 +11,7 @@
 		A10000020000000000000001 /* CaptureNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* CaptureNormalizer.swift */; };
 		A10000030000000000000001 /* NotificationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* NotificationStore.swift */; };
 		A10000040000000000000001 /* CaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* CaptureService.swift */; };
+		A10000220000000000000001 /* AppLaunchResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000240000000000000001 /* AppLaunchResolver.swift */; };
 		A10000050000000000000001 /* CaptureNotificationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* CaptureNotificationIntent.swift */; };
 		A10000060000000000000001 /* NotifdexiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* NotifdexiOSApp.swift */; };
 		A10000070000000000000001 /* NotifdexTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000070000000000000001 /* NotifdexTheme.swift */; };
@@ -45,6 +46,7 @@
 		A20000020000000000000001 /* CaptureNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNormalizer.swift; sourceTree = "<group>"; };
 		A20000030000000000000001 /* NotificationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationStore.swift; sourceTree = "<group>"; };
 		A20000040000000000000001 /* CaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureService.swift; sourceTree = "<group>"; };
+		A20000240000000000000001 /* AppLaunchResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunchResolver.swift; sourceTree = "<group>"; };
 		A20000050000000000000001 /* CaptureNotificationIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNotificationIntent.swift; sourceTree = "<group>"; };
 		A20000060000000000000001 /* NotifdexiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexiOSApp.swift; sourceTree = "<group>"; };
 		A20000070000000000000001 /* NotifdexTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexTheme.swift; sourceTree = "<group>"; };
@@ -114,6 +116,7 @@
 				A20000020000000000000001 /* CaptureNormalizer.swift */,
 				A20000030000000000000001 /* NotificationStore.swift */,
 				A20000040000000000000001 /* CaptureService.swift */,
+				A20000240000000000000001 /* AppLaunchResolver.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -264,6 +267,7 @@
 				A10000020000000000000001 /* CaptureNormalizer.swift in Sources */,
 				A10000030000000000000001 /* NotificationStore.swift in Sources */,
 				A10000040000000000000001 /* CaptureService.swift in Sources */,
+				A10000220000000000000001 /* AppLaunchResolver.swift in Sources */,
 				A10000050000000000000001 /* CaptureNotificationIntent.swift in Sources */,
 				A10000060000000000000001 /* NotifdexiOSApp.swift in Sources */,
 				A10000070000000000000001 /* NotifdexTheme.swift in Sources */,

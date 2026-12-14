@@ -385,3 +385,13 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', today_view)
         self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', people_view)
         self.assertIn("showOpenAppFailure(", inbox_view)
+
+    def test_ios_opening_notification_marks_read_contract(self):
+        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
+        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
+
+        self.assertIn("func markOpened(", app_view_model)
+        detail_start = inbox_view.index("struct HybridNotificationDetailSheet: View")
+        detail_body = inbox_view[detail_start:]
+        self.assertIn(".task(id: item.id)", detail_body)
+        self.assertIn("viewModel.markOpened(", detail_body)

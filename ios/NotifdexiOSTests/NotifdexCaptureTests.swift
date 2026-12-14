@@ -2178,4 +2178,69 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertTrue(attempted.isEmpty)
         XCTAssertEqual(outcome, false)
     }
+
+    // MARK: - Issue #311: Auto-Mark Read When Opening Notification
+
+    @MainActor
+    func testMarkOpenedMarksUnreadAlertReadSilentlyAndIsNoOpWhenAlreadyRead() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_060_000
+
+        let (unreadID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Messages", title: "Alex", subtitle: "", body: "Unread message",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (alreadyReadID, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Mail", title: "Priya", subtitle: "", body: "Already read message",
+            capturedAt: baseTime + 10, origin: .iphone, channel: .iosShortcuts
+        )
+        try service.setRead(alreadyReadID, read: true)
+
+        func workflowVersion(_ id: Int64) throws -> Int {
+            try XCTUnwrap(try service.coreStore.provenanceByObservationID(for: [id])[id]?.workflowVersion)
+        }
+
+        let unreadVersionBefore = try workflowVersion(unreadID)
+        let readVersionBefore = try workflowVersion(alreadyReadID)
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+        viewModel.inboxFilter = .unread
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [unreadID])
+        XCTAssertEqual(viewModel.scopedUnreadCount, 1)
+
+        let openedItem = try XCTUnwrap(viewModel.hybridItems.first)
+        XCTAssertFalse(openedItem.primary.isRead)
+
+        // Opening an unread alert marks it read silently (no toast/undo), bumps workflow_version once,
+        // removes it from the .unread list, and latestEntry(for:) reflects isRead == true for the open sheet.
+        XCTAssertTrue(viewModel.markOpened(openedItem.primary))
+        XCTAssertEqual(try service.entry(id: unreadID)?.isRead, true)
+        XCTAssertEqual(try workflowVersion(unreadID), unreadVersionBefore + 1)
+        XCTAssertEqual(viewModel.scopedUnreadCount, 0)
+        XCTAssertTrue(viewModel.hybridItems.isEmpty)
+        XCTAssertNil(viewModel.toastMessage)
+        XCTAssertNil(viewModel.toastUndoAction)
+        XCTAssertTrue(viewModel.latestEntry(for: openedItem).isRead)
+
+        // Re-calling markOpened with a stale unread snapshot is a no-op (no extra version bump, no toast).
+        XCTAssertFalse(viewModel.markOpened(openedItem.primary))
+        XCTAssertEqual(try workflowVersion(unreadID), unreadVersionBefore + 1)
+        XCTAssertNil(viewModel.toastMessage)
+
+        // Opening an already-read alert is also a no-op.
+        let readEntry = try XCTUnwrap(try service.entry(id: alreadyReadID))
+        XCTAssertTrue(readEntry.isRead)
+        XCTAssertFalse(viewModel.markOpened(readEntry))
+        XCTAssertEqual(try workflowVersion(alreadyReadID), readVersionBefore)
+        XCTAssertNil(viewModel.toastMessage)
+
+        // User can still manually mark the opened alert unread from the detail sheet.
+        viewModel.toggleRead(viewModel.latestEntry(for: openedItem))
+        XCTAssertEqual(try service.entry(id: unreadID)?.isRead, false)
+        XCTAssertEqual(viewModel.hybridItems.map(\.id), [unreadID])
+        XCTAssertEqual(viewModel.scopedUnreadCount, 1)
+    }
 }

@@ -1073,6 +1073,21 @@ final class AppViewModel: ObservableObject {
 
     // MARK: - Workflow Actions
 
+    @discardableResult
+    func markOpened(_ entry: InboxEntry) -> Bool {
+        guard !entry.isRead else { return false }
+        do {
+            let transitioned = try service.setRead([entry.id], read: true)
+            guard !transitioned.isEmpty else { return false }
+            reload()
+            triggerAutoSync(.localEdit)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     func toggleRead(_ entry: InboxEntry) {
         setRead([entry.id], read: !entry.isRead)
     }

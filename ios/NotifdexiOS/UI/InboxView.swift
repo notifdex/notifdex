@@ -1357,6 +1357,9 @@ struct HybridNotificationDetailSheet: View {
                 }
             }
             .animation(.snappy(duration: 0.28), value: openAppFailureMessage)
+            .task(id: item.id) {
+                viewModel.markOpened(item.primary)
+            }
             .onDisappear {
                 followUpFeedbackTask?.cancel()
                 openAppFailureTask?.cancel()

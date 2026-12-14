@@ -446,7 +446,7 @@ public final class CaptureService: @unchecked Sendable {
         let noteFolders = try coreStore.noteFolders()
         let hideRules = try coreStore.inboxFilters()
         let executionLogs = try store.fetchExecutionLogs(limit: 50)
-        let isSyncPaired = try coreStore.isSyncPaired()
+        let isSyncPaired = try coreStore.canDeviceSync(settings.deviceID)
         let autoSyncEnabled = try coreStore.isAutoSyncEnabled()
         let syncDevices = try coreStore.syncDevices()
 

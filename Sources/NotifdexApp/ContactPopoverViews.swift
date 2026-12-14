@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import SwiftUI
 import NotifdexCore
 
@@ -138,22 +139,28 @@ struct ContactWorkspacesControl: View {
                         .padding(.vertical, 3)
                 } else {
                     ForEach(selected) { workspace in
-                        Text(workspace.name)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background {
-                                Capsule(style: .continuous)
-                                    .fill(tokens.selectionFill)
-                                    .overlay {
-                                        Capsule(style: .continuous)
-                                            .strokeBorder(tokens.accent.opacity(0.35), lineWidth: 0.75)
-                                    }
-                            }
-                            .help(workspace.name)
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(tokens.accent)
+                                .accessibilityHidden(true)
+                            Text(workspace.name)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background {
+                            Capsule(style: .continuous)
+                                .fill(tokens.accent.opacity(0.16))
+                                .overlay {
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(tokens.accent.opacity(0.55), lineWidth: 1)
+                                }
+                        }
+                        .help(workspace.name)
                     }
                 }
 
@@ -167,7 +174,7 @@ struct ContactWorkspacesControl: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(NotifdexGlassButtonStyle(emphasis: isOpen ? .regular : .subtle))
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                 .disabled(!ready || model.busy)
                 .accessibilityLabel(ContactWorkspaceSelection.editButtonTitle)
                 .accessibilityValue(summary)
@@ -205,7 +212,7 @@ struct ContactWorkspacesControl: View {
                         ScrollView {
                             checklistRows
                         }
-                        .frame(maxHeight: 190)
+                        .frame(minHeight: 132, idealHeight: 168, maxHeight: 190)
                     } else {
                         checklistRows
                     }
@@ -216,25 +223,24 @@ struct ContactWorkspacesControl: View {
 
             if model.showingInlineNewWorkspace {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        TextField("Workspace name", text: $model.inlineWorkspaceName)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit {
-                                if !model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    model.createInlineWorkspace(for: target)
-                                }
+                    TextField("Workspace name", text: $model.inlineWorkspaceName)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            if !model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                model.createInlineWorkspace(for: target)
                             }
+                        }
+                    HStack(spacing: 6) {
+                        Spacer()
+                        Button("Cancel") {
+                            model.cancelInlineNewWorkspace()
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                         Button("Add") {
                             model.createInlineWorkspace(for: target)
                         }
                         .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                         .disabled(!ready || model.busy || model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("Cancel") {
-                            model.cancelInlineNewWorkspace()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     }
                     if let error = model.inlineWorkspaceError {
                         Text(error)
@@ -248,15 +254,20 @@ struct ContactWorkspacesControl: View {
                     model.startInlineNewWorkspace()
                 } label: {
                     Label(ContactWorkspaceSelection.newWorkspaceButtonTitle, systemImage: "plus")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(tokens.accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                 .disabled(!ready || model.busy)
             }
         }
         .padding(10)
-        .notifdexSurface(.card)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.85))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(tokens.hairlineStrong, lineWidth: 1)
+                }
+        }
     }
 
     private var checklistRows: some View {
@@ -284,7 +295,11 @@ struct ContactWorkspacesControl: View {
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(tokens.selectionFill)
+                                .fill(tokens.accent.opacity(0.16))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(tokens.accent.opacity(0.42), lineWidth: 0.75)
+                                }
                         }
                     }
                     .contentShape(Rectangle())
@@ -400,7 +415,8 @@ struct NewPersonPopoverView: View {
             }
         }
         .padding(16)
-        .frame(width: 320)
+        .frame(width: 348)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

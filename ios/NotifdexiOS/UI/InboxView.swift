@@ -562,12 +562,8 @@ struct InboxView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -673,7 +669,7 @@ struct InboxView: View {
                 Button {
                     guard viewModel.inboxFilter != tab else { return }
                     UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.snappy(duration: 0.22)) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         viewModel.inboxFilter = tab
                     }
                 } label: {
@@ -682,26 +678,27 @@ struct InboxView: View {
                         .foregroundStyle(isSelected ? .primary : .secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: 34)
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color(.systemBackground))
-                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                                Capsule()
+                                    .fill(Color(.systemBackground).opacity(0.88))
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                    )
+                                    .shadow(color: .black.opacity(0.10), radius: 4, y: 1.5)
                                     .matchedGeometryEffect(id: "inbox-scope-pill", in: scopeIndicatorNamespace)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(.secondarySystemBackground))
-        )
+        .glassEffect(.regular, in: .capsule)
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 6)

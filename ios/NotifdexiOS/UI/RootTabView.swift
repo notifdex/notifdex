@@ -122,12 +122,8 @@ struct RootTabView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                .glassEffect(.regular, in: .capsule)
+                .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 64)
                 .transition(.move(edge: .bottom).combined(with: .opacity))

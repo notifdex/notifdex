@@ -1,5 +1,6 @@
 import SafariServices
 import SwiftUI
+import UIKit
 
 struct TabSelectionCoordinator: Equatable {
     var selectedTab: RootTabView.Tab = .inbox
@@ -177,6 +178,7 @@ private struct SetupHubView: View {
     @ObservedObject var viewModel: AppViewModel
     let onShowWelcome: () -> Void
     @State private var section: SetupHubSection
+    @Namespace private var sectionIndicatorNamespace
 
     init(
         viewModel: AppViewModel,
@@ -191,15 +193,43 @@ private struct SetupHubView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Setup Section", selection: $section) {
+                HStack(spacing: 2) {
                     ForEach(SetupHubSection.allCases) { item in
-                        Text(item.rawValue).tag(item)
+                        let isSelected = section == item
+                        Button {
+                            guard section != item else { return }
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                section = item
+                            }
+                        } label: {
+                            Text(item.rawValue)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background {
+                                    if isSelected {
+                                        Capsule()
+                                            .fill(Color(.systemBackground).opacity(0.88))
+                                            .overlay(
+                                                Capsule()
+                                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                            )
+                                            .shadow(color: .black.opacity(0.10), radius: 4, y: 1.5)
+                                            .matchedGeometryEffect(id: "setup-section-pill", in: sectionIndicatorNamespace)
+                                    }
+                                }
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
-                .pickerStyle(.segmented)
+                .padding(3)
+                .glassEffect(.regular, in: .capsule)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(.bar)
 
                 if section == .capture {
                     CaptureSetupView(viewModel: viewModel, embedded: true)
@@ -208,6 +238,7 @@ private struct SetupHubView: View {
                 }
             }
             .navigationTitle(section == .capture ? "Capture" : "Sync & Status")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

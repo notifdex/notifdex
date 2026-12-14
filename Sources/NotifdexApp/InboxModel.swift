@@ -1213,7 +1213,7 @@ final class WorkflowModel: ObservableObject {
         let name = inlineWorkspaceName
         busy = true
         inlineWorkspaceError = nil
-        worker.withStore({ store -> String in
+        worker.withStore({ store -> (createdID: String, workspaces: [WorkspaceRecord]) in
             let createdID = try store.createWorkspace(name: name)
             switch target {
             case .newPersonDraft:
@@ -1221,14 +1221,21 @@ final class WorkflowModel: ObservableObject {
             case .contactPopover(let personID), .personCard(let personID):
                 try store.setWorkspaceMembership(person: personID, workspace: createdID, isMember: true)
             }
-            return createdID
+            let updatedWorkspaces = try store.workspaces()
+            return (createdID: createdID, workspaces: updatedWorkspaces)
         }) { [weak self] result in
             guard let self else { return }
             self.busy = false
             switch result {
-            case .success(let createdID):
-                if case .newPersonDraft = target {
-                    self.newPersonWorkspaceIDs.insert(createdID)
+            case .success(let created):
+                self.workspaces = created.workspaces
+                switch target {
+                case .newPersonDraft:
+                    self.newPersonWorkspaceIDs.insert(created.createdID)
+                case .contactPopover(let personID), .personCard(let personID):
+                    if self.cardID == personID {
+                        self.personWorkspaceIDs.insert(created.createdID)
+                    }
                 }
                 self.showingInlineNewWorkspace = false
                 self.inlineWorkspaceName = ""
@@ -1289,6 +1296,7 @@ final class WorkflowModel: ObservableObject {
             )
             newPersonRememberMatch = false
         }
+        openWorkspaceChecklist = .newPersonDraft
         if inPeopleBar {
             showingPeopleNewPersonPopover = true
         } else {

@@ -71,6 +71,28 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertIn("ContactWorkspaceSelection.checklistRowAccessibilityValue", popovers)
         self.assertIn("ContactWorkspaceSelection.checklistRowAccessibilityHint", popovers)
 
+    def test_new_person_popover_keeps_workspaces_immediately_visible_and_high_contrast(self):
+        inbox_model = (APP_DIR / "InboxModel.swift").read_text(encoding="utf-8")
+        popovers = POPOVERS.read_text(encoding="utf-8")
+
+        # Opening New Person from Inbox/People must show the workspace checklist right away.
+        self.assertIn("openWorkspaceChecklist = .newPersonDraft", inbox_model)
+
+        # Inline workspace creation must immediately apply the updated workspaces list
+        # instead of waiting for a separate async load(query:) that can lag or be dropped.
+        self.assertIn("let updatedWorkspaces = try store.workspaces()", inbox_model)
+        self.assertIn("self.workspaces = created.workspaces", inbox_model)
+
+        # Edit workspaces toggle must never use invisible .subtle chrome.
+        self.assertNotIn("NotifdexGlassButtonStyle(emphasis: isOpen ? .regular : .subtle)", popovers)
+        self.assertIn("NotifdexGlassButtonStyle(emphasis: .regular)", popovers)
+
+        # Checklist panel and selected chips must use high-contrast borders and bounded ScrollView sizing,
+        # and NewPersonPopoverView must declare vertical fixedSize so NSPopover does not clip.
+        self.assertIn("tokens.hairlineStrong", popovers)
+        self.assertIn(".frame(minHeight: 132, idealHeight: 168, maxHeight: 190)", popovers)
+        self.assertIn(".fixedSize(horizontal: false, vertical: true)", popovers)
+
     def test_person_channels_unifies_handles_and_matching_rules_with_opt_in_bridges(self):
         channels_core = (ROOT / "Sources" / "NotifdexCore" / "PersonChannels.swift").read_text(encoding="utf-8")
         channels_view = (ROOT / "Sources" / "NotifdexApp" / "PersonChannelsView.swift").read_text(encoding="utf-8")

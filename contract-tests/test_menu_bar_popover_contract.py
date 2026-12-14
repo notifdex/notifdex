@@ -43,6 +43,20 @@ class MenuBarPopoverContractTests(unittest.TestCase):
         self.assertIn("Menu bar readout", studio)
         self.assertIn("Hide previews in popover", studio)
 
+    def test_menu_bar_count_formatting_and_single_line_status_button_contract(self):
+        core = CORE_MENUBAR.read_text(encoding="utf-8")
+        self.assertIn("public static let maxDisplayedCount = 99", core)
+        self.assertIn("public static func formattedCount(", core)
+        self.assertIn(r'"\(maxDisplayedCount)+"', core)
+
+        controller = APP_CONTROLLER.read_text(encoding="utf-8")
+        self.assertIn("MenuBarReadout.formattedCount(", controller)
+        self.assertIn("usesSingleLineMode = true", controller)
+        self.assertIn("lineBreakMode = .byClipping", controller)
+        self.assertIn("button.attributedTitle = NSAttributedString()", controller)
+        self.assertIn("button.invalidateIntrinsicContentSize()", controller)
+        self.assertNotIn("button.sizeToFit()", controller)
+
 
 if __name__ == "__main__":
     unittest.main()

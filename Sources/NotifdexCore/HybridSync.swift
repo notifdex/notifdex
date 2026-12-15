@@ -23,6 +23,7 @@ public enum SyncDevicePlatform: String, Codable, Sendable, Equatable {
     case mac
     case iphone
     case ipad
+    case watch
     case unknown
 
     public var displayLabel: String {
@@ -30,6 +31,7 @@ public enum SyncDevicePlatform: String, Codable, Sendable, Equatable {
         case .mac: "Mac"
         case .iphone: "iPhone"
         case .ipad: "iPad"
+        case .watch: "Apple Watch"
         case .unknown: "Device"
         }
     }

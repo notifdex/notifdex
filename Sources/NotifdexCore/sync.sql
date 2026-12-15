@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
 CREATE TABLE IF NOT EXISTS sync_devices (
     device_id TEXT PRIMARY KEY NOT NULL CHECK (length(device_id) > 0),
     display_name TEXT NOT NULL,
-    platform TEXT NOT NULL CHECK (platform IN ('mac', 'iphone', 'ipad', 'unknown')),
+    platform TEXT NOT NULL CHECK (platform IN ('mac', 'iphone', 'ipad', 'watch', 'unknown')),
     status TEXT NOT NULL CHECK (status IN ('local_only', 'paired', 'revoked')),
     paired_at REAL,
     revoked_at REAL,

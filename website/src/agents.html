@@ -6,7 +6,7 @@
   <title>AI &amp; Agents (MCP) — Notifdex</title>
   <meta
     name="description"
-    content="Connect Claude, Cursor, Codex, or your own AI assistant to Notifdex locally over MCP &amp; CLI today, with planned free Bring Your Own Cloud (Google Drive) and TEE-isolated Hosted Cloud MCP."
+    content="A local privacy firewall between your notifications and your AI assistant: default-deny app allowlists, per-app Title/Subtitle/Body controls, fail-closed 2FA/banking redaction, live preview, and local MCP audit log."
   />
   <link rel="canonical" href="https://notifdex.com/agents" />
   <link rel="icon" type="image/png" href="/favicon.png" />
@@ -16,7 +16,7 @@
   <meta property="og:title" content="AI &amp; Agents (MCP) — Notifdex" />
   <meta
     property="og:description"
-    content="Connect your AI assistant to your Notifdex history, People, and Notes—local MCP &amp; CLI today, with planned free Google Drive sync and TEE-isolated Cloud MCP."
+    content="Connect Claude, Codex, Cursor, Antigravity, OpenClaw, or Hermes Agent locally over read-only MCP with default-deny allowlists, local redaction, and a live Query log."
   />
   <meta property="og:image" content="https://notifdex.com/og-card.svg" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -91,12 +91,12 @@
   <main id="main" class="setup-page">
     <div class="container">
       <div class="setup-page-header">
-        <p class="agents-section-kicker">MCP &amp; Local CLI &middot; Opt-in &middot; Read-only</p>
-        <h1>Connect your AI assistant to the messages that matter.</h1>
+        <p class="agents-section-kicker">Local MCP &amp; CLI &middot; Default-Deny &middot; Strictly Read-Only</p>
+        <h1>A local privacy firewall between your notifications and your AI assistant.</h1>
         <p class="setup-page-lead">
-          Ask Claude, Codex, Cursor, or your own agent what you missed today, who needs a
-          follow-up, or what someone sent last week—grounded in your Notifdex history, People,
-          and Notes. Works locally on your Mac today, with cloud-friendly options planned next.
+          Connect Claude, Codex, Cursor, Antigravity, OpenClaw, or Hermes Agent to your macOS and
+          synced iPhone notifications—without exposing 2FA codes, banking alerts, or private
+          messages. Every rule runs locally on your Mac before a single byte is returned.
         </p>
 
         <div class="agents-status-grid" aria-label="Current platform availability">
@@ -113,8 +113,8 @@
                 <span class="agents-pill agents-pill-live">Available now</span>
               </div>
               <p class="agents-status-desc">
-                Built-in <code>notifdex-mcp</code> (<code>stdio</code>) &amp; CLI with 1-click
-                config copy under <strong>Settings &rarr; Agents</strong>.
+                Dedicated <strong>Agents</strong> workspace in Notifdex with live preview, per-app
+                field controls, local redaction, and query log over <code>notifdex-mcp</code>.
               </p>
             </div>
           </div>
@@ -140,6 +140,47 @@
         </div>
       </div>
 
+      <section class="agents-section" aria-labelledby="agents-firewall-heading">
+        <div class="agents-section-head">
+          <div>
+            <p class="agents-section-kicker">How your data stays safe</p>
+            <h2 id="agents-firewall-heading" class="agents-section-title">Preview what AI can see before turning access on.</h2>
+          </div>
+          <p class="agents-section-note">Same local evaluator powers both the live UI preview and runtime MCP.</p>
+        </div>
+
+        <div class="agents-firewall-grid">
+          <article class="agents-firewall-card">
+            <span class="agents-firewall-step">01 &middot; Default-Deny &amp; Field Control</span>
+            <h3>Pick apps and exact fields</h3>
+            <p>
+              Every app starts <strong>Off</strong>. Turn on only what you want—like Calendar,
+              Slack, or Linear—and choose whether AI can read <strong>Title</strong>,
+              <strong>Subtitle</strong>, and <strong>Body</strong> per app.
+            </p>
+          </article>
+
+          <article class="agents-firewall-card">
+            <span class="agents-firewall-step">02 &middot; Fail-Closed Local Redaction</span>
+            <h3>2FA &amp; banking blocked automatically</h3>
+            <p>
+              Deterministic local rules drop 2FA codes and banking alerts, redact login links,
+              card numbers, SSNs, emails, and phones, and support global or per-app blocked words.
+            </p>
+          </article>
+
+          <article class="agents-firewall-card">
+            <span class="agents-firewall-step">03 &middot; Live Preview &amp; Query Log</span>
+            <h3>Zero guesswork, full auditability</h3>
+            <p>
+              Compare <strong>What AI can see</strong> vs <strong>Blocked</strong> live while
+              paused, then inspect every actual agent request in your local-only
+              <strong>Query log</strong> (<code>mcp-audit.db</code>).
+            </p>
+          </article>
+        </div>
+      </section>
+
       <section class="agents-section" aria-labelledby="agents-tiers-heading">
         <div class="agents-section-head">
           <div>
@@ -158,17 +199,17 @@
               </div>
               <h3>Local MCP &amp; CLI</h3>
               <p class="agents-tier-summary">
-                Connect desktop agents and local models straight to your Mac&rsquo;s SQLite
-                database over local <code>stdio</code>. Nothing leaves your machine.
+                Connect desktop agents and local models straight to your Mac&rsquo;s read-only
+                SQLite database over local <code>stdio</code>. Nothing leaves your machine.
               </p>
               <ul class="agents-tier-list is-live">
-                <li>Claude Code, Cursor, Codex, OpenClaw, Hermes, and MLX-Serve</li>
-                <li>Includes iPhone alerts synced via private iCloud</li>
-                <li>App &amp; workspace allowlists + 1-click config copy</li>
+                <li>Claude Code, Codex, Claude Desktop, Cursor, Antigravity, OpenClaw &amp; Hermes</li>
+                <li>Default-deny apps, per-app Title/Subtitle/Body &amp; local redaction</li>
+                <li>Live preview + local <code>mcp-audit.db</code> Query log</li>
               </ul>
             </div>
             <div class="agents-tier-foot">
-              <a href="/macos-setup">Open Settings &rarr; Agents on macOS &rarr;</a>
+              <a href="/macos-setup">Open the Agents tab on macOS &rarr;</a>
             </div>
           </article>
 
@@ -231,16 +272,19 @@
                 <pre><code id="agents-mcp-config">{
   "mcpServers": {
     "notifdex": {
-      "command": "/Applications/Notifdex.app/Contents/MacOS/notifdex-mcp"
+      "command": "notifdex-mcp",
+      "args": []
     }
   }
 }</code></pre>
               </div>
             </div>
             <p class="agents-detail-note">
-              In Notifdex, open <strong>Settings &rarr; Agents</strong>, enable
-              <strong>Local Agent Access</strong>, pick your allowed apps and workspaces, and click
-              <strong>Copy MCP Config</strong>.
+              Homebrew installs <code>notifdex-mcp</code> directly on your <code>PATH</code>. For
+              Claude Code run <code>claude mcp add --transport stdio notifdex -- notifdex-mcp</code>;
+              for Codex run <code>codex mcp add notifdex -- notifdex-mcp</code>. Open the
+              <strong>Agents</strong> tab in Notifdex and click <strong>Connect Agent</strong> for
+              OpenClaw (ClawHub) and Hermes Agent instructions.
             </p>
           </div>
 
@@ -248,10 +292,10 @@
             <div>
               <h3>Privacy guardrails</h3>
               <ul class="agents-guardrails-list">
-                <li><strong>Off by default:</strong> Nothing is shared until you explicitly opt in.</li>
-                <li><strong>Strictly read-only:</strong> Assistants can search and summarize, never send or delete.</li>
-                <li><strong>Hidden stays hidden:</strong> Muted alerts are never exposed to agents or cloud sync.</li>
-                <li><strong>Scoped allowlists:</strong> Allow Work Slack without exposing personal Messages.</li>
+                <li><strong>Default-deny:</strong> Off by default with 0 apps allowed until you explicitly enable them.</li>
+                <li><strong>Strictly read-only:</strong> Opens <code>capture.db</code> with <code>SQLITE_OPEN_READONLY</code> and <code>PRAGMA query_only = ON</code>.</li>
+                <li><strong>Hidden stays hidden:</strong> Individually hidden alerts and Notifdex Hide Rules are never exposed.</li>
+                <li><strong>Prompt-injection framing:</strong> Every returned item sets <code>untrustedNotificationContent: true</code>.</li>
               </ul>
             </div>
             <p class="agents-detail-note">
@@ -260,6 +304,60 @@
               <a href="https://github.com/notifdex/notifdex/issues" rel="noopener">GitHub</a>.
             </p>
           </div>
+        </div>
+      </section>
+
+      <section class="agents-section" aria-labelledby="agents-tools-heading">
+        <div class="agents-section-head">
+          <div>
+            <p class="agents-section-kicker">Read-only tool surface</p>
+            <h2 id="agents-tools-heading" class="agents-section-title">6 scoped MCP tools with cursor pagination</h2>
+          </div>
+          <p class="agents-section-note">All tools declare <code>readOnlyHint: true</code> and reload <code>agent-access.json</code> on every call.</p>
+        </div>
+
+        <div class="agents-tools-table-wrap">
+          <table class="agents-tools-table">
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th>What it returns</th>
+                <th>Guardrails</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>get_status</td>
+                <td>Archive counts, schema version, and iCloud sync status</td>
+                <td>Zero private message text</td>
+              </tr>
+              <tr>
+                <td>get_policy_scope</td>
+                <td>Active allowlist, history window, page size, and protections</td>
+                <td>Lets agents stay in bounds on turn 1</td>
+              </tr>
+              <tr>
+                <td>list_notifications</td>
+                <td>Paginated inbox, flagged, saved, or follow-up alerts</td>
+                <td>Cursor pagination (<code>nextCursor</code>) + field/redaction filter</td>
+              </tr>
+              <tr>
+                <td>search_notifications</td>
+                <td>Keyword search across allowed notifications</td>
+                <td>Enforces history window, Hide Rules &amp; blocked words</td>
+              </tr>
+              <tr>
+                <td>list_today_followups</td>
+                <td>Open scheduled follow-ups ordered by due date</td>
+                <td>Cross-device collapsed + hidden excluded</td>
+              </tr>
+              <tr>
+                <td>search_people</td>
+                <td>People and workspace memberships</td>
+                <td>Omits phone/email handles when contact redaction is on</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 

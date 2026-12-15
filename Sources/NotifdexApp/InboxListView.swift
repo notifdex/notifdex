@@ -159,7 +159,7 @@ extension WorkflowView {
         let presentation = switch model.mode {
         case .inbox, .flagged: model.inboxPresentation
         case .saved, .hidden: InboxPresentation(order: .byApp)
-        case .people, .today, .notes, .docs: InboxPresentation()
+        case .people, .today, .notes, .docs, .agents: InboxPresentation()
         }
         // SwiftUI may clear a selection when its row leaves the list. Keep the
         // single-alert detail open in Inbox and Flagged until the user chooses

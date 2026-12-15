@@ -16,6 +16,7 @@ struct Config {
     var accentHex = "477DDB" // Notifdex Prussian
     var width = 1206
     var height = 2622
+    var flattenOnly = false
 }
 
 func parseArgs() -> Config {
@@ -36,6 +37,7 @@ func parseArgs() -> Config {
         case "--accent": cfg.accentHex = next; i += 2
         case "--width": cfg.width = Int(next) ?? 1206; i += 2
         case "--height": cfg.height = Int(next) ?? 2622; i += 2
+        case "--flatten-only": cfg.flattenOnly = true; i += 1
         default: i += 1
         }
     }
@@ -64,8 +66,8 @@ guard let inputImage = NSImage(contentsOfFile: cfg.inputPath),
     exit(1)
 }
 
-let W = cfg.width
-let H = cfg.height
+let W = cfg.flattenOnly ? rawCG.width : cfg.width
+let H = cfg.flattenOnly ? rawCG.height : cfg.height
 let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
 // Use noneSkipLast so the rendered CGImage is strictly opaque RGB (App Store Connect rejects alpha).
@@ -85,6 +87,40 @@ guard let ctx = CGContext(
 ctx.interpolationQuality = .high
 ctx.setAllowsAntialiasing(true)
 ctx.setShouldAntialias(true)
+
+if cfg.flattenOnly {
+    ctx.setFillColor(NSColor.black.cgColor)
+    ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    ctx.draw(rawCG, in: CGRect(x: 0, y: 0, width: W, height: H))
+    guard let finalImage = ctx.makeImage() else {
+        fputs("Failed to finalize flattened image\n", stderr)
+        exit(1)
+    }
+    func saveFlat(_ image: CGImage, to path: String, type: CFString, quality: CGFloat? = nil) {
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else {
+            fputs("Failed to create image destination: \(path)\n", stderr)
+            exit(1)
+        }
+        var props: [CFString: Any] = [:]
+        if let quality {
+            props[kCGImageDestinationLossyCompressionQuality] = quality
+        }
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else {
+            fputs("Failed to write image: \(path)\n", stderr)
+            exit(1)
+        }
+    }
+    if !cfg.outputPNG.isEmpty {
+        saveFlat(finalImage, to: cfg.outputPNG, type: UTType.png.identifier as CFString)
+    }
+    if !cfg.outputJPG.isEmpty {
+        saveFlat(finalImage, to: cfg.outputJPG, type: UTType.jpeg.identifier as CFString, quality: 0.95)
+    }
+    exit(0)
+}
 
 let accent = colorFromHex(cfg.accentHex)
 

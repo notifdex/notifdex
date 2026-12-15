@@ -128,6 +128,7 @@ final class WatchAppModel: ObservableObject {
     @Published private var optimisticOverrides: [Int64: WatchPulseAlert] = [:]
 
     private let worker: WatchSyncWorker
+    private let isScreenshotDemo: Bool
     private var lastWidgetChangeKey: String = ""
     private var hasBootstrapped = false
     private var toastTask: Task<Void, Never>?
@@ -135,6 +136,7 @@ final class WatchAppModel: ObservableObject {
     private static let deviceIDDefaultsKey = "notifdex_watch_device_id_v1"
 
     init(transport: CloudKitSyncTransport = CloudKitSyncTransport()) {
+        self.isScreenshotDemo = false
         let resolvedDeviceID: String
         if let existing = UserDefaults.standard.string(forKey: Self.deviceIDDefaultsKey), !existing.isEmpty {
             resolvedDeviceID = existing
@@ -152,12 +154,132 @@ final class WatchAppModel: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Isolated, deterministic demo model for App Store watchOS screenshot capture (`--screenshot-demo`).
+    /// Never touches user SQLite, App Group defaults, or CloudKit, and uses only generic app labels.
+    init(demoSnapshot: WatchPulseSnapshot, referenceDate: Date = Date()) {
+        self.isScreenshotDemo = true
+        self.worker = WatchSyncWorker(
+            transport: CloudKitSyncTransport(),
+            deviceID: "demo-apple-watch",
+            watchName: "Apple Watch"
+        )
+        self.snapshot = demoSnapshot
+        self.lastWidgetChangeKey = demoSnapshot.widgetChangeKey
+        self.lastSyncedAt = referenceDate.addingTimeInterval(-120)
+        self.syncStatusMessage = "Synced"
+        self.hasBootstrapped = true
+    }
+
+    static func makeScreenshotDemo(at referenceDate: Date = Date()) -> WatchAppModel {
+        let now = referenceDate.timeIntervalSince1970
+        let maya = WatchPulseAlert(
+            id: 101,
+            observationIDs: [101],
+            app: "Messages",
+            sender: "Maya Lin",
+            title: "Maya Lin",
+            preview: "Are we still on for coffee at 10:30 near the Ferry Building? I brought the studio sketches.",
+            capturedAt: now - 4 * 60,
+            isRead: false,
+            isFlagged: true,
+            isSaved: false,
+            isPerson: true,
+            dueAt: now + 90 * 60,
+            isDone: false
+        )
+        let david = WatchPulseAlert(
+            id: 102,
+            observationIDs: [102],
+            app: "Mail",
+            sender: "David Chen",
+            title: "Q2 Design Review Agenda",
+            preview: "Shared the updated deck and timeline ahead of Thursday's walkthrough. Let me know if anything looks off.",
+            capturedAt: now - 18 * 60,
+            isRead: false,
+            isFlagged: true,
+            isSaved: true,
+            isPerson: true,
+            dueAt: now + 3 * 3600,
+            isDone: false
+        )
+        let priya = WatchPulseAlert(
+            id: 103,
+            observationIDs: [103],
+            app: "Team Chat",
+            sender: "Priya Nair",
+            title: "#release-readiness",
+            preview: "Build 42 passed all regression checks. Ready to tag once we confirm the release notes.",
+            capturedAt: now - 35 * 60,
+            isRead: false,
+            isFlagged: false,
+            isSaved: false,
+            isPerson: true,
+            dueAt: now + 5 * 3600,
+            isDone: false
+        )
+        let elena = WatchPulseAlert(
+            id: 104,
+            observationIDs: [104],
+            app: "Calendar",
+            sender: "Elena Morales",
+            title: "Product Sync with Elena",
+            preview: "Review onboarding checklist, typography contrast, and weekend beta feedback.",
+            capturedAt: now - 52 * 60,
+            isRead: false,
+            isFlagged: false,
+            isSaved: true,
+            isPerson: true,
+            dueAt: nil,
+            isDone: false
+        )
+        let marcus = WatchPulseAlert(
+            id: 105,
+            observationIDs: [105],
+            app: "Forum",
+            sender: "Marcus Cole",
+            title: "Typography feedback",
+            preview: "Really liking the updated contrast in Light mode — much easier to scan on the go.",
+            capturedAt: now - 78 * 60,
+            isRead: false,
+            isFlagged: false,
+            isSaved: false,
+            isPerson: false,
+            dueAt: nil,
+            isDone: false
+        )
+
+        let demoSnapshot = WatchPulseSnapshot(
+            unreadCount: 11,
+            todayCount: 3,
+            flaggedCount: 2,
+            savedCount: 2,
+            todayVisibleCount: 24,
+            hourlyBuckets: [1, 2, 0, 3, 2, 1, 4, 2, 3, 1, 2, 3],
+            unreadByApp: [
+                WatchAppUnreadBucket(app: "Messages", unreadCount: 4),
+                WatchAppUnreadBucket(app: "Mail", unreadCount: 3),
+                WatchAppUnreadBucket(app: "Team Chat", unreadCount: 2),
+                WatchAppUnreadBucket(app: "Calendar", unreadCount: 1),
+                WatchAppUnreadBucket(app: "Forum", unreadCount: 1)
+            ],
+            unreadAlerts: [maya, david, priya, elena, marcus],
+            todayAlerts: [maya, david, priya],
+            flaggedAlerts: [maya, david],
+            savedAlerts: [david, elena],
+            peopleAlerts: [maya, david, priya, elena],
+            generatedAt: now
+        )
+        return WatchAppModel(demoSnapshot: demoSnapshot, referenceDate: referenceDate)
+    }
+    #endif
+
     func liveAlert(for fallback: WatchPulseAlert) -> WatchPulseAlert {
         optimisticOverrides[fallback.id] ?? snapshot.alert(withID: fallback.id) ?? fallback
     }
 
     func bootstrapAndSync() async {
-        guard !hasBootstrapped else { return }
+        guard !isScreenshotDemo, !hasBootstrapped else { return }
         hasBootstrapped = true
 
         do {
@@ -174,7 +296,7 @@ final class WatchAppModel: ObservableObject {
 
     @discardableResult
     func syncNow(reason: String) async -> Bool {
-        guard !isSyncing else { return false }
+        guard !isScreenshotDemo, !isSyncing else { return false }
         isSyncing = true
         defer { isSyncing = false }
 

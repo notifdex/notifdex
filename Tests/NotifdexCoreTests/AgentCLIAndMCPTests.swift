@@ -415,6 +415,148 @@ final class AgentCLIAndMCPTests: XCTestCase {
         XCTAssertTrue(legacy.isAppAllowed("Slack"))
     }
 
+    func testBlockedReasonSummariesAndFilteringBySelectedReasons() throws {
+        let dbURL = directory.appendingPathComponent("blocked-reasons.db")
+        let writer = try CaptureStore(path: dbURL.path)
+        let now: Double = 1_760_000_000
+
+        let (titleHiddenID, _, _) = try writer.recordDirectObservation(
+            sourceID: "mac-1:notificationcenter", originDeviceID: "mac-1",
+            appLabel: "Slack", title: "Weekly Digest", subtitle: "",
+            body: "Summary of updates",
+            capturedAt: now - 30, origin: .mac, channel: .macosAX
+        )
+        try writer.addHideRule(InboxRuleMatch(app: "Slack", field: .title, text: "Weekly Digest"), at: now)
+
+        let (otpID, _, _) = try writer.recordDirectObservation(
+            sourceID: "mac-1:notificationcenter", originDeviceID: "mac-1",
+            appLabel: "Messages", title: "BankAuth", subtitle: "",
+            body: "Your verification code is 482910",
+            capturedAt: now - 20, origin: .iphone, channel: .macosAX
+        )
+        let (keywordID, _, _) = try writer.recordDirectObservation(
+            sourceID: "mac-1:notificationcenter", originDeviceID: "mac-1",
+            appLabel: "Slack", title: "HR", subtitle: "",
+            body: "Updated salary band",
+            capturedAt: now - 15, origin: .mac, channel: .macosAX
+        )
+        let (appOffID, _, _) = try writer.recordDirectObservation(
+            sourceID: "mac-1:notificationcenter", originDeviceID: "mac-1",
+            appLabel: "Discord", title: "Server", subtitle: "",
+            body: "Hello there",
+            capturedAt: now - 10, origin: .mac, channel: .macosAX
+        )
+
+        let roStore = try CaptureStore(readOnlyPath: dbURL.path)
+        let policy = AgentReadPolicy(
+            enabled: true,
+            allowedApps: ["Slack", "Messages"],
+            maxLimit: 25,
+            maxLookbackHours: 168,
+            blockedWords: ["salary"]
+        )
+        let service = NotifdexReadService(store: roStore, policy: policy)
+        let preview = try service.previewRecent(limit: 50, now: now)
+        let blockedOnly = preview.filter { !$0.decision.isAllowed }
+
+        let summaries = AgentEgressEvaluator.blockReasonSummaries(for: blockedOnly)
+        let summaryByKey = Dictionary(uniqueKeysWithValues: summaries.map { ($0.id, $0) })
+
+        XCTAssertEqual(summaryByKey["policy:hide_rule_title"]?.label, "Hidden in Notifdex (Title hide rule)")
+        XCTAssertEqual(summaryByKey["policy:hide_rule_title"]?.count, 1)
+        XCTAssertEqual(summaryByKey["filter:otp_2fa"]?.count, 1)
+        XCTAssertEqual(summaryByKey["policy:not_allowlisted"]?.count, 1)
+        XCTAssertEqual(summaryByKey["filter:keyword:blocked word: salary"]?.count, 1)
+
+        // Empty selection returns all blocked items.
+        XCTAssertEqual(
+            Set(AgentEgressEvaluator.filterBlockedItems(blockedOnly, selectedReasonKeys: []).map(\.id)),
+            Set([titleHiddenID, otpID, keywordID, appOffID])
+        )
+        // Single reason filter isolates Title hide rule.
+        XCTAssertEqual(
+            AgentEgressEvaluator.filterBlockedItems(blockedOnly, selectedReasonKeys: ["policy:hide_rule_title"]).map(\.id),
+            [titleHiddenID]
+        )
+        // Multi-reason filter returns union of selected reasons.
+        XCTAssertEqual(
+            Set(AgentEgressEvaluator.filterBlockedItems(
+                blockedOnly,
+                selectedReasonKeys: ["policy:hide_rule_title", "filter:otp_2fa"]
+            ).map(\.id)),
+            Set([titleHiddenID, otpID])
+        )
+    }
+
+    func testBlockHighlightsIdentifyExactMatchedSpansAcrossRulesAndFields() throws {
+        let dbURL = directory.appendingPathComponent("blocked-highlights.db")
+        let writer = try CaptureStore(path: dbURL.path)
+        let now: Double = 1_760_000_000
+
+        let (multiID, _, _) = try writer.recordDirectObservation(
+            sourceID: "mac-1:notificationcenter", originDeviceID: "mac-1",
+            appLabel: "Chase",
+            title: "Security alert",
+            subtitle: "Account notice",
+            body: "Your verification code is 492817 for Charge of $85.00 and wire transfer salary review",
+            capturedAt: now - (10 * 86_400),
+            origin: .iphone,
+            channel: .macosAX
+        )
+        try writer.addHideRule(InboxRuleMatch(app: "Chase", field: .title, text: "Security alert"), at: now)
+
+        let roStore = try CaptureStore(readOnlyPath: dbURL.path)
+        let policy = AgentReadPolicy(
+            enabled: true,
+            allowedApps: ["Slack"],
+            maxLimit: 25,
+            maxLookbackHours: 24,
+            blockedWords: ["salary", "\"wire transfer\""]
+        )
+        let service = NotifdexReadService(store: roStore, policy: policy)
+        let preview = try service.previewRecent(limit: 20, now: now)
+        let evaluated = try XCTUnwrap(preview.first { $0.id == multiID })
+        guard case .blocked(let reasons) = evaluated.decision else {
+            return XCTFail("Expected item to be blocked")
+        }
+
+        let highlights = AgentEgressEvaluator.blockHighlights(for: evaluated.item.primary, reasons: reasons)
+
+        // Title hide rule highlights the full title.
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .title && $0.ruleID == "policy:hide_rule_title" && $0.matchedText == "Security alert"
+        }))
+        // App off / banking app highlights the app name.
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .app && $0.ruleID == "policy:not_allowlisted" && $0.matchedText == "Chase"
+        }))
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .app && $0.ruleID == "filter:financial" && $0.matchedText == "Chase"
+        }))
+        // Lookback exceeded marks the timestamp.
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .timestamp && $0.ruleID == "policy:lookback_exceeded"
+        }))
+        // OTP rule highlights both the cue and the digits in the body.
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .body && $0.ruleID == "filter:otp_2fa" && $0.matchedText.lowercased() == "verification code"
+        }))
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .body && $0.ruleID == "filter:otp_2fa" && $0.matchedText == "492817"
+        }))
+        // Financial cue highlights the charge phrase in the body.
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .body && $0.ruleID == "filter:financial" && $0.matchedText.lowercased() == "charge of $"
+        }))
+        // Blocked words highlight both single-word and quoted exact phrase matches.
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .body && $0.ruleID == "filter:keyword" && $0.matchedText.lowercased() == "salary"
+        }))
+        XCTAssertTrue(highlights.contains(where: {
+            $0.field == .body && $0.ruleID == "filter:keyword" && $0.matchedText.lowercased() == "wire transfer"
+        }))
+    }
+
     private func callMCP(_ handler: AgentMCPHandler, method: String, params: [String: Any]) throws -> [String: Any] {
         let req: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": method, "params": params]
         let reqData = try JSONSerialization.data(withJSONObject: req)

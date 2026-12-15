@@ -120,10 +120,64 @@ public struct AgentAppPolicyOverride: Codable, Equatable, Sendable {
 public struct AgentBlockReason: Equatable, Sendable {
     public let ruleID: String
     public let label: String
+    public let matchedRule: String?
 
-    public init(ruleID: String, label: String) {
+    public init(ruleID: String, label: String, matchedRule: String? = nil) {
         self.ruleID = ruleID
         self.label = label
+        self.matchedRule = matchedRule
+    }
+
+    /// Stable key used to group and filter blocked notifications by reason.
+    public var filterKey: String {
+        if ruleID == "filter:keyword" || ruleID == "filter:app_keyword" {
+            return "\(ruleID):\(label.lowercased())"
+        }
+        return ruleID
+    }
+}
+
+public struct AgentBlockReasonSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let ruleID: String
+    public let label: String
+    public let count: Int
+
+    public init(id: String, ruleID: String, label: String, count: Int) {
+        self.id = id
+        self.ruleID = ruleID
+        self.label = label
+        self.count = count
+    }
+}
+
+public enum AgentBlockHighlightField: String, Equatable, Hashable, Sendable {
+    case app
+    case title
+    case subtitle
+    case body
+    case timestamp
+}
+
+public struct AgentBlockHighlightSpan: Equatable, Sendable {
+    public let field: AgentBlockHighlightField
+    public let range: Range<String.Index>?
+    public let ruleID: String
+    public let label: String
+    public let matchedText: String
+
+    public init(
+        field: AgentBlockHighlightField,
+        range: Range<String.Index>?,
+        ruleID: String,
+        label: String,
+        matchedText: String
+    ) {
+        self.field = field
+        self.range = range
+        self.ruleID = ruleID
+        self.label = label
+        self.matchedText = matchedText
     }
 }
 
@@ -349,7 +403,11 @@ public enum AgentEgressEvaluator {
             if matchesBlockedWord(combinedLower, rule: word) {
                 let isAppSpecific = appOnlyWords.contains(word) && !policy.blockedWords.contains(word)
                 let label = isAppSpecific ? "\(entry.app) blocked word: \(word)" : "Blocked word: \(word)"
-                reasons.append(AgentBlockReason(ruleID: isAppSpecific ? "filter:app_keyword" : "filter:keyword", label: label))
+                reasons.append(AgentBlockReason(
+                    ruleID: isAppSpecific ? "filter:app_keyword" : "filter:keyword",
+                    label: label,
+                    matchedRule: word
+                ))
             }
         }
 
@@ -374,6 +432,224 @@ public enum AgentEgressEvaluator {
             hiddenFields: fields.hiddenFieldNames,
             redactions: allLabels
         ))
+    }
+
+    /// Aggregates distinct block reasons and item counts across evaluated items.
+    public static func blockReasonSummaries(for items: [AgentEvaluatedItem]) -> [AgentBlockReasonSummary] {
+        var counts: [String: (ruleID: String, label: String, count: Int)] = [:]
+        for item in items {
+            guard case .blocked(let reasons) = item.decision else { continue }
+            var seenKeys = Set<String>()
+            for reason in reasons {
+                let key = reason.filterKey
+                guard seenKeys.insert(key).inserted else { continue }
+                if var existing = counts[key] {
+                    existing.count += 1
+                    counts[key] = existing
+                } else {
+                    counts[key] = (ruleID: reason.ruleID, label: reason.label, count: 1)
+                }
+            }
+        }
+        return counts.map { key, info in
+            AgentBlockReasonSummary(id: key, ruleID: info.ruleID, label: info.label, count: info.count)
+        }.sorted { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            let cmp = lhs.label.localizedCaseInsensitiveCompare(rhs.label)
+            return cmp == .orderedSame ? lhs.id < rhs.id : cmp == .orderedAscending
+        }
+    }
+
+    /// Filters blocked evaluated items to those matching any selected reason filter key.
+    /// An empty selection returns all blocked items.
+    public static func filterBlockedItems(
+        _ items: [AgentEvaluatedItem],
+        selectedReasonKeys: Set<String>
+    ) -> [AgentEvaluatedItem] {
+        items.filter { item in
+            guard case .blocked(let reasons) = item.decision else { return false }
+            if selectedReasonKeys.isEmpty { return true }
+            return reasons.contains { selectedReasonKeys.contains($0.filterKey) }
+        }
+    }
+
+    /// Computes exact per-field highlight spans showing which part of a blocked notification
+    /// triggered each block reason. Runs on-demand for UI display only (not on the MCP hot path).
+    public static func blockHighlights(
+        for entry: InboxEntry,
+        reasons: [AgentBlockReason]
+    ) -> [AgentBlockHighlightSpan] {
+        guard !reasons.isEmpty else { return [] }
+        let canonicalApp = SyncLogicalKey.canonicalAppName(entry.app)
+        let textFields: [(AgentBlockHighlightField, String)] = [
+            (.title, entry.title),
+            (.subtitle, entry.subtitle),
+            (.body, entry.body)
+        ]
+        var spans: [AgentBlockHighlightSpan] = []
+
+        for reason in reasons {
+            switch reason.ruleID {
+            case "policy:not_allowlisted", "policy:hide_rule_app":
+                if !entry.app.isEmpty {
+                    spans.append(AgentBlockHighlightSpan(
+                        field: .app,
+                        range: entry.app.startIndex..<entry.app.endIndex,
+                        ruleID: reason.ruleID,
+                        label: reason.label,
+                        matchedText: entry.app
+                    ))
+                }
+
+            case "policy:hide_rule_title":
+                if !entry.title.isEmpty {
+                    spans.append(AgentBlockHighlightSpan(
+                        field: .title,
+                        range: entry.title.startIndex..<entry.title.endIndex,
+                        ruleID: reason.ruleID,
+                        label: reason.label,
+                        matchedText: entry.title
+                    ))
+                }
+
+            case "policy:hide_rule_body":
+                if !entry.body.isEmpty {
+                    spans.append(AgentBlockHighlightSpan(
+                        field: .body,
+                        range: entry.body.startIndex..<entry.body.endIndex,
+                        ruleID: reason.ruleID,
+                        label: reason.label,
+                        matchedText: entry.body
+                    ))
+                }
+
+            case "policy:lookback_exceeded":
+                spans.append(AgentBlockHighlightSpan(
+                    field: .timestamp,
+                    range: nil,
+                    ruleID: reason.ruleID,
+                    label: reason.label,
+                    matchedText: reason.label
+                ))
+
+            case "filter:otp_2fa":
+                if authenticatorApps.contains(canonicalApp), !entry.app.isEmpty {
+                    spans.append(AgentBlockHighlightSpan(
+                        field: .app,
+                        range: entry.app.startIndex..<entry.app.endIndex,
+                        ruleID: reason.ruleID,
+                        label: reason.label,
+                        matchedText: entry.app
+                    ))
+                }
+                if let cueRegex = otpCueRegex, let digitsRegex = otpDigitsRegex {
+                    let combined = "\(entry.title) \(entry.subtitle) \(entry.body)"
+                    let fullRange = NSRange(combined.startIndex..<combined.endIndex, in: combined)
+                    if cueRegex.firstMatch(in: combined, range: fullRange) != nil,
+                       digitsRegex.firstMatch(in: combined, range: fullRange) != nil {
+                        for (field, text) in textFields where !text.isEmpty {
+                            for range in regexMatchRanges(in: text, regex: cueRegex) {
+                                spans.append(AgentBlockHighlightSpan(
+                                    field: field,
+                                    range: range,
+                                    ruleID: reason.ruleID,
+                                    label: reason.label,
+                                    matchedText: String(text[range])
+                                ))
+                            }
+                            for range in regexMatchRanges(in: text, regex: digitsRegex) {
+                                spans.append(AgentBlockHighlightSpan(
+                                    field: field,
+                                    range: range,
+                                    ruleID: reason.ruleID,
+                                    label: reason.label,
+                                    matchedText: String(text[range])
+                                ))
+                            }
+                        }
+                    }
+                }
+
+            case "filter:financial":
+                if financialApps.contains(canonicalApp), !entry.app.isEmpty {
+                    spans.append(AgentBlockHighlightSpan(
+                        field: .app,
+                        range: entry.app.startIndex..<entry.app.endIndex,
+                        ruleID: reason.ruleID,
+                        label: reason.label,
+                        matchedText: entry.app
+                    ))
+                }
+                if let finRegex = financialCueRegex {
+                    for (field, text) in textFields where !text.isEmpty {
+                        for range in regexMatchRanges(in: text, regex: finRegex) {
+                            spans.append(AgentBlockHighlightSpan(
+                                field: field,
+                                range: range,
+                                ruleID: reason.ruleID,
+                                label: reason.label,
+                                matchedText: String(text[range])
+                            ))
+                        }
+                    }
+                }
+
+            case "filter:keyword", "filter:app_keyword":
+                let rule = reason.matchedRule ?? extractKeywordRule(from: reason.label)
+                if !rule.isEmpty {
+                    for (field, text) in textFields where !text.isEmpty {
+                        for range in blockedWordMatchRanges(in: text, rule: rule) {
+                            spans.append(AgentBlockHighlightSpan(
+                                field: field,
+                                range: range,
+                                ruleID: reason.ruleID,
+                                label: reason.label,
+                                matchedText: String(text[range])
+                            ))
+                        }
+                    }
+                }
+
+            default:
+                break
+            }
+        }
+
+        return spans
+    }
+
+    private static func regexMatchRanges(in text: String, regex: NSRegularExpression) -> [Range<String.Index>] {
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.matches(in: text, range: nsRange).compactMap { Range($0.range, in: text) }
+    }
+
+    private static func blockedWordMatchRanges(in text: String, rule: String) -> [Range<String.Index>] {
+        let trimmed = rule.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let needles: [String]
+        if trimmed.count >= 2, trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") {
+            let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            needles = inner.isEmpty ? [] : [inner]
+        } else {
+            needles = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        }
+        var results: [Range<String.Index>] = []
+        for needle in needles where !needle.isEmpty {
+            var searchStart = text.startIndex
+            while searchStart < text.endIndex,
+                  let found = text.range(of: needle, options: [.caseInsensitive], range: searchStart..<text.endIndex) {
+                results.append(found)
+                searchStart = found.upperBound
+            }
+        }
+        return results
+    }
+
+    private static func extractKeywordRule(from label: String) -> String {
+        if let idx = label.range(of: "blocked word: ", options: [.caseInsensitive]) {
+            return String(label[idx.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
     }
 
     private static func replaceMatches(

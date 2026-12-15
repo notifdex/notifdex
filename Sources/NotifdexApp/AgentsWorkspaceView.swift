@@ -45,6 +45,7 @@ enum AgentsConnectClient: String, CaseIterable, Identifiable {
 final class AgentsWorkspaceModel: ObservableObject {
     @Published var activeTab: AgentsPreviewTab = .canSee
     @Published var queryLogFilter: AgentsQueryFilter = .all
+    @Published var selectedBlockedReasonKeys: Set<String> = []
     @Published var appSearch = ""
     @Published var feedSearch = ""
     @Published var expandedAppName: String? = nil
@@ -205,8 +206,21 @@ struct AgentsWorkspaceView: View {
         filterBySearch(vm.previewItems.filter { $0.decision.isAllowed })
     }
 
-    private var blockedItems: [AgentEvaluatedItem] {
+    private var allBlockedItems: [AgentEvaluatedItem] {
         filterBySearch(vm.previewItems.filter { !$0.decision.isAllowed })
+    }
+
+    private var blockedReasonSummaries: [AgentBlockReasonSummary] {
+        AgentEgressEvaluator.blockReasonSummaries(for: allBlockedItems)
+    }
+
+    private var activeBlockedReasonKeys: Set<String> {
+        let validKeys = Set(blockedReasonSummaries.map(\.id))
+        return vm.selectedBlockedReasonKeys.intersection(validKeys)
+    }
+
+    private var blockedItems: [AgentEvaluatedItem] {
+        AgentEgressEvaluator.filterBlockedItems(allBlockedItems, selectedReasonKeys: activeBlockedReasonKeys)
     }
 
     private func filterBySearch(_ items: [AgentEvaluatedItem]) -> [AgentEvaluatedItem] {
@@ -834,6 +848,11 @@ struct AgentsWorkspaceView: View {
 
             Rectangle().fill(tokens.hairline).frame(height: 0.5)
 
+            if vm.activeTab == .blocked, !blockedReasonSummaries.isEmpty {
+                blockedReasonFilterBar
+                Rectangle().fill(tokens.hairline).frame(height: 0.5)
+            }
+
             if !policy.enabled {
                 HStack(spacing: 8) {
                     Text("Read-only access is paused — previewing what agents will see once you turn it on.")
@@ -875,8 +894,10 @@ struct AgentsWorkspaceView: View {
                     case .blocked:
                         if blockedItems.isEmpty {
                             emptyFeedMessage(
-                                title: "No blocked notifications",
-                                detail: "Notifications excluded by app toggles, privacy rules, or Hide Rules appear here."
+                                title: activeBlockedReasonKeys.isEmpty ? "No blocked notifications" : "No notifications match selected reasons",
+                                detail: activeBlockedReasonKeys.isEmpty
+                                    ? "Notifications excluded by app toggles, privacy rules, or Hide Rules appear here."
+                                    : "Clear or adjust the selected blocked reason filters above to see more items."
                             )
                         } else {
                             ForEach(blockedItems) { item in
@@ -1005,39 +1026,245 @@ struct AgentsWorkspaceView: View {
         )
     }
 
+    private func blockReasonColor(for ruleID: String) -> Color {
+        switch ruleID {
+        case "filter:otp_2fa":
+            return .red
+        case "filter:financial":
+            return .orange
+        case "filter:keyword", "filter:app_keyword":
+            return .purple
+        case "policy:hide_rule_title", "policy:hide_rule_body", "policy:hide_rule_app", "policy:individually_hidden":
+            return .indigo
+        case "policy:lookback_exceeded":
+            return .teal
+        case "policy:not_allowlisted":
+            return .secondary
+        default:
+            return .red
+        }
+    }
+
+    private func toggleBlockedReasonFilter(_ key: String) {
+        if vm.selectedBlockedReasonKeys.contains(key) {
+            vm.selectedBlockedReasonKeys.remove(key)
+        } else {
+            vm.selectedBlockedReasonKeys.insert(key)
+        }
+    }
+
+    private var blockedReasonFilterBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    let allSelected = activeBlockedReasonKeys.isEmpty
+                    Button {
+                        vm.selectedBlockedReasonKeys.removeAll()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("All")
+                                .font(.system(size: 11, weight: allSelected ? .semibold : .medium))
+                            Text("\(allBlockedItems.count)")
+                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(allSelected ? .primary : .secondary)
+                        }
+                        .foregroundStyle(allSelected ? .primary : .secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            allSelected
+                                ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                                : tokens.subtleFill,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().stroke(
+                                allSelected ? tokens.accent.opacity(0.45) : tokens.hairline,
+                                lineWidth: 0.75
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(blockedReasonSummaries) { summary in
+                        let selected = activeBlockedReasonKeys.contains(summary.id)
+                        let tint = blockReasonColor(for: summary.ruleID)
+                        Button {
+                            toggleBlockedReasonFilter(summary.id)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(tint)
+                                    .frame(width: 6, height: 6)
+                                Text(summary.label)
+                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                Text("\(summary.count)")
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(selected ? .primary : .secondary)
+                            }
+                            .foregroundStyle(selected ? .primary : .secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                selected
+                                    ? tint.opacity(colorScheme == .dark ? 0.24 : 0.14)
+                                    : tokens.subtleFill,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    selected ? tint.opacity(0.55) : tokens.hairline,
+                                    lineWidth: 0.75
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if !activeBlockedReasonKeys.isEmpty {
+                Button("Clear") {
+                    vm.selectedBlockedReasonKeys.removeAll()
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 11, weight: .medium))
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(tokens.subtleFill.opacity(0.55))
+    }
+
+    private func highlightedText(
+        _ text: String,
+        field: AgentBlockHighlightField,
+        spans: [AgentBlockHighlightSpan]
+    ) -> Text {
+        let fieldSpans = spans
+            .filter { $0.field == field && $0.range != nil }
+            .sorted { lhs, rhs in
+                guard let lr = lhs.range, let rr = rhs.range else { return false }
+                // Apply broader spans (e.g. full-field hide rules) first so narrower matches layer on top.
+                return text.distance(from: lr.lowerBound, to: lr.upperBound)
+                    > text.distance(from: rr.lowerBound, to: rr.upperBound)
+            }
+        guard !fieldSpans.isEmpty else {
+            return Text(text)
+        }
+        var attributed = AttributedString(text)
+        let fullCount = text.count
+        for span in fieldSpans {
+            guard let swiftRange = span.range,
+                  let attrRange = Range<AttributedString.Index>(swiftRange, in: attributed) else {
+                continue
+            }
+            let tint = blockReasonColor(for: span.ruleID)
+            let isWholeField = text.distance(from: swiftRange.lowerBound, to: swiftRange.upperBound) == fullCount
+            attributed[attrRange].backgroundColor = tint.opacity(
+                isWholeField
+                    ? (colorScheme == .dark ? 0.18 : 0.10)
+                    : (colorScheme == .dark ? 0.32 : 0.20)
+            )
+            attributed[attrRange].foregroundColor = colorScheme == .dark ? .white : .primary
+            if !isWholeField {
+                attributed[attrRange].underlineStyle = .single
+            }
+        }
+        return Text(attributed)
+    }
+
     private func blockedRow(_ evaluated: AgentEvaluatedItem) -> some View {
         let entry = evaluated.item.primary
         guard case .blocked(let reasons) = evaluated.decision else {
             return AnyView(EmptyView())
         }
-        let reasonText = reasons.map(\.label).joined(separator: " · ")
+        let highlights = AgentEgressEvaluator.blockHighlights(for: entry, reasons: reasons)
+        let appHighlight = highlights.first { $0.field == .app }
+        let timeHighlight = highlights.first { $0.field == .timestamp }
         let appAllowed = policy.isAppAllowed(entry.app)
         return AnyView(
             HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(entry.app)
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(RelativeTimeFormat.elapsed(since: entry.capturedAt))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                        Text("·")
-                            .foregroundStyle(.tertiary)
-                        Text("Blocked: \(reasonText)")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.red)
+                        if let appHighlight {
+                            let tint = blockReasonColor(for: appHighlight.ruleID)
+                            Text(entry.app)
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(tint.opacity(colorScheme == .dark ? 0.24 : 0.14), in: RoundedRectangle(cornerRadius: 4))
+                        } else {
+                            Text(entry.app)
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+
+                        if let timeHighlight {
+                            let tint = blockReasonColor(for: timeHighlight.ruleID)
+                            Text(RelativeTimeFormat.elapsed(since: entry.capturedAt))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(tint.opacity(colorScheme == .dark ? 0.24 : 0.14), in: RoundedRectangle(cornerRadius: 4))
+                        } else {
+                            Text(RelativeTimeFormat.elapsed(since: entry.capturedAt))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
                     }
+
+                    FlowChipsView(words: reasons.map(\.filterKey)) { key in
+                        if let reason = reasons.first(where: { $0.filterKey == key }) {
+                            let tint = blockReasonColor(for: reason.ruleID)
+                            let isFiltered = activeBlockedReasonKeys.contains(key)
+                            Button {
+                                toggleBlockedReasonFilter(key)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(tint)
+                                        .frame(width: 5, height: 5)
+                                    Text(reason.label)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(colorScheme == .dark ? .primary : tint)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    tint.opacity(
+                                        isFiltered
+                                            ? (colorScheme == .dark ? 0.30 : 0.18)
+                                            : (colorScheme == .dark ? 0.16 : 0.09)
+                                    ),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().stroke(
+                                        tint.opacity(isFiltered ? 0.65 : 0.25),
+                                        lineWidth: 0.75
+                                    )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help("Click to filter by \"\(reason.label)\"")
+                        }
+                    }
+
                     if !entry.title.isEmpty {
-                        Text(entry.title)
+                        highlightedText(entry.title, field: .title, spans: highlights)
                             .font(.system(size: 13, weight: .medium))
                     }
                     if !entry.subtitle.isEmpty {
-                        Text(entry.subtitle)
+                        highlightedText(entry.subtitle, field: .subtitle, spans: highlights)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                     if !entry.body.isEmpty {
-                        Text(entry.body)
+                        highlightedText(entry.body, field: .body, spans: highlights)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(3)

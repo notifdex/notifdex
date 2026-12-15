@@ -201,10 +201,63 @@ ent_out = subprocess.check_output(
 assert "iCloud.com.notifdex.shared" in ent_out, "Archived app missing iCloud.com.notifdex.shared entitlement"
 assert "aps-environment" in ent_out, "Archived app missing aps-environment entitlement"
 
+watch_app = app / "Watch" / "NotifdexWatch.app"
+assert watch_app.is_dir(), f"Embedded Watch app missing: {watch_app}"
+watch_info = plistlib.loads((watch_app / "Info.plist").read_bytes())
+assert watch_info.get("CFBundleIdentifier") == "com.notifdex.ios.watchkitapp", (
+    f"Unexpected Watch bundle ID: {watch_info.get('CFBundleIdentifier')}"
+)
+assert watch_info.get("CFBundleShortVersionString") == expected_version, (
+    f"Watch version mismatch: {watch_info.get('CFBundleShortVersionString')} != {expected_version}"
+)
+assert watch_info.get("CFBundleVersion") == expected_build, (
+    f"Watch build mismatch: {watch_info.get('CFBundleVersion')} != {expected_build}"
+)
+assert watch_info.get("WKApplication") is True, "Watch Info.plist missing WKApplication=true"
+assert watch_info.get("WKCompanionAppBundleIdentifier") == "com.notifdex.ios", (
+    f"Unexpected WKCompanionAppBundleIdentifier: {watch_info.get('WKCompanionAppBundleIdentifier')}"
+)
+watch_privacy_file = watch_app / "PrivacyInfo.xcprivacy"
+assert watch_privacy_file.is_file(), "PrivacyInfo.xcprivacy missing from embedded Watch app"
+watch_privacy = plistlib.loads(watch_privacy_file.read_bytes())
+assert watch_privacy.get("NSPrivacyTracking") is False, "Watch NSPrivacyTracking must be false"
+assert (watch_app / "Assets.car").is_file(), "Compiled Assets.car missing from embedded Watch app"
+watch_ent = subprocess.check_output(
+    ["codesign", "-d", "--entitlements", ":-", str(watch_app)],
+    stderr=subprocess.DEVNULL,
+    text=True,
+)
+assert "iCloud.com.notifdex.shared" in watch_ent, "Embedded Watch app missing iCloud.com.notifdex.shared entitlement"
+assert "group.com.notifdex.watch" in watch_ent, "Embedded Watch app missing group.com.notifdex.watch entitlement"
+assert "aps-environment" in watch_ent, "Embedded Watch app missing aps-environment entitlement"
+
+widget_appex = watch_app / "PlugIns" / "NotifdexWatchWidgets.appex"
+assert widget_appex.is_dir(), f"Embedded Watch widget extension missing: {widget_appex}"
+widget_info = plistlib.loads((widget_appex / "Info.plist").read_bytes())
+assert widget_info.get("CFBundleIdentifier") == "com.notifdex.ios.watchkitapp.widgets", (
+    f"Unexpected Watch widget bundle ID: {widget_info.get('CFBundleIdentifier')}"
+)
+assert widget_info.get("CFBundleShortVersionString") == expected_version, (
+    f"Watch widget version mismatch: {widget_info.get('CFBundleShortVersionString')} != {expected_version}"
+)
+assert widget_info.get("CFBundleVersion") == expected_build, (
+    f"Watch widget build mismatch: {widget_info.get('CFBundleVersion')} != {expected_build}"
+)
+assert (widget_info.get("NSExtension") or {}).get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension", (
+    "Watch widget extension missing com.apple.widgetkit-extension"
+)
+widget_ent = subprocess.check_output(
+    ["codesign", "-d", "--entitlements", ":-", str(widget_appex)],
+    stderr=subprocess.DEVNULL,
+    text=True,
+)
+assert "group.com.notifdex.watch" in widget_ent, "Embedded Watch widget missing group.com.notifdex.watch entitlement"
+
 print(
     f"Verified archive bundle: {info['CFBundleIdentifier']} "
-    f"v{info['CFBundleShortVersionString']} ({info['CFBundleVersion']}), "
-    f"PrivacyInfo.xcprivacy present, Assets.car present, CloudKit + APNs entitlements embedded."
+    f"v{info['CFBundleShortVersionString']} ({info['CFBundleVersion']}) + "
+    f"{watch_info['CFBundleIdentifier']} + {widget_info['CFBundleIdentifier']}, "
+    f"PrivacyInfo.xcprivacy present, Assets.car present, CloudKit + App Group + APNs entitlements embedded."
 )
 PY
 

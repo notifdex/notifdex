@@ -38,6 +38,7 @@
 		B10000070000000000000001 /* NotifdexWatchWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000080000000000000001 /* NotifdexWatchWidgets.swift */; };
 		B10000080000000000000001 /* NotifdexCore in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000020000000000000001 /* NotifdexCore */; };
 		B10000090000000000000001 /* NotifdexWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B20000100000000000000001 /* NotifdexWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B10000100000000000000001 /* NotifdexWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = B20000070000000000000001 /* NotifdexWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -50,6 +51,17 @@
 				B10000090000000000000001 /* NotifdexWatchWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B70000060000000000000001 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				B10000100000000000000001 /* NotifdexWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -68,6 +80,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = B60000020000000000000001;
 			remoteInfo = NotifdexWatchWidgets;
+		};
+		B30000030000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A90000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B60000010000000000000001;
+			remoteInfo = NotifdexWatch;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -257,10 +276,12 @@
 				A70000010000000000000001 /* Sources */,
 				A40000010000000000000001 /* Frameworks */,
 				A70000020000000000000001 /* Resources */,
+				B70000060000000000000001 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B30000040000000000000001 /* PBXTargetDependency */,
 			);
 			name = NotifdexiOS;
 			packageProductDependencies = (
@@ -463,6 +484,11 @@
 			target = B60000020000000000000001 /* NotifdexWatchWidgets */;
 			targetProxy = B30000010000000000000001 /* PBXContainerItemProxy */;
 		};
+		B30000040000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B60000010000000000000001 /* NotifdexWatch */;
+			targetProxy = B30000030000000000000001 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -478,7 +504,7 @@
 				ENABLE_TESTABILITY = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.5.4;
+				MARKETING_VERSION = 0.5.5;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -499,7 +525,7 @@
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 0.5.4;
+				MARKETING_VERSION = 0.5.5;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_VERSION = 5.0;
@@ -601,6 +627,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.notifdex.ios.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 4;
 				WATCHOS_DEPLOYMENT_TARGET = 27.0;
@@ -625,6 +652,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.notifdex.ios.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = 4;
 				WATCHOS_DEPLOYMENT_TARGET = 27.0;

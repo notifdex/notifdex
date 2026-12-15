@@ -106,9 +106,25 @@ public struct MenuBarCounts: Equatable, Sendable {
 }
 
 public enum MenuBarReadout: Equatable, Sendable {
+    public static let maxDisplayedCount = 99
+
     case count(Int, degraded: MenuBarHealthSeverity?)
     case privateLock(degraded: MenuBarHealthSeverity?)
     case dot(active: Bool, degraded: MenuBarHealthSeverity?)
+
+    public static func formattedCount(_ value: Int) -> String {
+        let clamped = max(0, value)
+        return clamped > maxDisplayedCount ? "\(maxDisplayedCount)+" : "\(clamped)"
+    }
+
+    public var formattedCount: String? {
+        switch self {
+        case .count(let value, _):
+            return Self.formattedCount(value)
+        case .privateLock, .dot:
+            return nil
+        }
+    }
 
     public static func resolve(
         preferences: MenuBarPreferences,

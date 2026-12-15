@@ -1073,6 +1073,21 @@ final class AppViewModel: ObservableObject {
 
     // MARK: - Workflow Actions
 
+    @discardableResult
+    func markOpened(_ entry: InboxEntry) -> Bool {
+        guard !entry.isRead else { return false }
+        do {
+            let transitioned = try service.setRead([entry.id], read: true)
+            guard !transitioned.isEmpty else { return false }
+            reload()
+            triggerAutoSync(.localEdit)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     func toggleRead(_ entry: InboxEntry) {
         setRead([entry.id], read: !entry.isRead)
     }
@@ -1666,6 +1681,34 @@ final class AppViewModel: ObservableObject {
         } else {
             safariSheetItem = SafariSheetURL(url: url)
         }
+    }
+
+    func canOpenAlertApp(_ appLabel: String) -> Bool {
+        IOSAppLaunchResolver.canOpen(appLabel: appLabel)
+    }
+
+    func openAlertApp(_ appLabel: String, onFailure: ((String) -> Void)? = nil) {
+        let displayApp = CaptureNormalizer.normalizeAppLabel(appLabel)
+        let labelForMessage = displayApp.isEmpty ? "this app" : displayApp
+        IOSAppLaunchResolver.open(
+            appLabel: appLabel,
+            opener: { url, done in
+                UIApplication.shared.open(url, options: [:]) { succeeded in
+                    Task { @MainActor in
+                        done(succeeded)
+                    }
+                }
+            },
+            completion: { [weak self] succeeded in
+                guard !succeeded else { return }
+                let message = "Couldn't open \(labelForMessage) on this device."
+                if let onFailure {
+                    onFailure(message)
+                } else {
+                    self?.showToast(message)
+                }
+            }
+        )
     }
 
     func openShortcutsAutomations() {

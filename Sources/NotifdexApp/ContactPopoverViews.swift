@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import SwiftUI
 import NotifdexCore
 
@@ -138,22 +139,28 @@ struct ContactWorkspacesControl: View {
                         .padding(.vertical, 3)
                 } else {
                     ForEach(selected) { workspace in
-                        Text(workspace.name)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background {
-                                Capsule(style: .continuous)
-                                    .fill(tokens.selectionFill)
-                                    .overlay {
-                                        Capsule(style: .continuous)
-                                            .strokeBorder(tokens.accent.opacity(0.35), lineWidth: 0.75)
-                                    }
-                            }
-                            .help(workspace.name)
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(tokens.accent)
+                                .accessibilityHidden(true)
+                            Text(workspace.name)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background {
+                            Capsule(style: .continuous)
+                                .fill(tokens.accent.opacity(0.16))
+                                .overlay {
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(tokens.accent.opacity(0.55), lineWidth: 1)
+                                }
+                        }
+                        .help(workspace.name)
                     }
                 }
 
@@ -167,7 +174,7 @@ struct ContactWorkspacesControl: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(NotifdexGlassButtonStyle(emphasis: isOpen ? .regular : .subtle))
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                 .disabled(!ready || model.busy)
                 .accessibilityLabel(ContactWorkspaceSelection.editButtonTitle)
                 .accessibilityValue(summary)
@@ -205,7 +212,7 @@ struct ContactWorkspacesControl: View {
                         ScrollView {
                             checklistRows
                         }
-                        .frame(maxHeight: 190)
+                        .frame(minHeight: 132, idealHeight: 168, maxHeight: 190)
                     } else {
                         checklistRows
                     }
@@ -216,25 +223,24 @@ struct ContactWorkspacesControl: View {
 
             if model.showingInlineNewWorkspace {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        TextField("Workspace name", text: $model.inlineWorkspaceName)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit {
-                                if !model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    model.createInlineWorkspace(for: target)
-                                }
+                    TextField("Workspace name", text: $model.inlineWorkspaceName)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            if !model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                model.createInlineWorkspace(for: target)
                             }
+                        }
+                    HStack(spacing: 6) {
+                        Spacer()
+                        Button("Cancel") {
+                            model.cancelInlineNewWorkspace()
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                         Button("Add") {
                             model.createInlineWorkspace(for: target)
                         }
                         .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                         .disabled(!ready || model.busy || model.inlineWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("Cancel") {
-                            model.cancelInlineNewWorkspace()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     }
                     if let error = model.inlineWorkspaceError {
                         Text(error)
@@ -248,15 +254,20 @@ struct ContactWorkspacesControl: View {
                     model.startInlineNewWorkspace()
                 } label: {
                     Label(ContactWorkspaceSelection.newWorkspaceButtonTitle, systemImage: "plus")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(tokens.accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                 .disabled(!ready || model.busy)
             }
         }
         .padding(10)
-        .notifdexSurface(.card)
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.85))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(tokens.hairlineStrong, lineWidth: 1)
+                }
+        }
     }
 
     private var checklistRows: some View {
@@ -284,7 +295,11 @@ struct ContactWorkspacesControl: View {
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(tokens.selectionFill)
+                                .fill(tokens.accent.opacity(0.16))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(tokens.accent.opacity(0.42), lineWidth: 0.75)
+                                }
                         }
                     }
                     .contentShape(Rectangle())
@@ -310,6 +325,12 @@ struct NewPersonPopoverView: View {
 
     var body: some View {
         let linkingAlert = model.newPersonLinkingAlertID != nil
+        let trimmedName = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHandle = model.newPersonHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canCopyName = !trimmedName.isEmpty && trimmedName != trimmedHandle
+        let effectivePattern = model.effectiveNewPersonMatchPattern
+        let showAutoLinkToggle = !effectivePattern.isEmpty && model.newPersonPlatform != "Unknown app"
+
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(linkingAlert ? "New Person & Link" : "New Person")
@@ -333,24 +354,70 @@ struct NewPersonPopoverView: View {
                 TextField("e.g. Maya Lin", text: $model.name)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
-                        if !model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if !trimmedName.isEmpty && !model.isNewPersonMatchPatternTooShort {
                             model.submitNewPersonPopover()
                         }
                     }
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("Handle or address (optional)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("Handle or address (optional)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        model.copyNewPersonNameToHandle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: model.newPersonHandleCopied ? "checkmark" : "arrow.down.doc")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(model.newPersonHandleCopied ? "Copied" : (trimmedName == trimmedHandle && !trimmedName.isEmpty ? "Matched" : "Use name"))
+                                .font(.caption2.weight(.medium))
+                        }
+                        .foregroundStyle(
+                            model.newPersonHandleCopied
+                                ? Color.green
+                                : (canCopyName ? tokens.accent : Color.secondary)
+                        )
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    .disabled(!ready || model.busy || !canCopyName)
+                    .help("Copy display name into handle")
+                    .accessibilityLabel("Use display name as handle")
+                }
+
                 HStack(spacing: 6) {
                     Picker("App", selection: $model.newPersonPlatform) {
                         ForEach(platforms, id: \.self) { Text($0).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
-                    TextField("Phone, email, or @handle", text: $model.newPersonHandle)
+                    .onChange(of: model.newPersonPlatform) { _, _ in
+                        model.refreshNewPersonMatchPreviewCount()
+                    }
+
+                    Picker(
+                        "Match",
+                        selection: Binding(
+                            get: { model.newPersonMatchMode },
+                            set: { model.updateNewPersonMatchMode($0) }
+                        )
+                    ) {
+                        ForEach(PersonMatchMode.allCases, id: \.self) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("How incoming \(model.newPersonPlatform) alert titles match this rule")
+
+                    TextField("Handle or text", text: $model.newPersonHandle)
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: model.newPersonHandle) { _, _ in
+                            model.newPersonHandleCopied = false
+                            model.refreshNewPersonMatchPreviewCount()
+                        }
                 }
             }
 
@@ -367,15 +434,28 @@ struct NewPersonPopoverView: View {
                 )
             }
 
-            if let alert = model.alert, model.newPersonLinkingAlertID == alert.id,
-               alert.app != "Unknown app",
-               !alert.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Toggle(isOn: $model.newPersonRememberMatch) {
-                    Text("Also link matching \(alert.app) alerts from “\(alert.title)”")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
+            if showAutoLinkToggle {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: $model.newPersonRememberMatch) {
+                        let countSuffix = model.newPersonRememberMatch
+                            ? model.newPersonMatchPreviewCount.map { " · \($0) existing" } ?? ""
+                            : ""
+                        Text("Auto-link \(model.newPersonPlatform) alerts \(model.newPersonMatchMode.sentenceVerb) “\(effectivePattern)”\(countSuffix)")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .toggleStyle(.checkbox)
+                    .onChange(of: model.newPersonRememberMatch) { _, _ in
+                        model.refreshNewPersonMatchPreviewCount()
+                    }
+
+                    if model.isNewPersonMatchPatternTooShort {
+                        Text("\(model.newPersonMatchMode.displayName) rules need at least \(model.newPersonMatchMode.minimumLength) characters.")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .padding(.leading, 18)
+                    }
                 }
-                .toggleStyle(.checkbox)
             }
 
             if let error = model.popoverError {
@@ -396,11 +476,12 @@ struct NewPersonPopoverView: View {
                 }
                 .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                 .keyboardShortcut(.defaultAction)
-                .disabled(!ready || model.busy || model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!ready || model.busy || trimmedName.isEmpty || model.isNewPersonMatchPatternTooShort)
             }
         }
         .padding(16)
-        .frame(width: 320)
+        .frame(width: 368)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

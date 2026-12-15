@@ -184,4 +184,53 @@ final class MenuBarSummaryTests: XCTestCase {
         XCTAssertEqual(updated.unread, 0)
         XCTAssertEqual(updated.flagged, 1)
     }
+
+    func testFormattedCountCapsAtNinetyNinePlus() {
+        XCTAssertEqual(MenuBarReadout.formattedCount(-5), "0")
+        XCTAssertEqual(MenuBarReadout.formattedCount(0), "0")
+        XCTAssertEqual(MenuBarReadout.formattedCount(1), "1")
+        XCTAssertEqual(MenuBarReadout.formattedCount(99), "99")
+        XCTAssertEqual(MenuBarReadout.formattedCount(100), "99+")
+        XCTAssertEqual(MenuBarReadout.formattedCount(1000), "99+")
+        XCTAssertEqual(MenuBarReadout.formattedCount(1250), "99+")
+
+        XCTAssertEqual(MenuBarReadout.count(99, degraded: nil).formattedCount, "99")
+        XCTAssertEqual(MenuBarReadout.count(100, degraded: .warning).formattedCount, "99+")
+        XCTAssertNil(MenuBarReadout.privateLock(degraded: nil).formattedCount)
+        XCTAssertNil(MenuBarReadout.dot(active: true, degraded: nil).formattedCount)
+    }
+
+    func testMenuBarCountsExceedingNinetyNineResolveToNinetyNinePlus() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let nowTs = now.timeIntervalSince1970
+        let run = try store.startRun(at: nowTs - 600)
+
+        for i in 1...105 {
+            _ = try store.record(
+                Observation(
+                    sourceID: "mac",
+                    sourceEventID: "bulk-\(i)",
+                    capturedAt: nowTs - Double(i),
+                    description: "Messages, Sender \(i), Message \(i)",
+                    title: "Sender \(i)",
+                    body: "Message \(i)"
+                ),
+                runID: run
+            )
+        }
+
+        let counts = try store.menuBarCounts(now: now)
+        XCTAssertEqual(counts.unread, 105)
+
+        let readout = MenuBarReadout.resolve(
+            preferences: MenuBarPreferences(readoutMode: .count, counterMetric: .unread),
+            counts: counts,
+            healthSeverity: .healthy
+        )
+        XCTAssertEqual(readout, .count(105, degraded: nil))
+        XCTAssertEqual(readout.formattedCount, "99+")
+    }
 }

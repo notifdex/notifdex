@@ -13,7 +13,6 @@ struct InboxView: View {
     @State private var showingHideRules = false
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
-    @Namespace private var scopeIndicatorNamespace
 
     private var isInSelectionMode: Bool {
         isSelecting || !selectedIDs.isEmpty
@@ -81,6 +80,9 @@ struct InboxView: View {
                         proxy.scrollTo(Self.topAnchorID, anchor: .top)
                     }
                 }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                scopePicker
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !selectedIDs.isEmpty {
@@ -251,6 +253,14 @@ struct InboxView: View {
         } label: {
             Label(selectedIDs.contains(item.id) ? "Deselect" : "Select",
                   systemImage: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "checkmark.circle")
+        }
+        if viewModel.inboxFilter != .hidden && viewModel.canOpenAlertApp(entry.app) {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                viewModel.openAlertApp(entry.app)
+            } label: {
+                Label("Open in \(entry.app)", systemImage: "arrow.up.forward.app")
+            }
         }
         Divider()
         Button {
@@ -621,7 +631,6 @@ struct InboxView: View {
 
     private var inboxHeaderControls: some View {
         VStack(spacing: 0) {
-            scopePicker
             if !viewModel.availableAppsInInbox.isEmpty
                 || viewModel.inboxPresentation.order == .byApp
                 || viewModel.inboxCaptureOrder == .oldestFirst
@@ -663,45 +672,15 @@ struct InboxView: View {
     }
 
     private var scopePicker: some View {
-        HStack(spacing: 2) {
+        Picker("Filter", selection: $viewModel.inboxFilter) {
             ForEach(InboxTabFilter.allCases) { tab in
-                let isSelected = viewModel.inboxFilter == tab
-                Button {
-                    guard viewModel.inboxFilter != tab else { return }
-                    UISelectionFeedbackGenerator().selectionChanged()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        viewModel.inboxFilter = tab
-                    }
-                } label: {
-                    Text(tab.rawValue)
-                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(Color(.systemBackground).opacity(0.88))
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                    )
-                                    .shadow(color: .black.opacity(0.10), radius: 4, y: 1.5)
-                                    .matchedGeometryEffect(id: "inbox-scope-pill", in: scopeIndicatorNamespace)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                Text(tab.rawValue).tag(tab)
             }
         }
-        .padding(3)
-        .glassEffect(.regular, in: .capsule)
+        .pickerStyle(.segmented)
         .padding(.horizontal, 16)
         .padding(.top, 4)
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
     }
 
     private var filterBar: some View {
@@ -1023,6 +1002,8 @@ struct HybridNotificationDetailSheet: View {
     @State private var followUpDate: Date
     @State private var followUpJustScheduled = false
     @State private var followUpFeedbackTask: Task<Void, Never>?
+    @State private var openAppFailureMessage: String?
+    @State private var openAppFailureTask: Task<Void, Never>?
 
     init(item: HybridInboxItem, viewModel: AppViewModel) {
         self.item = item
@@ -1062,6 +1043,18 @@ struct HybridNotificationDetailSheet: View {
                             .textSelection(.enabled)
                     }
                     .padding(.vertical, 4)
+                    if viewModel.canOpenAlertApp(entry.app) {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            viewModel.openAlertApp(entry.app) { message in
+                                showOpenAppFailure(message)
+                            }
+                        } label: {
+                            Label("Open in \(entry.app)", systemImage: "arrow.up.forward.app")
+                                .fontWeight(.medium)
+                                .foregroundStyle(NotifdexTheme.prussian)
+                        }
+                    }
                 }
 
                 Section("Follow-up") {
@@ -1336,8 +1329,57 @@ struct HybridNotificationDetailSheet: View {
             } message: {
                 Text("This device only: permanently removes this notification from this iPhone. People, Notes, and your paired Mac are not affected.")
             }
+            .overlay(alignment: .bottom) {
+                if let message = openAppFailureMessage {
+                    Button {
+                        openAppFailureTask?.cancel()
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            openAppFailureMessage = nil
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(NotifdexTheme.sienna)
+                            Text(message)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .glassEffect(.regular, in: .capsule)
+                        .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.28), value: openAppFailureMessage)
+            .task(id: item.id) {
+                viewModel.markOpened(item.primary)
+            }
             .onDisappear {
                 followUpFeedbackTask?.cancel()
+                openAppFailureTask?.cancel()
+            }
+        }
+    }
+
+    private func showOpenAppFailure(_ message: String) {
+        openAppFailureTask?.cancel()
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        withAnimation(.snappy(duration: 0.28)) {
+            openAppFailureMessage = message
+        }
+        openAppFailureTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                if openAppFailureMessage == message {
+                    openAppFailureMessage = nil
+                }
             }
         }
     }

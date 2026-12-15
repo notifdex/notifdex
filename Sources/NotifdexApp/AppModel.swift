@@ -60,10 +60,11 @@ final class AppModel: ObservableObject {
     @Published var storageBusy = false
     @Published var storageResultMessage: String?
     @Published var storageError: String?
-    @Published var agentAccessPolicy: AgentReadPolicy = AgentReadPolicy(enabled: false)
+    @Published var agentAccessPolicy: AgentReadPolicy = AgentReadPolicy.defaultSecure(enabled: false)
     @Published var agentAccessWorkspaces: [WorkspaceRecord] = []
     @Published var agentAccessStatusMessage: String?
     @Published var agentAccessError: String?
+    @Published var pendingAgentsWorkspaceRequestID = 0
     @Published var pendingDeepLink: MenuBarDeepLink?
     @Published var menuBarCounts = MenuBarCounts()
     @Published var menuBarSnapshot = MenuBarSnapshot()
@@ -619,6 +620,28 @@ final class AppModel: ObservableObject {
 
     private var agentAccessSettingsURL: URL {
         databaseURL.deletingLastPathComponent().appendingPathComponent("agent-access.json")
+    }
+
+    var agentAuditDatabaseURL: URL {
+        databaseURL.deletingLastPathComponent().appendingPathComponent("mcp-audit.db")
+    }
+
+    var agentMCPCommand: String {
+        if FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/notifdex-mcp")
+            || FileManager.default.isExecutableFile(atPath: "/usr/local/bin/notifdex-mcp") {
+            return "notifdex-mcp"
+        }
+        let bundledHelper = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/notifdex-mcp").path
+        if FileManager.default.isExecutableFile(atPath: bundledHelper) {
+            return bundledHelper
+        }
+        return "notifdex-mcp"
+    }
+
+    func openAgentsWorkspace() {
+        dismissUtilityModal()
+        pendingAgentsWorkspaceRequestID += 1
     }
 
     func refreshAgentAccess() {

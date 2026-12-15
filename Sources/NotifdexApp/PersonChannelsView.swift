@@ -37,6 +37,7 @@ struct PersonChannelsSection: View {
                             model.identityApp = defaultAddPlatform
                             model.identifier = ""
                             model.addHandleCreateMatchRule = false
+                            model.addHandleMatchMode = .exact
                         }
                     } label: {
                         Text(model.showingAddHandleInline ? "Cancel" : addButtonTitle)
@@ -161,6 +162,17 @@ struct PersonChannelsSection: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
+                    if rule.matchMode != .exact {
+                        Text(rule.matchMode.displayName)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background {
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(Color.secondary.opacity(0.14))
+                            }
+                    }
                     Text(rule.title)
                         .font(compact ? .caption : .callout)
                         .textSelection(.enabled)
@@ -224,17 +236,21 @@ struct PersonChannelsSection: View {
         .help(
             rule.hasConflict
                 ? "Paused: this title was linked to another person."
-                : "Future \(rule.app) alerts titled “\(rule.title)” auto-link to this person."
+                : "Future \(rule.app) alerts \(rule.matchMode.sentenceVerb) “\(rule.title)” auto-link to this person."
         )
     }
 
     private var addHandleComposer: some View {
         let trimmed = model.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ruleExists = PersonChannels.hasExactRule(
-            app: model.identityApp,
-            title: trimmed,
-            in: matchRules
-        )
+        let selectedMode = model.addHandleMatchMode
+        let ruleExists = matchRules.contains { rule in
+            rule.matchMode == selectedMode
+                && ContactSuggestions.defaultPlatform(for: rule.app).caseInsensitiveCompare(ContactSuggestions.defaultPlatform(for: model.identityApp)) == .orderedSame
+                && rule.title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+        let patternTooShort = model.addHandleCreateMatchRule
+            && !trimmed.isEmpty
+            && trimmed.count < selectedMode.minimumLength
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -243,10 +259,22 @@ struct PersonChannelsSection: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+                Picker("Match", selection: $model.addHandleMatchMode) {
+                    ForEach(PersonMatchMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .onChange(of: model.addHandleMatchMode) { _, newMode in
+                    if newMode != .exact {
+                        model.addHandleCreateMatchRule = true
+                    }
+                }
                 TextField("Handle or address", text: $model.identifier)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
-                        if !trimmed.isEmpty {
+                        if !trimmed.isEmpty && !patternTooShort {
                             model.addIdentity(
                                 to: personID,
                                 collapseAfter: true,
@@ -262,23 +290,33 @@ struct PersonChannelsSection: View {
                     )
                 }
                 .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                .disabled(!ready || model.busy || trimmed.isEmpty)
+                .disabled(!ready || model.busy || trimmed.isEmpty || patternTooShort)
             }
 
             if ruleExists {
                 Label(
-                    "Already auto-linking \(model.identityApp) alerts with this title",
+                    "Already auto-linking \(model.identityApp) alerts \(selectedMode.sentenceVerb) this text",
                     systemImage: "link"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
             } else {
                 Toggle(isOn: $model.addHandleCreateMatchRule) {
-                    Text("Also auto-link future \(model.identityApp) alerts with this exact title")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        selectedMode == .exact
+                            ? "Also auto-link future \(model.identityApp) alerts with this exact title"
+                            : "Also auto-link future \(model.identityApp) alerts \(selectedMode.sentenceVerb) this text"
+                    )
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .toggleStyle(.checkbox)
+
+                if patternTooShort {
+                    Text("\(selectedMode.displayName) rules need at least \(selectedMode.minimumLength) characters.")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
             }
         }
     }

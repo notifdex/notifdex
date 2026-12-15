@@ -105,9 +105,19 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         redirects = (src_dir / "_redirects").read_text(encoding="utf-8")
         self.assertIn("/slack https://join.slack.com/t/notifdex/shared_invite/", redirects)
         self.assertIn("/x https://x.com/notifdex", redirects)
-        for page_html in (index_html, ios_setup_html):
+        self.assertIn("/mcp /agents 301", redirects)
+        agents_html = (src_dir / "agents.html").read_text(encoding="utf-8")
+        self.assertIn('rel="canonical" href="https://notifdex.com/agents"', agents_html)
+        self.assertIn("Trusted Execution Environment (TEE)", agents_html)
+        self.assertIn("Google Drive", agents_html)
+        self.assertIn("notifdex-mcp", agents_html)
+        self.assertIn('id="theme-toggle"', agents_html)
+        self.assertIn('href="mailto:support@notifdex.com"', agents_html)
+        for page_html in (index_html, ios_setup_html, agents_html):
             self.assertIn('href="/slack"', page_html)
             self.assertIn('href="/x"', page_html)
+            self.assertIn("data-setup-dropdown", page_html)
+            self.assertIn('href="/agents"', page_html)
 
         privacy_html = (src_dir / "privacy.html").read_text(encoding="utf-8")
         for required in (
@@ -164,6 +174,7 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
             ("index.html", index_html),
             ("macos-setup.html", macos_setup_html),
             ("ios-setup.html", ios_setup_html),
+            ("agents.html", agents_html),
             ("updates.html", updates_html),
             ("faq.html", faq_html),
             ("privacy.html", privacy_html),

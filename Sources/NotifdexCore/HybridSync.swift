@@ -726,15 +726,38 @@ public struct SyncedPersonMatchRuleRecord: Codable, Equatable, Sendable {
     public let id: String
     public let app: String
     public let title: String
+    public let matchMode: PersonMatchMode
     public let personID: String
     public let updatedAt: Double
 
-    public init(id: String, app: String, title: String, personID: String, updatedAt: Double) {
+    public init(
+        id: String,
+        app: String,
+        title: String,
+        matchMode: PersonMatchMode = .exact,
+        personID: String,
+        updatedAt: Double
+    ) {
         self.id = id
         self.app = app
         self.title = title
+        self.matchMode = matchMode
         self.personID = personID
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, app, title, matchMode, personID, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        app = try c.decode(String.self, forKey: .app)
+        title = try c.decode(String.self, forKey: .title)
+        matchMode = try c.decodeIfPresent(PersonMatchMode.self, forKey: .matchMode) ?? .exact
+        personID = try c.decode(String.self, forKey: .personID)
+        updatedAt = try c.decode(Double.self, forKey: .updatedAt)
     }
 }
 

@@ -35,8 +35,41 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="/">Home</a>
         <a href="/#install">Install</a>
-        <a href="/macos-setup">macOS Setup</a>
-        <a href="/ios-setup">iOS Setup</a>
+        <div class="nav-dropdown" data-setup-dropdown>
+          <button type="button" class="nav-dropdown-trigger" aria-expanded="false" aria-haspopup="menu" aria-controls="setup-nav-menu">
+            <span>Setup</span>
+            <svg class="nav-dropdown-chevron" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M4.2 6.2 8 10l3.8-3.8" />
+            </svg>
+          </button>
+          <div id="setup-nav-menu" class="nav-dropdown-menu" role="menu">
+            <a class="nav-dropdown-item" href="/macos-setup" role="menuitem" data-setup-platform="macos">
+              <span class="nav-dropdown-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="15" height="15" fill="none">
+                  <rect x="2" y="3" width="12" height="8.2" rx="1.4" stroke="currentColor" stroke-width="1.35" />
+                  <line x1="1" y1="13" x2="15" y2="13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                </svg>
+              </span>
+              <span class="nav-dropdown-copy">
+                <span class="nav-dropdown-title">macOS Setup</span>
+                <span class="nav-dropdown-sub">macOS 14+ &middot; Homebrew or DMG</span>
+              </span>
+            </a>
+            <a class="nav-dropdown-item" href="/ios-setup" role="menuitem" data-setup-platform="ios">
+              <span class="nav-dropdown-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+                  <rect x="4" y="1.5" width="8" height="13" rx="1.8" stroke="currentColor" stroke-width="1.35" />
+                  <line x1="6.8" y1="12.4" x2="9.2" y2="12.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                </svg>
+              </span>
+              <span class="nav-dropdown-copy">
+                <span class="nav-dropdown-title">iOS Setup</span>
+                <span class="nav-dropdown-sub">iPhone &amp; iPad &middot; iOS 27+</span>
+              </span>
+            </a>
+          </div>
+        </div>
+        <a href="/agents">AI &amp; Agents</a>
         <a href="/updates.html" aria-current="page">Updates</a>
         <a href="/faq.html">FAQ</a>
         <a href="/privacy.html">Privacy</a>
@@ -72,8 +105,58 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 18 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 19 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.5.4" rel="noopener">v0.5.4</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 14, 2026</span>
+      </div>
+      <h2>MCP Agents privacy firewall, 2-pane Docs, substring person matching, and iOS checklist triage</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Added a dedicated <strong>Agents</strong> workspace for local read-only MCP
+            (<code>notifdex-mcp</code>): default-deny app allowlists, per-app
+            <strong>Title / Subtitle / Body</strong> visibility, fail-closed 2FA &amp; banking
+            blocking, inline link/card/SSN/contact redaction, global and per-app blocked words,
+            live <strong>What AI can see / Blocked</strong> preview, cursor pagination, and a
+            local-only <strong>Query log</strong> (<code>mcp-audit.db</code>).
+          </li>
+          <li>
+            Overhauled the built-in offline <strong>Docs</strong> tab into a searchable 2-pane
+            guide with a left-hand Table of Contents and full <strong>AI &amp; Agents (MCP)</strong>
+            documentation.
+          </li>
+          <li>
+            Added a copy-to-handle button, substring person match rules, clearer workspace
+            selection when creating people, and fixed menu bar <code>99+</code> badge wrapping.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Added Gmail-style checklist triage, a compact header, <strong>Sort &amp; Group</strong>,
+            <strong>Open in App</strong> actions for supported source apps, and automatic
+            mark-as-read when opening unread notifications.
+          </li>
+          <li>
+            Restored native Liquid Glass capsule and segmented picker styling across the scope bar,
+            bulk bars, and Undo toast.
+          </li>
+          <li>
+            Moved full Inbox, Today, and People Map SQLite reads off the main thread for smoother
+            touch responsiveness and fixed CloudKit sync device gating.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">
@@ -748,6 +831,7 @@
         <a href="/">Home</a>
         <a href="/macos-setup">macOS Setup</a>
         <a href="/ios-setup">iOS Setup</a>
+        <a href="/agents">AI &amp; Agents</a>
         <a href="/faq.html">FAQ</a>
         <a href="/privacy.html">Privacy</a>
         <a href="https://github.com/notifdex/notifdex" rel="noopener">GitHub</a>

@@ -100,13 +100,14 @@ public enum PersonChannels {
             let pairedHandles: [PersonChannelHandle] = channelIdentities.map { identity in
                 let trimmedIdentifier = identity.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let exact = channelRules.first(where: {
-                    $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedIdentifier
+                    $0.matchMode == .exact
+                        && $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedIdentifier
                 }) {
                     pairedRuleIDs.insert(exact.id)
                     return PersonChannelHandle(identity: identity, matchedRule: exact, hasExactRule: true)
                 }
                 if let normalized = channelRules.first(where: { rule in
-                    ContactSuggestions.matchesHandle(
+                    rule.matchMode == .exact && ContactSuggestions.matchesHandle(
                         title: rule.title.trimmingCharacters(in: .whitespacesAndNewlines),
                         alertPlatform: platform,
                         identity: identity
@@ -122,13 +123,14 @@ public enum PersonChannels {
                 .filter { !pairedRuleIDs.contains($0.id) }
                 .map { rule in
                     let trimmedTitle = rule.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let canSave = !trimmedTitle.isEmpty
+                    let canSave = rule.matchMode == .exact
+                        && !trimmedTitle.isEmpty
                         && !ContactSuggestions.hasMatchingHandle(trimmedTitle, app: rule.app, in: identities)
                     return PersonChannelRule(
                         rule: rule,
                         canSaveAsHandle: canSave,
                         suggestedPlatform: ContactSuggestions.defaultPlatform(for: rule.app),
-                        looksLikeIdentifier: ContactSuggestions.looksLikeIdentifier(trimmedTitle)
+                        looksLikeIdentifier: rule.matchMode == .exact && ContactSuggestions.looksLikeIdentifier(trimmedTitle)
                     )
                 }
 
@@ -163,7 +165,8 @@ public enum PersonChannels {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else { return false }
         return matchRules.contains { rule in
-            ContactSuggestions.defaultPlatform(for: rule.app).caseInsensitiveCompare(normalizedApp) == .orderedSame
+            rule.matchMode == .exact
+                && ContactSuggestions.defaultPlatform(for: rule.app).caseInsensitiveCompare(normalizedApp) == .orderedSame
                 && rule.title.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedTitle
         }
     }

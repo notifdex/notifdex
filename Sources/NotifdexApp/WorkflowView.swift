@@ -116,6 +116,10 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                                     appModel.reopenOnboarding()
                                     model.mode = .inbox
                                 })
+                            } else if model.mode == .agents {
+                                AgentsWorkspaceView(appModel: appModel, worker: worker, onOpenHidden: {
+                                    model.mode = .hidden
+                                })
                             } else if model.mode == .people {
                                 if compact {
                                     compactContent
@@ -308,6 +312,9 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         .onChange(of: appModel.inspectorToggleRequestID) { _, _ in
             model.toggleInspector()
         }
+        .onChange(of: appModel.pendingAgentsWorkspaceRequestID) { _, _ in
+            model.mode = .agents
+        }
         .onChange(of: appModel.toggleReadRequestID) { _, _ in
             model.toggleSelectedReadState()
         }
@@ -450,7 +457,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         let tokens = themeTokens
         return VStack(alignment: .leading, spacing: 2) {
             ForEach(WorkflowMode.allCases) { mode in
-                if mode == .flagged {
+                if mode == .flagged || mode == .agents {
                     Spacer().frame(height: 14)
                 }
                 sidebarNavButton(mode, tokens: tokens)

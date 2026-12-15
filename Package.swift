@@ -28,8 +28,10 @@ let package = Package(
                       "Sources/NotifdexCLI", "Sources/NotifdexMCP", "Sources/NotifdexCapture", "Sources/NotifdexApp",
                       "Tests", "contract-tests", "dist", "infra", "integrations", "ios", "spec", "tools", "docs", "website"],
             sources: [
+                "Sources/NotifdexCore/AgentEgressFilter.swift",
                 "Sources/NotifdexCore/AgentMCPProtocol.swift",
                 "Sources/NotifdexCore/AgentReadService.swift",
+                "Sources/NotifdexCore/MCPAuditStore.swift",
                 "Sources/NotifdexCore/AppearancePreferences.swift",
                 "Sources/NotifdexCore/AppSettings.swift",
                 "Sources/NotifdexCore/CaptureStore.swift",

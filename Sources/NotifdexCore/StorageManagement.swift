@@ -59,6 +59,72 @@ public enum StorageCleanupPeriod: String, CaseIterable, Identifiable, Codable, S
     }
 }
 
+public struct StorageProtectionOptions: Equatable, Codable, Sendable {
+    public var keepFlagged: Bool
+    public var keepSaved: Bool
+    public var keepOpenFollowUps: Bool
+    public var keepLinkedToPeople: Bool
+
+    public init(
+        keepFlagged: Bool = true,
+        keepSaved: Bool = true,
+        keepOpenFollowUps: Bool = true,
+        keepLinkedToPeople: Bool = true
+    ) {
+        self.keepFlagged = keepFlagged
+        self.keepSaved = keepSaved
+        self.keepOpenFollowUps = keepOpenFollowUps
+        self.keepLinkedToPeople = keepLinkedToPeople
+    }
+
+    public static let all = StorageProtectionOptions()
+    public static let none = StorageProtectionOptions(
+        keepFlagged: false,
+        keepSaved: false,
+        keepOpenFollowUps: false,
+        keepLinkedToPeople: false
+    )
+
+    public var enabledCount: Int {
+        [keepFlagged, keepSaved, keepOpenFollowUps, keepLinkedToPeople].filter { $0 }.count
+    }
+
+    public var isAllEnabled: Bool {
+        enabledCount == 4
+    }
+
+    public var isNoneEnabled: Bool {
+        enabledCount == 0
+    }
+
+    public var summaryLabel: String {
+        switch enabledCount {
+        case 4: return "All 4"
+        case 0: return "None"
+        default: return "\(enabledCount) of 4"
+        }
+    }
+
+    public var shortDescription: String {
+        if isAllEnabled {
+            return "flagged, saved, open follow-up, and person-linked alerts"
+        }
+        if isNoneEnabled {
+            return "no protected alerts"
+        }
+        var parts: [String] = []
+        if keepFlagged { parts.append("flagged") }
+        if keepSaved { parts.append("saved") }
+        if keepOpenFollowUps { parts.append("open follow-up") }
+        if keepLinkedToPeople { parts.append("person-linked") }
+        if parts.count == 1 {
+            return "\(parts[0]) alerts"
+        }
+        let head = parts.dropLast().joined(separator: ", ")
+        return "\(head), and \(parts.last!) alerts"
+    }
+}
+
 public struct StorageUsageReport: Equatable, Sendable {
     public let totalBytes: Int64
     public let databaseFileBytes: Int64
@@ -107,6 +173,7 @@ public struct StorageUsageReport: Equatable, Sendable {
 
 public struct StorageCleanupPreview: Equatable, Sendable {
     public let period: StorageCleanupPeriod
+    public let protection: StorageProtectionOptions
     public let cutoffTimestamp: Double?
     public let removableObservationCount: Int
     public let preservedObservationCount: Int
@@ -115,6 +182,30 @@ public struct StorageCleanupPreview: Equatable, Sendable {
     public let preservedNotesCount: Int
     public let preservedWorkspacesCount: Int
     public let preservedHideRulesCount: Int
+
+    public init(
+        period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions = .all,
+        cutoffTimestamp: Double?,
+        removableObservationCount: Int,
+        preservedObservationCount: Int,
+        estimatedReclaimableBytes: Int64,
+        preservedPeopleCount: Int,
+        preservedNotesCount: Int,
+        preservedWorkspacesCount: Int,
+        preservedHideRulesCount: Int
+    ) {
+        self.period = period
+        self.protection = protection
+        self.cutoffTimestamp = cutoffTimestamp
+        self.removableObservationCount = removableObservationCount
+        self.preservedObservationCount = preservedObservationCount
+        self.estimatedReclaimableBytes = estimatedReclaimableBytes
+        self.preservedPeopleCount = preservedPeopleCount
+        self.preservedNotesCount = preservedNotesCount
+        self.preservedWorkspacesCount = preservedWorkspacesCount
+        self.preservedHideRulesCount = preservedHideRulesCount
+    }
 
     public var formattedEstimatedReclaim: String {
         StorageUsageReport.formatBytes(estimatedReclaimableBytes)
@@ -279,12 +370,58 @@ public struct WALCheckpointStatus: Equatable, Sendable {
 }
 
 public extension CaptureStore {
-    /// SQL predicate identifying user-curated or cross-referenced observations preserved by age-based cleanup.
-    private static let protectedObservationClause = """
-        (EXISTS (SELECT 1 FROM flagged_observations f WHERE f.observation_id = o.id)
-         OR EXISTS (SELECT 1 FROM observation_work w WHERE w.observation_id = o.id AND (w.saved = 1 OR (w.due_at IS NOT NULL AND w.done = 0)))
-         OR EXISTS (SELECT 1 FROM person_observations po WHERE po.observation_id = o.id))
-        """
+    /// SQL predicate identifying user-curated or cross-referenced observations preserved by cleanup.
+    /// When `keepLinkedToPeople` is enabled, protects both manually linked observations (`person_observations`)
+    /// and observations auto-matched via active, non-conflicting, non-excluded `person_match_rules`.
+    internal func protectedObservationClause(for options: StorageProtectionOptions = .all) -> String {
+        var clauses: [String] = []
+        if options.keepFlagged {
+            clauses.append("EXISTS (SELECT 1 FROM flagged_observations f WHERE f.observation_id = o.id)")
+        }
+        if options.keepSaved && options.keepOpenFollowUps {
+            clauses.append("EXISTS (SELECT 1 FROM observation_work w WHERE w.observation_id = o.id AND (w.saved = 1 OR (w.due_at IS NOT NULL AND w.done = 0)))")
+        } else if options.keepSaved {
+            clauses.append("EXISTS (SELECT 1 FROM observation_work w WHERE w.observation_id = o.id AND w.saved = 1)")
+        } else if options.keepOpenFollowUps {
+            clauses.append("EXISTS (SELECT 1 FROM observation_work w WHERE w.observation_id = o.id AND w.due_at IS NOT NULL AND w.done = 0)")
+        }
+        if options.keepLinkedToPeople {
+            clauses.append("EXISTS (SELECT 1 FROM person_observations po WHERE po.observation_id = o.id)")
+            let app = Self.appCategoryFor("o")
+            if hasMatchModeColumn {
+                let exactWhere = """
+                    m1.app = \(app) AND m1.match_mode = 'exact' AND o.title = m1.title
+                    AND o.id > m1.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m1", hasMatchMode: true)))
+                    """
+                let subWhere = """
+                    m2.app = \(app) AND m2.match_mode <> 'exact' AND \(Self.substringMatchSQL(obsAlias: "o", ruleAlias: "m2"))
+                    AND o.id > m2.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m2", hasMatchMode: true)))
+                    """
+                clauses.append("""
+                    (NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
+                     AND (
+                         (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 1
+                         OR (
+                             (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 0
+                             AND (SELECT count(DISTINCT m2.person_id) FROM person_match_rules m2 WHERE \(subWhere)) = 1
+                         )
+                     ))
+                    """)
+            } else {
+                clauses.append("""
+                    (NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
+                     AND EXISTS (
+                         SELECT 1 FROM person_match_rules m
+                         WHERE m.app = \(app) AND m.title = o.title
+                           AND o.id > m.after_observation_id
+                           AND NOT (\(Self.matchConflictSQL(ruleAlias: "m", hasMatchMode: false)))
+                     ))
+                    """)
+            }
+        }
+        guard !clauses.isEmpty else { return "(0)" }
+        return "(\(clauses.joined(separator: "\n OR ")))"
+    }
 
     private static func fileSize(at url: URL) -> Int64 {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -342,7 +479,8 @@ public extension CaptureStore {
         let freelistBytes = max(0, pageSize * freelistCount)
 
         let obsCount = try scalar("SELECT count(*) FROM observations")
-        let protectedCount = try scalar("SELECT count(*) FROM observations o WHERE \(Self.protectedObservationClause)")
+        let protectedClause = protectedObservationClause(for: .all)
+        let protectedCount = try scalar("SELECT count(*) FROM observations o WHERE \(protectedClause)")
         let oldest = try scalarOptionalDouble("SELECT min(captured_at) FROM observations")
         let newest = try scalarOptionalDouble("SELECT max(captured_at) FROM observations")
 
@@ -409,6 +547,7 @@ public extension CaptureStore {
     /// Estimates how many observations will be removed vs. preserved and how much disk space can be reclaimed.
     func previewStorageCleanup(
         period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions = .all,
         databaseURL: URL,
         auxiliaryDatabaseURLs: [URL] = [],
         mediaFileURLs: [URL] = [],
@@ -421,6 +560,7 @@ public extension CaptureStore {
             at: now
         )
         let cutoff = period.cutoffTimestamp(now: now)
+        let protectedClause = protectedObservationClause(for: protection)
 
         let removableCount: Int
         let preservedCount: Int
@@ -429,11 +569,11 @@ public extension CaptureStore {
         if let cutoff {
             removableCount = Int(try scalarInt64("""
                 SELECT count(*) FROM observations o
-                WHERE o.captured_at < ? AND NOT \(Self.protectedObservationClause)
+                WHERE o.captured_at < ? AND NOT \(protectedClause)
                 """, numbers: [cutoff]))
             preservedCount = Int(try scalarInt64("""
                 SELECT count(*) FROM observations o
-                WHERE o.captured_at < ? AND \(Self.protectedObservationClause)
+                WHERE o.captured_at < ? AND \(protectedClause)
                 """, numbers: [cutoff]))
             removableLogicalBytes = try scalarInt64("""
                 SELECT coalesce(SUM(
@@ -448,7 +588,7 @@ public extension CaptureStore {
                     + length(CAST(accessibility_description AS BLOB))
                     + 96
                 ), 0) FROM observations o
-                WHERE o.captured_at < ? AND NOT \(Self.protectedObservationClause)
+                WHERE o.captured_at < ? AND NOT \(protectedClause)
                 """, numbers: [cutoff])
         } else {
             removableCount = report.observationCount
@@ -494,6 +634,7 @@ public extension CaptureStore {
 
         return StorageCleanupPreview(
             period: period,
+            protection: period.isClearAll ? .none : protection,
             cutoffTimestamp: cutoff,
             removableObservationCount: removableCount,
             preservedObservationCount: preservedCount,
@@ -506,11 +647,12 @@ public extension CaptureStore {
     }
 
     /// Safely removes eligible notification history in an atomic FK-safe transaction while preserving
-    /// people, notes, workspaces, hide rules, and (for age-based retention) saved/flagged/follow-up/linked alerts.
+    /// people, notes, workspaces, hide rules, and (for age-based retention) the selected protected alerts.
     /// Runs WAL checkpoint + VACUUM + PRAGMA quick_check afterwards to reclaim disk space safely.
     @discardableResult
     func performStorageCleanup(
         period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions = .all,
         databaseURL: URL,
         auxiliaryDatabaseURLs: [URL] = [],
         mediaFileURLs: [URL] = [],
@@ -523,6 +665,7 @@ public extension CaptureStore {
             at: now
         )
         let cutoff = period.cutoffTimestamp(now: now)
+        let protectedClause = protectedObservationClause(for: protection)
 
         let (removedCount, preservedCount): (Int, Int) = try transaction {
             try execute("CREATE TEMP TABLE IF NOT EXISTS _notifdex_cleanup_targets (id INTEGER PRIMARY KEY)")
@@ -533,11 +676,11 @@ public extension CaptureStore {
                 try execute("""
                     INSERT INTO _notifdex_cleanup_targets (id)
                     SELECT o.id FROM observations o
-                    WHERE o.captured_at < ? AND NOT \(Self.protectedObservationClause)
+                    WHERE o.captured_at < ? AND NOT \(protectedClause)
                     """, numbers: [cutoff])
                 preserved = Int(try scalarInt64("""
                     SELECT count(*) FROM observations o
-                    WHERE o.captured_at < ? AND \(Self.protectedObservationClause)
+                    WHERE o.captured_at < ? AND \(protectedClause)
                     """, numbers: [cutoff]))
             } else {
                 try execute("INSERT INTO _notifdex_cleanup_targets (id) SELECT id FROM observations")
@@ -590,10 +733,11 @@ public extension CaptureStore {
             WHERE due_at IS NOT NULL AND done = 0
             """)
 
+        let protectedClause = protectedObservationClause(for: .all)
         let appRows = try readRows("""
             SELECT coalesce(nullif(trim(o.app_label), ''), 'Unknown app') AS label,
                    count(*) AS total_count,
-                   SUM(CASE WHEN \(Self.protectedObservationClause) THEN 1 ELSE 0 END) AS protected_count
+                   SUM(CASE WHEN \(protectedClause) THEN 1 ELSE 0 END) AS protected_count
             FROM observations o
             GROUP BY lower(coalesce(nullif(trim(o.app_label), ''), 'Unknown app'))
             ORDER BY total_count DESC, label COLLATE NOCASE ASC
@@ -650,10 +794,11 @@ public extension CaptureStore {
             SELECT count(*) FROM observations o
             WHERE lower(coalesce(trim(o.app_label), '')) IN (\(placeholders))
             """, strings: cleanedLabels) { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
+        let protectedClause = protectedObservationClause(for: .all)
         let protected = try readRows("""
             SELECT count(*) FROM observations o
             WHERE lower(coalesce(trim(o.app_label), '')) IN (\(placeholders))
-              AND \(Self.protectedObservationClause)
+              AND \(protectedClause)
             """, strings: cleanedLabels) { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
         let removable = includeProtected ? total : max(0, total - protected)
 
@@ -715,16 +860,17 @@ public extension CaptureStore {
                     """, strings: cleanedLabels)
                 preserved = 0
             } else {
+                let protectedClause = protectedObservationClause(for: .all)
                 try execute("""
                     INSERT INTO _notifdex_cleanup_targets (id)
                     SELECT o.id FROM observations o
                     WHERE lower(coalesce(trim(o.app_label), '')) IN (\(placeholders))
-                      AND NOT \(Self.protectedObservationClause)
+                      AND NOT \(protectedClause)
                     """, strings: cleanedLabels)
                 preserved = try readRows("""
                     SELECT count(*) FROM observations o
                     WHERE lower(coalesce(trim(o.app_label), '')) IN (\(placeholders))
-                      AND \(Self.protectedObservationClause)
+                      AND \(protectedClause)
                     """, strings: cleanedLabels) { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
             }
 

@@ -55,6 +55,8 @@ final class AppModel: ObservableObject {
     @Published var storageReport: StorageUsageReport?
     @Published var storagePreview: StorageCleanupPreview?
     @Published var selectedCleanupPeriod: StorageCleanupPeriod = .olderThan90Days
+    @Published var cleanupProtectionOptions: StorageProtectionOptions = .all
+    @Published var showingCleanupProtectionOptions = false
     @Published var confirmingStorageCleanup: StorageCleanupPreview?
     @Published var showingStorageBreakdown = false
     @Published var storageBusy = false
@@ -714,9 +716,15 @@ final class AppModel: ObservableObject {
         let dbURL = databaseURL
         let mediaURLs = storageMediaURLs
         let period = selectedCleanupPeriod
+        let protection = cleanupProtectionOptions
         worker.withStore({ store in
             let report = try store.storageUsageReport(databaseURL: dbURL, mediaFileURLs: mediaURLs)
-            let preview = try store.previewStorageCleanup(period: period, databaseURL: dbURL, mediaFileURLs: mediaURLs)
+            let preview = try store.previewStorageCleanup(
+                period: period,
+                protection: protection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
             return (report, preview)
         }, completion: { [weak self] result in
             guard let self else { return }
@@ -731,16 +739,25 @@ final class AppModel: ObservableObject {
         })
     }
 
-    func refreshStoragePreview(for period: StorageCleanupPeriod) {
+    func refreshStoragePreview(
+        for period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions? = nil
+    ) {
         let dbURL = databaseURL
         let mediaURLs = storageMediaURLs
+        let activeProtection = protection ?? cleanupProtectionOptions
         worker.withStore({ store in
-            try store.previewStorageCleanup(period: period, databaseURL: dbURL, mediaFileURLs: mediaURLs)
+            try store.previewStorageCleanup(
+                period: period,
+                protection: activeProtection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
         }, completion: { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let preview):
-                if self.selectedCleanupPeriod == period {
+                if self.selectedCleanupPeriod == period && self.cleanupProtectionOptions == activeProtection {
                     self.storagePreview = preview
                 }
             case .failure(let error):
@@ -755,8 +772,14 @@ final class AppModel: ObservableObject {
         storageError = nil
         let dbURL = databaseURL
         let mediaURLs = storageMediaURLs
+        let protection = period.isClearAll ? .none : cleanupProtectionOptions
         worker.withStore({ store in
-            try store.previewStorageCleanup(period: period, databaseURL: dbURL, mediaFileURLs: mediaURLs)
+            try store.previewStorageCleanup(
+                period: period,
+                protection: protection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
         }, completion: { [weak self] result in
             guard let self else { return }
             self.storageBusy = false
@@ -769,7 +792,7 @@ final class AppModel: ObservableObject {
         })
     }
 
-    func executeStorageCleanup(_ period: StorageCleanupPeriod) {
+    func executeStorageCleanup(_ period: StorageCleanupPeriod, protection: StorageProtectionOptions? = nil) {
         guard !storageBusy else { return }
         storageBusy = true
         storageError = nil
@@ -777,10 +800,22 @@ final class AppModel: ObservableObject {
         let dbURL = databaseURL
         let mediaURLs = storageMediaURLs
         let activePeriod = selectedCleanupPeriod
+        let effectiveProtection = period.isClearAll ? .none : (protection ?? cleanupProtectionOptions)
+        let activeProtection = cleanupProtectionOptions
         worker.withStore({ store in
-            let outcome = try store.performStorageCleanup(period: period, databaseURL: dbURL, mediaFileURLs: mediaURLs)
+            let outcome = try store.performStorageCleanup(
+                period: period,
+                protection: effectiveProtection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
             let report = try store.storageUsageReport(databaseURL: dbURL, mediaFileURLs: mediaURLs)
-            let preview = try store.previewStorageCleanup(period: activePeriod, databaseURL: dbURL, mediaFileURLs: mediaURLs)
+            let preview = try store.previewStorageCleanup(
+                period: activePeriod,
+                protection: activeProtection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
             return (outcome, report, preview)
         }, completion: { [weak self] result in
             guard let self else { return }
@@ -807,10 +842,16 @@ final class AppModel: ObservableObject {
         let dbURL = databaseURL
         let mediaURLs = storageMediaURLs
         let activePeriod = selectedCleanupPeriod
+        let activeProtection = cleanupProtectionOptions
         worker.withStore({ store in
             let outcome = try store.compactDatabase(databaseURL: dbURL, mediaFileURLs: mediaURLs)
             let report = try store.storageUsageReport(databaseURL: dbURL, mediaFileURLs: mediaURLs)
-            let preview = try store.previewStorageCleanup(period: activePeriod, databaseURL: dbURL, mediaFileURLs: mediaURLs)
+            let preview = try store.previewStorageCleanup(
+                period: activePeriod,
+                protection: activeProtection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
             return (outcome, report, preview)
         }, completion: { [weak self] result in
             guard let self else { return }

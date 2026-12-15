@@ -153,6 +153,7 @@ final class AppViewModel: ObservableObject {
     @Published var storagePreview: StorageCleanupPreview? = nil
     @Published var selectiveCounts: SelectiveCleanupCounts? = nil
     @Published var selectedCleanupPeriod: StorageCleanupPeriod = .olderThan90Days
+    @Published var cleanupProtectionOptions: StorageProtectionOptions = .all
     @Published var storageBusy: Bool = false
     @Published var storageResultMessage: String? = nil
 
@@ -593,10 +594,11 @@ final class AppViewModel: ObservableObject {
         storageBusy = true
         let service = self.service
         let period = self.selectedCleanupPeriod
+        let protection = self.cleanupProtectionOptions
         Task.detached(priority: .utility) {
             do {
                 let report = try service.storageUsageReport()
-                let preview = try service.previewStorageCleanup(period: period)
+                let preview = try service.previewStorageCleanup(period: period, protection: protection)
                 let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     self?.storageReport = report
@@ -613,13 +615,19 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func refreshStoragePreview(for period: StorageCleanupPeriod) {
+    func refreshStoragePreview(
+        for period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions? = nil
+    ) {
         let service = self.service
+        let activeProtection = protection ?? self.cleanupProtectionOptions
         Task.detached(priority: .utility) {
             do {
-                let preview = try service.previewStorageCleanup(period: period)
+                let preview = try service.previewStorageCleanup(period: period, protection: activeProtection)
                 await MainActor.run { [weak self] in
-                    guard let self, self.selectedCleanupPeriod == period else { return }
+                    guard let self,
+                          self.selectedCleanupPeriod == period,
+                          self.cleanupProtectionOptions == activeProtection else { return }
                     self.storagePreview = preview
                 }
             } catch {
@@ -650,17 +658,19 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func executeStorageCleanup(_ period: StorageCleanupPeriod) {
+    func executeStorageCleanup(_ period: StorageCleanupPeriod, protection: StorageProtectionOptions? = nil) {
         guard !storageBusy else { return }
         storageBusy = true
         storageResultMessage = nil
         let service = self.service
         let activePeriod = self.selectedCleanupPeriod
+        let effectiveProtection = period.isClearAll ? .none : (protection ?? self.cleanupProtectionOptions)
+        let activeProtection = self.cleanupProtectionOptions
         Task.detached(priority: .utility) {
             do {
-                let outcome = try service.performStorageCleanup(period: period)
+                let outcome = try service.performStorageCleanup(period: period, protection: effectiveProtection)
                 let report = try service.storageUsageReport()
-                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let preview = try service.previewStorageCleanup(period: activePeriod, protection: activeProtection)
                 let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     guard let self else { return }
@@ -725,12 +735,13 @@ final class AppViewModel: ObservableObject {
         storageResultMessage = nil
         let service = self.service
         let activePeriod = self.selectedCleanupPeriod
+        let activeProtection = self.cleanupProtectionOptions
         let labels = appLabels.isEmpty ? [appLabel] : appLabels
         Task.detached(priority: .utility) {
             do {
                 let outcome = try service.clearAppHistory(appLabels: labels, includeProtected: includeProtected)
                 let report = try service.storageUsageReport()
-                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let preview = try service.previewStorageCleanup(period: activePeriod, protection: activeProtection)
                 let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     guard let self else { return }
@@ -766,11 +777,12 @@ final class AppViewModel: ObservableObject {
         storageResultMessage = nil
         let service = self.service
         let activePeriod = self.selectedCleanupPeriod
+        let activeProtection = self.cleanupProtectionOptions
         Task.detached(priority: .utility) {
             do {
                 let outcome = try service.clearSampleNotifications()
                 let report = try service.storageUsageReport()
-                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let preview = try service.previewStorageCleanup(period: activePeriod, protection: activeProtection)
                 let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     guard let self else { return }
@@ -798,11 +810,12 @@ final class AppViewModel: ObservableObject {
         storageResultMessage = nil
         let service = self.service
         let activePeriod = self.selectedCleanupPeriod
+        let activeProtection = self.cleanupProtectionOptions
         Task.detached(priority: .utility) {
             do {
                 let outcome = try service.clearUserData(category: category)
                 let report = try service.storageUsageReport()
-                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let preview = try service.previewStorageCleanup(period: activePeriod, protection: activeProtection)
                 let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     guard let self else { return }
@@ -830,11 +843,12 @@ final class AppViewModel: ObservableObject {
         storageBusy = true
         let service = self.service
         let activePeriod = self.selectedCleanupPeriod
+        let activeProtection = self.cleanupProtectionOptions
         Task.detached(priority: .utility) {
             do {
                 let outcome = try service.compactDatabase()
                 let report = try service.storageUsageReport()
-                let preview = try service.previewStorageCleanup(period: activePeriod)
+                let preview = try service.previewStorageCleanup(period: activePeriod, protection: activeProtection)
                 let counts = try service.selectiveCleanupCounts()
                 await MainActor.run { [weak self] in
                     guard let self else { return }

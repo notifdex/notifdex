@@ -84,7 +84,7 @@ public final class CaptureStore {
     private var transactionDepth: Int = 0
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     public let isReadOnly: Bool
-    private var hasMatchModeColumn: Bool = false
+    internal var hasMatchModeColumn: Bool = false
 
     /// Opens an existing Notifdex database strictly read-only for external headless readers
     /// (e.g., CLI or MCP servers). Never creates files, modifies journal mode, or runs migrations.
@@ -641,7 +641,7 @@ public extension CaptureStore {
         "replace(replace(replace(\(column), '\\', '\\\\'), '%', '\\%'), '_', '\\_')"
     }
 
-    private static func substringMatchSQL(obsAlias: String, ruleAlias: String) -> String {
+    internal static func substringMatchSQL(obsAlias: String, ruleAlias: String) -> String {
         let escaped = escapedLikeColumn("\(ruleAlias).title")
         return """
             (
@@ -661,7 +661,7 @@ public extension CaptureStore {
         """
     }
 
-    private static func matchConflictSQL(ruleAlias: String = "m", hasMatchMode: Bool = true) -> String {
+    internal static func matchConflictSQL(ruleAlias: String = "m", hasMatchMode: Bool = true) -> String {
         let titleCondition = hasMatchMode
             ? ruleMatchSQL(obsAlias: "oc", ruleAlias: ruleAlias)
             : "oc.title = \(ruleAlias).title"

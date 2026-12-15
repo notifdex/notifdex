@@ -142,6 +142,48 @@ struct StorageManagementView: View {
                         .fixedSize()
                     }
 
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { model.showingCleanupProtectionOptions },
+                        set: { model.showingCleanupProtectionOptions = $0 }
+                    )) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 16) {
+                                Toggle("Flagged", isOn: protectionBinding(\.keepFlagged))
+                                Toggle("Saved", isOn: protectionBinding(\.keepSaved))
+                                Toggle("Open follow-ups", isOn: protectionBinding(\.keepOpenFollowUps))
+                            }
+                            .toggleStyle(.checkbox)
+
+                            HStack(spacing: 12) {
+                                Toggle("Linked to People (manual & auto-matched)", isOn: protectionBinding(\.keepLinkedToPeople))
+                                    .toggleStyle(.checkbox)
+                                Spacer(minLength: 8)
+                                Button(model.cleanupProtectionOptions.isAllEnabled ? "Uncheck all" : "Keep all 4") {
+                                    model.cleanupProtectionOptions = model.cleanupProtectionOptions.isAllEnabled ? .none : .all
+                                    model.refreshStoragePreview(for: model.selectedCleanupPeriod)
+                                }
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .disabled(model.storageBusy)
+                            }
+
+                            Text("Uncheck any category to allow removing those older alerts during age-based cleanup.")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.top, 6)
+                        .disabled(model.storageBusy)
+                    } label: {
+                        HStack {
+                            Text("Keep protected alerts")
+                                .font(.callout)
+                            Spacer()
+                            Text(model.cleanupProtectionOptions.summaryLabel)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     if let preview = model.storagePreview {
                         Text(previewSummaryText(preview))
                             .font(.caption)
@@ -200,6 +242,11 @@ struct StorageManagementView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if preview.protection.isNoneEnabled {
+                Text("This permanently deletes all \(preview.removableObservationCount.formatted()) notifications \(preview.period.title.lowercased()), including any flagged, saved, follow-up, or person-linked alerts, and compacts the local database.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("This permanently deletes \(preview.removableObservationCount.formatted()) older notifications and compacts the local database.")
                     .font(.callout)
@@ -210,7 +257,7 @@ struct StorageManagementView: View {
             VStack(alignment: .leading, spacing: 6) {
                 LabeledContent("Notifications to remove", value: preview.removableObservationCount.formatted())
                 if !preview.period.isClearAll && preview.preservedObservationCount > 0 {
-                    LabeledContent("Protected alerts kept", value: "\(preview.preservedObservationCount.formatted()) (saved, flagged, follow-up, or linked)")
+                    LabeledContent("Protected alerts kept", value: "\(preview.preservedObservationCount.formatted()) (\(preview.protection.shortDescription))")
                 }
                 LabeledContent("Estimated space reclaimed", value: preview.formattedEstimatedReclaim)
                 LabeledContent("User data preserved", value: preservedUserDataText(preview))
@@ -231,8 +278,9 @@ struct StorageManagementView: View {
                 Spacer()
                 Button(preview.period.isClearAll ? "Clear All History" : "Delete & Reclaim Space", role: .destructive) {
                     let period = preview.period
+                    let protection = preview.protection
                     model.confirmingStorageCleanup = nil
-                    model.executeStorageCleanup(period)
+                    model.executeStorageCleanup(period, protection: protection)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
@@ -250,10 +298,20 @@ struct StorageManagementView: View {
         return start == end ? start : "\(start) – \(end)"
     }
 
+    private func protectionBinding(_ keyPath: WritableKeyPath<StorageProtectionOptions, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { model.cleanupProtectionOptions[keyPath: keyPath] },
+            set: { newValue in
+                model.cleanupProtectionOptions[keyPath: keyPath] = newValue
+                model.refreshStoragePreview(for: model.selectedCleanupPeriod)
+            }
+        )
+    }
+
     private func previewSummaryText(_ preview: StorageCleanupPreview) -> String {
         if preview.removableObservationCount == 0 {
             if preview.preservedObservationCount > 0 {
-                return "No disposable alerts \(preview.period.title.lowercased()). \(preview.preservedObservationCount) older protected alert(s) are preserved."
+                return "No disposable alerts \(preview.period.title.lowercased()). \(preview.preservedObservationCount) older alert(s) kept (\(preview.protection.shortDescription))."
             }
             return "No notifications found \(preview.period.title.lowercased())."
         }
@@ -262,7 +320,9 @@ struct StorageManagementView: View {
             "estimated ~\(preview.formattedEstimatedReclaim) reclaimed"
         ]
         if preview.preservedObservationCount > 0 {
-            parts.append("\(preview.preservedObservationCount.formatted()) saved/flagged/follow-up/linked alert(s) kept")
+            parts.append("\(preview.preservedObservationCount.formatted()) protected alert(s) kept")
+        } else if !preview.period.isClearAll && preview.protection.isNoneEnabled {
+            parts.append("no protected categories kept")
         }
         return parts.joined(separator: " · ") + "."
     }

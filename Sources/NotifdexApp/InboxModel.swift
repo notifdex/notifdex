@@ -56,10 +56,11 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
     case flagged = "Flagged"
     case saved = "Saved"
     case hidden = "Hidden"
+    case agents = "Agents"
 
     var id: String { rawValue }
     var hasTriageControls: Bool { self == .inbox || self == .flagged }
-    var isLibrary: Bool { self == .notes || self == .docs }
+    var isLibrary: Bool { self == .notes || self == .docs || self == .agents }
 
     var symbol: String {
         switch self {
@@ -71,6 +72,7 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
         case .flagged: "flag"
         case .saved: "bookmark"
         case .hidden: "eye.slash"
+        case .agents: "terminal"
         }
     }
 }
@@ -278,7 +280,7 @@ final class WorkflowModel: ObservableObject {
         switch mode {
         case .inbox, .flagged, .saved, .today: true
         case .people: person != nil && peopleDisplayMode == .list
-        case .hidden, .notes, .docs: false
+        case .hidden, .notes, .docs, .agents: false
         }
     }
 
@@ -317,7 +319,7 @@ final class WorkflowModel: ObservableObject {
                 app: personName,
                 search: ""
             )
-        case .hidden, .notes, .docs:
+        case .hidden, .notes, .docs, .agents:
             return ""
         }
     }
@@ -328,7 +330,7 @@ final class WorkflowModel: ObservableObject {
         case .hidden: return .hidden(app: app)
         case .people: return .person(person ?? "")
         case .today: return .followUps
-        case .notes, .docs: return .person("")
+        case .notes, .docs, .agents: return .person("")
         }
     }
 
@@ -925,7 +927,7 @@ final class WorkflowModel: ObservableObject {
             case .saved: return app ?? "Saved"
             case .today: return "Today"
             case .people: return visiblePeople.first(where: { $0.id == person })?.name
-            case .hidden, .notes, .docs: return nil
+            case .hidden, .notes, .docs, .agents: return nil
             }
         }()
         let activeReadFilter = mode.hasTriageControls ? readFilter : .all

@@ -197,7 +197,21 @@ if (failures.length === 0) {
   // iOS 27 walkthrough video embed & poster live on dedicated /ios-setup page (#176, #195)
   assert(!indexHtml.includes('id="ios-walkthrough-video"'), "index.html should keep the homepage lightweight and link to /ios-setup instead of embedding #ios-walkthrough-video");
   assert(indexHtml.includes('id="demo-ios-stage"'), "index.html missing #demo-ios-stage interactive iPhone preview");
+  assert(indexHtml.includes('id="demo-ipad-stage"'), "index.html missing #demo-ipad-stage interactive iPad preview");
+  assert(indexHtml.includes('id="demo-watch-stage"'), "index.html missing #demo-watch-stage interactive Apple Watch preview");
   assert(indexHtml.includes('data-preview-platform="ios"'), "index.html missing iPhone preview switcher button");
+  assert(indexHtml.includes('data-preview-platform="ipad"'), "index.html missing iPad preview switcher button");
+  assert(indexHtml.includes('data-preview-platform="watchos"'), "index.html missing Apple Watch preview switcher button");
+  assert(indexHtml.includes('id="mac-menubar-popover"'), "index.html missing #mac-menubar-popover Hybrid Menu Bar preview");
+  assert(indexHtml.includes('data-app-view="agents"'), "index.html missing Agents sidebar tab in Mac preview");
+  assert(indexHtml.includes('id="watch-complications-strip"'), "index.html missing #watch-complications-strip stacked Watch complications");
+  assert(indexHtml.includes('id="watch-wrist-down-toggle"'), "index.html missing #watch-wrist-down-toggle privacySensitive demo");
+  assert(indexHtml.includes("Includes Apple Watch app &amp; complications"), "index.html #install iOS card missing Apple Watch companion callout");
+  assert(indexHtml.includes("watchOS (Companion)"), "index.html #how-it-works-diagram missing watchOS companion node");
+  assert(iosSetupHtml.includes('id="watchos-setup"'), "ios-setup.html missing #watchos-setup optional Apple Watch section");
+  assert(faqHtml.includes("Apple Watch companion app"), "faq.html missing Apple Watch companion FAQ entry");
+  assert(updatesHtml.includes("platform-watchos"), "updates.html missing watchOS platform pill");
+  assert(appJs.includes("function syncAllDevices("), "app.js missing shared cross-device syncAllDevices() controller");
   assert(iosSetupHtml.includes('id="ios-walkthrough-video"'), "ios-setup.html missing #ios-walkthrough-video element");
   assert(iosSetupHtml.includes('src="/ios-setup-walkthrough.mp4"'), "ios-setup.html missing /ios-setup-walkthrough.mp4 source");
   assert(iosSetupHtml.includes('poster="/ios-setup-poster.jpg"'), "ios-setup.html missing /ios-setup-poster.jpg poster");

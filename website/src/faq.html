@@ -228,6 +228,24 @@
     </section>
 
     <section class="faq-item">
+      <h2>How does the Apple Watch companion app work?</h2>
+      <p>
+        Notifdex for Apple Watch (<code>NotifdexWatch</code>) is bundled inside the iPhone app and
+        installs automatically through the iPhone <strong>Watch</strong> app—there is no separate
+        App Store listing. Because watchOS does not expose incoming third-party notification banners
+        to apps, Apple Watch does not capture alerts independently; instead, it syncs your Inbox,
+        12-hour Pulse, Today follow-ups, Flagged, Saved, and People privately over your own Apple
+        iCloud Private Database (<code>iCloud.com.notifdex.shared</code>) from your iPhone or Mac.
+      </p>
+      <p>
+        You can mark alerts read, flag, or follow up right from your wrist, add
+        <strong>Notifdex Pulse</strong> complications to your watch face, and rely on Always-On
+        Display privacy redaction (<code>.privacySensitive()</code>) when your wrist is down. See
+        the <a href="/ios-setup#watchos-setup">Apple Watch setup steps</a> on the iOS setup page.
+      </p>
+    </section>
+
+    <section class="faq-item">
       <h2>Why does Notifdex ask for Accessibility access (and optional Full Disk Access), and where is my data stored?</h2>
       <p>
         macOS doesn’t offer a public Notification Center history API, so <strong>Accessibility</strong>

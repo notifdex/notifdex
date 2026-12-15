@@ -248,15 +248,47 @@
         </details>
       </div>
 
-      <section class="setup-next-steps" aria-label="Next steps">
-        <div>
-          <h2>Pairing with Notifdex on macOS (optional)</h2>
+      <div class="setup-companions-grid">
+        <section id="watchos-setup" class="setup-companion-card" aria-label="Optional Apple Watch setup">
+          <div class="setup-companion-head">
+            <span class="platform-pill platform-watchos">Optional &middot; watchOS</span>
+            <h2>Apple Watch companion &amp; complications</h2>
+          </div>
           <p>
-            Notifdex on iPhone works completely standalone in local SQLite storage. If you also run
-            Notifdex on your Mac, turn on <strong>iCloud Sync</strong> in
+            <code>NotifdexWatch</code> is bundled inside the iOS app—no separate App Store download.
+            It syncs from your iPhone or Mac over Private iCloud for wrist Pulse and quick triage.
+          </p>
+          <ol class="watch-step-list">
+            <li>
+              <span class="watch-step-badge" aria-hidden="true">1</span>
+              <span><strong>Install Notifdex on iPhone</strong> from the App Store above.</span>
+            </li>
+            <li>
+              <span class="watch-step-badge" aria-hidden="true">2</span>
+              <span><strong>Enable iCloud Sync</strong> in <strong>Setup &rarr; Sync &amp; Status</strong> on iPhone (or <strong>Settings &rarr; Sync</strong> on macOS).</span>
+            </li>
+            <li>
+              <span class="watch-step-badge" aria-hidden="true">3</span>
+              <span><strong>Verify in the iPhone Watch app</strong> under <strong>Installed on Apple Watch</strong> (or tap <strong>Install</strong> under Available Apps).</span>
+            </li>
+            <li>
+              <span class="watch-step-badge" aria-hidden="true">4</span>
+              <span><strong>Add a complication</strong> to your watch face—choose <strong>Notifdex Pulse</strong> (circular unread gauge or rectangular 12-hour sparkline).</span>
+            </li>
+          </ol>
+        </section>
+
+        <section class="setup-companion-card" aria-label="Next steps">
+          <div class="setup-companion-head">
+            <span class="platform-pill platform-macos">Optional &middot; macOS</span>
+            <h2>Pair with Notifdex on macOS</h2>
+          </div>
+          <p>
+            Notifdex on iPhone and iPad works completely standalone in local SQLite storage. If you
+            also run Notifdex on your Mac, turn on <strong>iCloud Sync</strong> in
             <strong>Setup &rarr; Sync &amp; Status</strong> on iPhone and
-            <strong>Settings &rarr; Sync</strong> on macOS to sync Inbox triage,
-            flags, follow-ups, People, and Notes through your own Apple iCloud Private Database.
+            <strong>Settings &rarr; Sync</strong> on macOS to sync Inbox triage, flags, follow-ups,
+            People, and Notes through your own Apple iCloud Private Database.
           </p>
           <p class="inline-links">
             <a href="/macos-setup">macOS setup guide</a>
@@ -267,8 +299,8 @@
             &middot;
             <a href="https://github.com/notifdex/notifdex/blob/main/ios/README.md" rel="noopener">Technical iOS docs</a>
           </p>
-        </div>
-      </section>
+        </section>
+      </div>
 
       <p class="mt-32">
         <a class="action-link" href="/">&larr; Back to notifdex.com</a>

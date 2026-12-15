@@ -107,8 +107,47 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="watchos" aria-pressed="false">watchOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 21 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 22 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.5.7" rel="noopener">v0.5.7</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 15, 2026</span>
+      </div>
+      <h2>Customizable storage cleanup protections and Agents blocked-reason inspection</h2>
+      <div class="release-platform-group" data-platform="macos ios">
+        <h3>macOS &amp; iOS</h3>
+        <ul>
+          <li>
+            <strong>Rule-matched People protection during cleanup:</strong> Storage &amp; Cleanup
+            now preserves alerts auto-linked to People via <strong>Remember this match</strong>
+            rules (both exact and substring rules, excluding manually unlinked or conflicting items)
+            alongside manually linked alerts.
+          </li>
+          <li>
+            <strong>Keep Protected Alerts controls:</strong> Added a collapsible
+            <strong>Keep Protected Alerts</strong> section inside age-based cleanup so you can
+            independently toggle <strong>Flagged</strong>, <strong>Saved</strong>,
+            <strong>Open follow-ups</strong>, and <strong>Linked to People</strong>—or turn all
+            four off to prune everything older than the selected cutoff—with live removal and
+            preservation counts before confirming.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            <strong>Agents Blocked view filtering &amp; match highlights:</strong> Filter the
+            <strong>Agents → Blocked</strong> audit list by specific privacy-firewall reason and
+            see the exact matched rule text highlighted inline on blocked notifications.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos">
       <div class="release-meta">

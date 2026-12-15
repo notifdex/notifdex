@@ -1,0 +1,62 @@
+import json
+import plistlib
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class WatchOSCompanionContractTests(unittest.TestCase):
+    def test_package_declares_watchos_platform_and_watch_pulse_snapshot(self):
+        pkg = (ROOT / "Package.swift").read_text(encoding="utf-8")
+        self.assertIn(".watchOS(", pkg)
+        self.assertIn("Sources/NotifdexCore/WatchPulseSnapshot.swift", pkg)
+        self.assertIn("os(watchOS)", pkg)
+
+    def test_cloudkit_and_hybrid_sync_support_watch_peer(self):
+        ck = (ROOT / "Sources" / "NotifdexCore" / "CloudKitSyncTransport.swift").read_text(encoding="utf-8")
+        self.assertIn("os(watchOS)", ck)
+
+        sync = (ROOT / "Sources" / "NotifdexCore" / "HybridSync.swift").read_text(encoding="utf-8")
+        self.assertIn("case watch", sync)
+        self.assertIn('"Apple Watch"', sync)
+
+    def test_watch_app_and_widget_targets_exist_with_entitlements_and_privacy(self):
+        watch_dir = ROOT / "ios" / "NotifdexWatch"
+        widget_dir = ROOT / "ios" / "NotifdexWatchWidgets"
+        self.assertTrue((watch_dir / "NotifdexWatchApp.swift").is_file())
+        self.assertTrue((watch_dir / "WatchAppModel.swift").is_file())
+        self.assertTrue((watch_dir / "WatchPulseViews.swift").is_file())
+        self.assertTrue((widget_dir / "NotifdexWatchWidgets.swift").is_file())
+
+        # Watch entitlements must declare CloudKit shared container + App Group + APNs.
+        watch_ent = plistlib.loads((watch_dir / "NotifdexWatch.entitlements").read_bytes())
+        self.assertIn("iCloud.com.notifdex.shared", watch_ent.get("com.apple.developer.icloud-container-identifiers", []))
+        self.assertIn("CloudKit", watch_ent.get("com.apple.developer.icloud-services", []))
+        self.assertIn("group.com.notifdex.watch", watch_ent.get("com.apple.security.application-groups", []))
+        self.assertIn("aps-environment", watch_ent)
+
+        # Widget extension must share the same App Group.
+        widget_ent = plistlib.loads((widget_dir / "NotifdexWatchWidgets.entitlements").read_bytes())
+        self.assertIn("group.com.notifdex.watch", widget_ent.get("com.apple.security.application-groups", []))
+
+        # PrivacyInfo.xcprivacy present with no tracking.
+        privacy = plistlib.loads((watch_dir / "PrivacyInfo.xcprivacy").read_bytes())
+        self.assertFalse(privacy.get("NSPrivacyTracking", True))
+        self.assertEqual(privacy.get("NSPrivacyCollectedDataTypes"), [])
+
+        # Views must apply .privacySensitive() for wrist-down AOD redaction and avoid random app icon maps.
+        views = (watch_dir / "WatchPulseViews.swift").read_text(encoding="utf-8")
+        self.assertIn(".privacySensitive()", views)
+        self.assertIn("NSUserActivity", views)
+
+        # Xcode project must contain both targets with WATCHOS_DEPLOYMENT_TARGET = 27.0.
+        pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+        self.assertIn("com.notifdex.ios.watchkitapp", pbxproj)
+        self.assertIn("com.notifdex.ios.watchkitapp.widgets", pbxproj)
+        self.assertIn("WATCHOS_DEPLOYMENT_TARGET = 27.0;", pbxproj)
+
+
+if __name__ == "__main__":
+    unittest.main()

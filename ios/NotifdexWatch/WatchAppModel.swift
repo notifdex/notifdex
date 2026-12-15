@@ -1,0 +1,337 @@
+import Foundation
+import NotifdexCore
+import SwiftUI
+import WatchKit
+import WidgetKit
+
+/// Runs all SQLite (`CaptureStore`) and CloudKit (`HybridSyncCoordinator`) work strictly off `@MainActor`
+/// so the watchOS UI renders immediately on launch and never stalls during large initial CloudKit pulls.
+private actor WatchSyncWorker {
+    private var coreStore: CaptureStore?
+    private let transport: CloudKitSyncTransport
+    private let deviceID: String
+    private let watchName: String
+
+    init(transport: CloudKitSyncTransport, deviceID: String, watchName: String) {
+        self.transport = transport
+        self.deviceID = deviceID
+        self.watchName = watchName
+    }
+
+    func openAndLoadSnapshot() throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    func syncAndReload() async throws -> (snapshot: WatchPulseSnapshot, statusMessage: String, syncedAt: Date?) {
+        let store = try ensureStore()
+        if transport.hasCloudKitEntitlement() {
+            try? await transport.ensureDatabaseSubscription()
+            let coordinator = HybridSyncCoordinator(store: store, transport: transport)
+            _ = try await coordinator.syncNow(localDeviceID: deviceID)
+            let snapshot = try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+            return (snapshot, "Synced", Date())
+        } else {
+            let snapshot = try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+            return (snapshot, "Local preview", nil)
+        }
+    }
+
+    func setRead(observationIDs: [Int64], read: Bool) throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        try store.setRead(observationIDs, read: read)
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    func setFlag(observationIDs: [Int64], flagged: Bool) throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        try store.setFlag(observationIDs, flagged: flagged)
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    func setSaved(observationIDs: [Int64], saved: Bool) throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        try store.setSaved(observationIDs, saved: saved)
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    func scheduleFollowUp(observationIDs: [Int64], dueAt: Double) throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        try store.schedule(observationIDs, dueAt: dueAt)
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    func completeFollowUp(observationIDs: [Int64]) throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        try store.complete(observationIDs)
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    func hideAlerts(observationIDs: [Int64]) throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        try store.hideAlerts(observationIDs)
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    func addHideRule(app: String, field: InboxRuleMatch.Field, text: String) throws -> WatchPulseSnapshot {
+        let store = try ensureStore()
+        _ = try store.addHideRule(InboxRuleMatch(app: app, field: field, text: text))
+        return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
+    }
+
+    private func ensureStore() throws -> CaptureStore {
+        if let existing = coreStore {
+            return existing
+        }
+        let dbURL = try Self.databaseURL()
+        let store = try CaptureStore(path: dbURL.path)
+        try store.pairDevice(
+            deviceID: deviceID,
+            displayName: watchName.isEmpty ? "Apple Watch" : watchName,
+            platform: .watch
+        )
+        coreStore = store
+        return store
+    }
+
+    private static func databaseURL() throws -> URL {
+        let fm = FileManager.default
+        let baseDir: URL
+        if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: WatchPulseSnapshot.appGroupIdentifier) {
+            baseDir = groupURL.appendingPathComponent("NotifdexWatch", isDirectory: true)
+        } else {
+            let appSupport = try fm.url(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            baseDir = appSupport.appendingPathComponent("NotifdexWatch", isDirectory: true)
+        }
+        try fm.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        return baseDir.appendingPathComponent("capture.db")
+    }
+}
+
+@MainActor
+final class WatchAppModel: ObservableObject {
+    static let shared = WatchAppModel()
+
+    @Published private(set) var snapshot: WatchPulseSnapshot = WatchPulseSnapshot()
+    @Published private(set) var isSyncing: Bool = false
+    @Published private(set) var lastSyncedAt: Date?
+    @Published private(set) var syncStatusMessage: String = "iCloud Sync"
+    @Published private(set) var syncError: String?
+    @Published private(set) var toastMessage: String?
+
+    /// Optimistic per-alert overrides so buttons flip instantaneously before SQLite/CloudKit finishes.
+    @Published private var optimisticOverrides: [Int64: WatchPulseAlert] = [:]
+
+    private let worker: WatchSyncWorker
+    private var lastWidgetChangeKey: String = ""
+    private var hasBootstrapped = false
+    private var toastTask: Task<Void, Never>?
+
+    private static let deviceIDDefaultsKey = "notifdex_watch_device_id_v1"
+
+    init(transport: CloudKitSyncTransport = CloudKitSyncTransport()) {
+        let resolvedDeviceID: String
+        if let existing = UserDefaults.standard.string(forKey: Self.deviceIDDefaultsKey), !existing.isEmpty {
+            resolvedDeviceID = existing
+        } else {
+            let fresh = "watch-\(UUID().uuidString.lowercased())"
+            UserDefaults.standard.set(fresh, forKey: Self.deviceIDDefaultsKey)
+            resolvedDeviceID = fresh
+        }
+        let watchName = WKInterfaceDevice.current().name
+        self.worker = WatchSyncWorker(transport: transport, deviceID: resolvedDeviceID, watchName: watchName)
+
+        if let cached = WatchPulseSnapshot.loadFromAppGroup() {
+            self.snapshot = cached
+            self.lastWidgetChangeKey = cached.widgetChangeKey
+        }
+    }
+
+    func liveAlert(for fallback: WatchPulseAlert) -> WatchPulseAlert {
+        optimisticOverrides[fallback.id] ?? snapshot.alert(withID: fallback.id) ?? fallback
+    }
+
+    func bootstrapAndSync() async {
+        guard !hasBootstrapped else { return }
+        hasBootstrapped = true
+
+        do {
+            let localSnapshot = try await worker.openAndLoadSnapshot()
+            applySnapshot(localSnapshot)
+            syncError = nil
+        } catch {
+            syncError = error.localizedDescription
+            return
+        }
+
+        _ = await syncNow(reason: "launch")
+    }
+
+    @discardableResult
+    func syncNow(reason: String) async -> Bool {
+        guard !isSyncing else { return false }
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let beforeKey = snapshot.widgetChangeKey
+        do {
+            let result = try await worker.syncAndReload()
+            applySnapshot(result.snapshot)
+            syncStatusMessage = result.statusMessage
+            if let syncedAt = result.syncedAt {
+                lastSyncedAt = syncedAt
+            }
+            syncError = nil
+            return snapshot.widgetChangeKey != beforeKey
+        } catch {
+            syncError = error.localizedDescription
+            syncStatusMessage = "Sync paused"
+            return false
+        }
+    }
+
+    // MARK: - Full iOS Triage Actions (Instant Optimistic UI + Off-MainActor SQLite + CloudKit Push)
+
+    func toggleRead(_ alert: WatchPulseAlert) {
+        var next = liveAlert(for: alert)
+        next.isRead.toggle()
+        let readState = next.isRead
+        optimisticOverrides[alert.id] = next
+        WKInterfaceDevice.current().play(.click)
+        showToast(readState ? "Marked read" : "Marked unread")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.setRead(observationIDs: alert.observationIDs, read: readState)
+        }
+    }
+
+    func markRead(_ alert: WatchPulseAlert) {
+        var next = liveAlert(for: alert)
+        next.isRead = true
+        optimisticOverrides[alert.id] = next
+        WKInterfaceDevice.current().play(.click)
+        showToast("Marked read")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.setRead(observationIDs: alert.observationIDs, read: true)
+        }
+    }
+
+    func toggleFlag(_ alert: WatchPulseAlert) {
+        var next = liveAlert(for: alert)
+        next.isFlagged.toggle()
+        let flagged = next.isFlagged
+        optimisticOverrides[alert.id] = next
+        WKInterfaceDevice.current().play(.click)
+        showToast(flagged ? "Flagged" : "Unflagged")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.setFlag(observationIDs: alert.observationIDs, flagged: flagged)
+        }
+    }
+
+    func toggleSaved(_ alert: WatchPulseAlert) {
+        var next = liveAlert(for: alert)
+        next.isSaved.toggle()
+        let saved = next.isSaved
+        optimisticOverrides[alert.id] = next
+        WKInterfaceDevice.current().play(.click)
+        showToast(saved ? "Saved" : "Removed from Saved")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.setSaved(observationIDs: alert.observationIDs, saved: saved)
+        }
+    }
+
+    func scheduleFollowUp(_ alert: WatchPulseAlert, dueDate: Date, label: String) {
+        var next = liveAlert(for: alert)
+        next.dueAt = dueDate.timeIntervalSince1970
+        next.isDone = false
+        optimisticOverrides[alert.id] = next
+        WKInterfaceDevice.current().play(.success)
+        showToast("Follow-up: \(label)")
+        let ts = dueDate.timeIntervalSince1970
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.scheduleFollowUp(observationIDs: alert.observationIDs, dueAt: ts)
+        }
+    }
+
+    func completeFollowUp(_ alert: WatchPulseAlert) {
+        var next = liveAlert(for: alert)
+        next.isDone = true
+        optimisticOverrides[alert.id] = next
+        WKInterfaceDevice.current().play(.success)
+        showToast("Follow-up done")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.completeFollowUp(observationIDs: alert.observationIDs)
+        }
+    }
+
+    func hideSingleAlert(_ alert: WatchPulseAlert) {
+        WKInterfaceDevice.current().play(.click)
+        showToast("Alert hidden")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.hideAlerts(observationIDs: alert.observationIDs)
+        }
+    }
+
+    func hideSenderRule(_ alert: WatchPulseAlert) {
+        let matchText = alert.title.isEmpty ? alert.sender : alert.title
+        WKInterfaceDevice.current().play(.click)
+        showToast("Hiding \(matchText)")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.addHideRule(app: alert.app, field: .title, text: matchText)
+        }
+    }
+
+    func hideAppRule(_ alert: WatchPulseAlert) {
+        WKInterfaceDevice.current().play(.click)
+        showToast("Hiding \(alert.app)")
+        runMutation(clearingOverrideID: alert.id) { worker in
+            try await worker.addHideRule(app: alert.app, field: .app, text: alert.app)
+        }
+    }
+
+    func alerts(forApp app: String) -> [WatchPulseAlert] {
+        snapshot.unreadAlerts.filter { $0.app.caseInsensitiveCompare(app) == .orderedSame }
+    }
+
+    private func showToast(_ message: String) {
+        toastTask?.cancel()
+        toastMessage = message
+        toastTask = Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if !Task.isCancelled {
+                toastMessage = nil
+            }
+        }
+    }
+
+    private func runMutation(
+        clearingOverrideID: Int64,
+        _ operation: @escaping @Sendable (WatchSyncWorker) async throws -> WatchPulseSnapshot
+    ) {
+        let worker = self.worker
+        Task {
+            do {
+                let updated = try await operation(worker)
+                optimisticOverrides.removeValue(forKey: clearingOverrideID)
+                applySnapshot(updated)
+                _ = await syncNow(reason: "mutation")
+            } catch {
+                optimisticOverrides.removeValue(forKey: clearingOverrideID)
+                syncError = error.localizedDescription
+            }
+        }
+    }
+
+    private func applySnapshot(_ next: WatchPulseSnapshot) {
+        snapshot = next
+        WatchPulseSnapshot.saveToAppGroup(next)
+        if next.widgetChangeKey != lastWidgetChangeKey {
+            lastWidgetChangeKey = next.widgetChangeKey
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+}

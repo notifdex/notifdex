@@ -1,7 +1,7 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-#if os(macOS) || os(iOS)
+#if os(macOS) || os(iOS) || os(watchOS)
 // Apple SDKs supply SQLite headers and the library directly.
 let sqlitePkgConfig: String? = nil
 #else
@@ -10,7 +10,7 @@ let sqlitePkgConfig: String? = "sqlite3"
 
 let package = Package(
     name: "Notifdex",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS(.v17), .watchOS(.v10)],
     products: [
         .library(name: "NotifdexCore", targets: ["NotifdexCore"]),
         .executable(name: "notifdex-cli", targets: ["NotifdexCLI"]),
@@ -53,6 +53,7 @@ let package = Package(
                 "Sources/NotifdexCore/RelativeTimeFormat.swift",
                 "Sources/NotifdexCore/StorageManagement.swift",
                 "Sources/NotifdexCore/UtilityModalLayout.swift",
+                "Sources/NotifdexCore/WatchPulseSnapshot.swift",
                 "Sources/NotifdexCore/WindowChromeLayout.swift"
             ],
             resources: [

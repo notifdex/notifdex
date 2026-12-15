@@ -214,6 +214,7 @@ public final class CaptureStore {
                     }
                 }
             }
+            try ensureWatchPlatformAllowedInSyncDevices()
             self.hasMatchModeColumn = true
         } catch {
             sqlite3_close(database)
@@ -233,6 +234,33 @@ public final class CaptureStore {
     private func tableHasColumn(_ table: String, column: String) throws -> Bool {
         let rows = try readRows("PRAGMA table_info(\(table))") { columnString($0, 1) }
         return rows.contains(column)
+    }
+
+    /// Upgrades pre-watchOS `sync_devices` tables whose CHECK constraint omitted `'watch'`.
+    private func ensureWatchPlatformAllowedInSyncDevices() throws {
+        let ddl = try readRows(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_devices'"
+        ) { row in
+            sqlite3_column_text(row, 0).map { String(cString: $0) } ?? ""
+        }.first ?? ""
+        guard !ddl.isEmpty, !ddl.contains("'watch'") else { return }
+        try transaction {
+            try execute("""
+                CREATE TABLE sync_devices_new (
+                    device_id TEXT PRIMARY KEY NOT NULL CHECK (length(device_id) > 0),
+                    display_name TEXT NOT NULL,
+                    platform TEXT NOT NULL CHECK (platform IN ('mac', 'iphone', 'ipad', 'watch', 'unknown')),
+                    status TEXT NOT NULL CHECK (status IN ('local_only', 'paired', 'revoked')),
+                    paired_at REAL,
+                    revoked_at REAL,
+                    last_synced_at REAL
+                );
+                INSERT INTO sync_devices_new (device_id, display_name, platform, status, paired_at, revoked_at, last_synced_at)
+                SELECT device_id, display_name, platform, status, paired_at, revoked_at, last_synced_at FROM sync_devices;
+                DROP TABLE sync_devices;
+                ALTER TABLE sync_devices_new RENAME TO sync_devices;
+            """)
+        }
     }
 
     private func migrateToV13InTransaction() throws {

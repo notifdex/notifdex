@@ -72,8 +72,8 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
             return containers.contains(containerIdentifier)
         }
         return false
-        #elseif os(iOS)
-        // On physical iOS devices, embedded.mobileprovision declares the authorized iCloud containers.
+        #elseif os(iOS) || os(watchOS)
+        // On physical iOS/watchOS devices, embedded.mobileprovision declares the authorized iCloud containers.
         if let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
            let data = try? Data(contentsOf: profileURL),
            let ascii = String(data: data, encoding: .isoLatin1) {

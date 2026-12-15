@@ -9,6 +9,12 @@ struct StorageManagementView: View {
     @State private var confirmClearTelemetry = false
     @State private var pendingUserDataCategory: UserDataCleanupCategory?
     @State private var showBreakdown = false
+    @State private var showProtectionOptions: Bool
+
+    init(viewModel: AppViewModel, initiallyExpandedProtectionOptions: Bool = false) {
+        self.viewModel = viewModel
+        _showProtectionOptions = State(initialValue: initiallyExpandedProtectionOptions)
+    }
 
     private var sampleAlertsCount: Int {
         viewModel.selectiveCounts?.sampleAlertsCount ?? 0
@@ -179,6 +185,34 @@ struct StorageManagementView: View {
                 }
                 .disabled(viewModel.storageBusy)
 
+                DisclosureGroup(isExpanded: $showProtectionOptions) {
+                    Toggle("Keep Flagged", isOn: protectionBinding(\.keepFlagged))
+                    Toggle("Keep Saved", isOn: protectionBinding(\.keepSaved))
+                    Toggle("Keep Open Follow-Ups", isOn: protectionBinding(\.keepOpenFollowUps))
+                    Toggle(isOn: protectionBinding(\.keepLinkedToPeople)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keep Linked to People")
+                            Text("Includes manual & auto-matched alerts")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Button(viewModel.cleanupProtectionOptions.isAllEnabled ? "Turn Off All Protections" : "Keep All 4 Categories") {
+                        viewModel.cleanupProtectionOptions = viewModel.cleanupProtectionOptions.isAllEnabled ? .none : .all
+                        viewModel.refreshStoragePreview(for: viewModel.selectedCleanupPeriod)
+                    }
+                    .font(.subheadline)
+                    .disabled(viewModel.storageBusy)
+                } label: {
+                    HStack {
+                        Text("Keep Protected Alerts")
+                        Spacer()
+                        Text(viewModel.cleanupProtectionOptions.summaryLabel)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(viewModel.storageBusy)
+
                 if let preview = viewModel.storagePreview {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(previewSummary(preview))
@@ -203,7 +237,7 @@ struct StorageManagementView: View {
             } header: {
                 Text("Clean Up Older History")
             } footer: {
-                Text("This device only. Age-based cleanup removes disposable older notifications, sets a local prune watermark so iCloud Sync will not re-download them here, and preserves saved, flagged, follow-up, and person-linked alerts.")
+                Text("This device only. Age-based cleanup removes older notifications not matched by your Keep Protected Alerts settings, sets a local prune watermark so iCloud Sync will not re-download them here, and always preserves People, notes, workspaces, and hide rules.")
             }
 
             Section {
@@ -276,8 +310,9 @@ struct StorageManagementView: View {
                     role: .destructive
                 ) {
                     let period = preview.period
+                    let protection = preview.protection
                     pendingConfirmation = nil
-                    viewModel.executeStorageCleanup(period)
+                    viewModel.executeStorageCleanup(period, protection: protection)
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -287,8 +322,10 @@ struct StorageManagementView: View {
             if let preview = pendingConfirmation {
                 if preview.period.isClearAll {
                     Text("This device only: permanently deletes all \(preview.removableObservationCount) notifications from this iPhone (estimated \(preview.formattedEstimatedReclaim) reclaimed) and prevents older synced alerts from re-downloading here. People (\(preview.preservedPeopleCount)), notes (\(preview.preservedNotesCount)), workspaces (\(preview.preservedWorkspacesCount)), hide rules (\(preview.preservedHideRulesCount)), and your paired Mac stay safe.")
+                } else if preview.protection.isNoneEnabled {
+                    Text("This device only: deletes all \(preview.removableObservationCount) alerts \(preview.period.title.lowercased()) (estimated \(preview.formattedEstimatedReclaim) reclaimed), including flagged, saved, follow-up, and person-linked alerts. People, notes, workspaces, and hide rules remain safe.")
                 } else {
-                    Text("This device only: deletes \(preview.removableObservationCount) alerts \(preview.period.title.lowercased()) (estimated \(preview.formattedEstimatedReclaim) reclaimed), keeps \(preview.preservedObservationCount) protected alerts plus all people, notes, workspaces, and hide rules, and prevents older alerts from resurrecting via iCloud Sync.")
+                    Text("This device only: deletes \(preview.removableObservationCount) alerts \(preview.period.title.lowercased()) (estimated \(preview.formattedEstimatedReclaim) reclaimed), keeps \(preview.preservedObservationCount) protected alerts (\(preview.protection.shortDescription)) plus all people, notes, workspaces, and hide rules, and prevents older alerts from resurrecting via iCloud Sync.")
                 }
             }
         }
@@ -422,16 +459,28 @@ struct StorageManagementView: View {
         return start == end ? start : "\(start) – \(end)"
     }
 
+    private func protectionBinding(_ keyPath: WritableKeyPath<StorageProtectionOptions, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { viewModel.cleanupProtectionOptions[keyPath: keyPath] },
+            set: { newValue in
+                viewModel.cleanupProtectionOptions[keyPath: keyPath] = newValue
+                viewModel.refreshStoragePreview(for: viewModel.selectedCleanupPeriod)
+            }
+        )
+    }
+
     private func previewSummary(_ preview: StorageCleanupPreview) -> String {
         if preview.removableObservationCount == 0 {
             if preview.preservedObservationCount > 0 {
-                return "No disposable alerts \(preview.period.title.lowercased()). \(preview.preservedObservationCount) protected alert(s) will be kept."
+                return "No disposable alerts \(preview.period.title.lowercased()). \(preview.preservedObservationCount) protected alert(s) kept (\(preview.protection.shortDescription))."
             }
             return "No notifications found \(preview.period.title.lowercased())."
         }
         var text = "\(preview.removableObservationCount.formatted()) alert(s) to remove · Est. \(preview.formattedEstimatedReclaim) reclaimed"
         if preview.preservedObservationCount > 0 {
             text += " · \(preview.preservedObservationCount.formatted()) protected kept"
+        } else if !preview.period.isClearAll && preview.protection.isNoneEnabled {
+            text += " · no protected categories kept"
         }
         return text + "."
     }

@@ -440,4 +440,162 @@ final class StorageManagementTests: XCTestCase {
             "clearUserData(.followUps, originDeviceID:) must bump workflow_version inside its transaction so follow-up clearing syncs to paired devices."
         )
     }
+
+    func testRuleMatchedPeopleAlertsProtectedDuringAgeAndAppCleanup() throws {
+        let (store, dbURL) = try makeStore(named: "rule-matched-protection")
+        let now: Double = 1_760_000_000
+        let day: Double = 86_400
+
+        // Seed people and rules BEFORE capturing old alerts so o.id > m.after_observation_id.
+        let aliceID = try store.createPerson(name: "Alice Exact")
+        let bobID = try store.createPerson(name: "Bob Substring")
+        let conflictPersonID = try store.createPerson(name: "Charlie Conflict")
+
+        try store.addPersonMatchRule(person: aliceID, app: "Messages", title: "Alice", matchMode: .exact)
+        try store.addPersonMatchRule(person: bobID, app: "WhatsApp", title: "Project Alpha", matchMode: .contains)
+
+        // 1. Old alert matching Alice exact rule -> PROTECTED
+        let (aliceMatchedID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Alice", subtitle: "", body: "Rule matched exact",
+            capturedAt: now - 120 * day, origin: .iphone, channel: .iosShortcuts
+        )
+        // 2. Old alert matching Alice exact rule, then explicitly unlinked -> NOT protected
+        let (aliceExcludedID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Alice", subtitle: "", body: "Explicitly excluded",
+            capturedAt: now - 120 * day + 1, origin: .iphone, channel: .iosShortcuts
+        )
+        try store.link(aliceExcludedID, to: nil)
+
+        // 3. Old alert matching Bob substring rule -> PROTECTED
+        let (bobMatchedID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "WhatsApp", title: "Team: Project Alpha Updates", subtitle: "", body: "Rule matched contains",
+            capturedAt: now - 120 * day + 2, origin: .iphone, channel: .iosShortcuts
+        )
+
+        // 4. Conflicting rule: create rule for Alice on Gmail "Shared Sender", then link a Gmail "Shared Sender" alert to Charlie.
+        try store.addPersonMatchRule(person: aliceID, app: "Gmail", title: "Shared Sender", matchMode: .exact)
+        let (conflictAnchorID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Gmail", title: "Shared Sender", subtitle: "", body: "Manually linked to Charlie",
+            capturedAt: now - 5 * day, origin: .iphone, channel: .iosShortcuts
+        )
+        try store.link(conflictAnchorID, to: conflictPersonID)
+        let (conflictedOldID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Gmail", title: "Shared Sender", subtitle: "", body: "Rule is conflicted so not protected",
+            capturedAt: now - 120 * day + 3, origin: .iphone, channel: .iosShortcuts
+        )
+
+        // 5. Plain old disposable alert -> NOT protected
+        let (plainOldID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Spam Promo", subtitle: "", body: "Disposable",
+            capturedAt: now - 120 * day + 4, origin: .iphone, channel: .iosShortcuts
+        )
+
+        // Per-app preview for Messages should see 1 protected (aliceMatchedID) and 2 removable (aliceExcludedID, plainOldID).
+        let appPreview = try store.previewAppStorageCleanup(appLabels: ["Messages"], includeProtected: false)
+        XCTAssertEqual(appPreview.totalObservationCount, 3)
+        XCTAssertEqual(appPreview.protectedObservationCount, 1)
+        XCTAssertEqual(appPreview.removableObservationCount, 2)
+
+        // Age-based preview (>90d) with default .all protection:
+        // Preserved: aliceMatchedID, bobMatchedID (2)
+        // Removable: aliceExcludedID, conflictedOldID, plainOldID (3)
+        let agePreview = try store.previewStorageCleanup(
+            period: .olderThan90Days,
+            protection: .all,
+            databaseURL: dbURL,
+            now: now
+        )
+        XCTAssertEqual(agePreview.preservedObservationCount, 2)
+        XCTAssertEqual(agePreview.removableObservationCount, 3)
+
+        let result = try store.performStorageCleanup(
+            period: .olderThan90Days,
+            protection: .all,
+            databaseURL: dbURL,
+            now: now
+        )
+        XCTAssertEqual(result.preservedObservations, 2)
+        XCTAssertEqual(result.removedObservations, 3)
+        XCTAssertTrue(result.integrityOK)
+
+        let remainingIDs = Set(try store.inbox(InboxQuery(limit: 50)).map(\.id))
+        XCTAssertTrue(remainingIDs.contains(aliceMatchedID))
+        XCTAssertTrue(remainingIDs.contains(bobMatchedID))
+        XCTAssertTrue(remainingIDs.contains(conflictAnchorID))
+        XCTAssertFalse(remainingIDs.contains(aliceExcludedID))
+        XCTAssertFalse(remainingIDs.contains(conflictedOldID))
+        XCTAssertFalse(remainingIDs.contains(plainOldID))
+    }
+
+    func testStorageProtectionOptionsIndependentlyControlRetention() throws {
+        let (store, dbURL) = try makeStore(named: "protection-options")
+        let now: Double = 1_760_000_000
+        let day: Double = 86_400
+
+        let personID = try store.createPerson(name: "Dana")
+        try store.addPersonMatchRule(person: personID, app: "Messages", title: "Dana Auto", matchMode: .exact)
+
+        func addOld(_ title: String, offset: Double) throws -> Int64 {
+            let (id, _, _) = try store.recordDirectObservation(
+                sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+                appLabel: "Messages", title: title, subtitle: "", body: "Old body",
+                capturedAt: now - 120 * day + offset, origin: .iphone, channel: .iosShortcuts
+            )
+            return id
+        }
+
+        let flaggedID = try addOld("Flagged One", offset: 1)
+        let savedID = try addOld("Saved One", offset: 2)
+        let followUpID = try addOld("FollowUp One", offset: 3)
+        let manualLinkedID = try addOld("Manual Linked", offset: 4)
+        let ruleMatchedID = try addOld("Dana Auto", offset: 5)
+        let plainID = try addOld("Plain Old", offset: 6)
+        let (recentID, _, _) = try store.recordDirectObservation(
+            sourceID: "ios-1:ios_shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Recent Alert", subtitle: "", body: "Fresh",
+            capturedAt: now - 5 * day, origin: .iphone, channel: .iosShortcuts
+        )
+
+        try store.setFlag(flaggedID, flagged: true)
+        try store.setSaved(savedID, saved: true)
+        try store.schedule(followUpID, dueAt: now + 2 * day)
+        try store.link(manualLinkedID, to: personID)
+
+        // All 4 enabled -> 5 preserved, 1 removable
+        let allPreview = try store.previewStorageCleanup(period: .olderThan90Days, protection: .all, databaseURL: dbURL, now: now)
+        XCTAssertEqual(allPreview.preservedObservationCount, 5)
+        XCTAssertEqual(allPreview.removableObservationCount, 1)
+
+        // Disable keepLinkedToPeople only -> 3 preserved (flagged, saved, followUp), 3 removable (manual, rule, plain)
+        let noPeople = StorageProtectionOptions(keepFlagged: true, keepSaved: true, keepOpenFollowUps: true, keepLinkedToPeople: false)
+        let noPeoplePreview = try store.previewStorageCleanup(period: .olderThan90Days, protection: noPeople, databaseURL: dbURL, now: now)
+        XCTAssertEqual(noPeoplePreview.preservedObservationCount, 3)
+        XCTAssertEqual(noPeoplePreview.removableObservationCount, 3)
+
+        // Disable keepFlagged only -> 4 preserved, 2 removable
+        let noFlagged = StorageProtectionOptions(keepFlagged: false, keepSaved: true, keepOpenFollowUps: true, keepLinkedToPeople: true)
+        let noFlaggedPreview = try store.previewStorageCleanup(period: .olderThan90Days, protection: noFlagged, databaseURL: dbURL, now: now)
+        XCTAssertEqual(noFlaggedPreview.preservedObservationCount, 4)
+        XCTAssertEqual(noFlaggedPreview.removableObservationCount, 2)
+
+        // Perform cleanup with .none -> removes all 6 old alerts, keeps recentID
+        let nonePreview = try store.previewStorageCleanup(period: .olderThan90Days, protection: .none, databaseURL: dbURL, now: now)
+        XCTAssertEqual(nonePreview.preservedObservationCount, 0)
+        XCTAssertEqual(nonePreview.removableObservationCount, 6)
+
+        let outcome = try store.performStorageCleanup(period: .olderThan90Days, protection: .none, databaseURL: dbURL, now: now)
+        XCTAssertEqual(outcome.preservedObservations, 0)
+        XCTAssertEqual(outcome.removedObservations, 6)
+        XCTAssertTrue(outcome.integrityOK)
+
+        let remaining = try store.inbox(InboxQuery(limit: 50)).map(\.id)
+        XCTAssertEqual(remaining, [recentID])
+        _ = (ruleMatchedID, plainID)
+    }
 }

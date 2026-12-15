@@ -1282,11 +1282,13 @@ public final class CaptureService: @unchecked Sendable {
 
     public func previewStorageCleanup(
         period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions = .all,
         now: Double = Date().timeIntervalSince1970
     ) throws -> StorageCleanupPreview {
         try ingestQueue.sync {
             try coreStore.previewStorageCleanup(
                 period: period,
+                protection: protection,
                 databaseURL: coreDatabaseURL,
                 auxiliaryDatabaseURLs: [store.databaseURL],
                 now: now
@@ -1297,11 +1299,13 @@ public final class CaptureService: @unchecked Sendable {
     @discardableResult
     public func performStorageCleanup(
         period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions = .all,
         now: Double = Date().timeIntervalSince1970
     ) throws -> StorageCleanupResult {
         try ingestQueue.sync {
             let result = try coreStore.performStorageCleanup(
                 period: period,
+                protection: protection,
                 databaseURL: coreDatabaseURL,
                 auxiliaryDatabaseURLs: [store.databaseURL],
                 now: now

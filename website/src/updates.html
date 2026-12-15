@@ -105,8 +105,50 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 19 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 20 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.5.5" rel="noopener">v0.5.5</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 14, 2026</span>
+      </div>
+      <h2>Apple Watch companion app &amp; WidgetKit complications, plus macOS Agents fixes</h2>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS &amp; watchOS</h3>
+        <ul>
+          <li>
+            Added the new <strong>Apple Watch companion app</strong> (<code>NotifdexWatch</code>)
+            bundled inside the iOS TestFlight build: view your recent <strong>Feed</strong> and
+            <strong>Pulse</strong> summaries synced privately over CloudKit
+            (<code>iCloud.com.notifdex.shared</code>), with wrist-down Always-On Display
+            redaction (<code>.privacySensitive()</code>) and Handoff to iPhone.
+          </li>
+          <li>
+            Added <strong>WidgetKit complications</strong> (<code>NotifdexWatchWidgets</code>)
+            backed by an App Group snapshot (<code>group.com.notifdex.watch</code>) for
+            glanceable unread counts and latest alert previews on your watch face.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Fixed <strong>Agents</strong> sidebar app toggles desyncing when moving apps between
+            <strong>Allowed</strong> and <strong>Off</strong>, and preserved remaining apps when
+            toggling off an app from a legacy allowlist.
+          </li>
+          <li>
+            Locked the <strong>What AI can see / Blocked / Query log</strong> segmented picker
+            width so switching tabs or updating counts no longer shifts the toolbar, and removed
+            the leftover quick-enable starter button.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">

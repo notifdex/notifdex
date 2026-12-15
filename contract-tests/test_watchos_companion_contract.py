@@ -51,11 +51,26 @@ class WatchOSCompanionContractTests(unittest.TestCase):
         self.assertIn(".privacySensitive()", views)
         self.assertIn("NSUserActivity", views)
 
-        # Xcode project must contain both targets with WATCHOS_DEPLOYMENT_TARGET = 27.0.
+        # Xcode project must contain both targets with WATCHOS_DEPLOYMENT_TARGET = 27.0 and embed NotifdexWatch in NotifdexiOS.
         pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
         self.assertIn("com.notifdex.ios.watchkitapp", pbxproj)
         self.assertIn("com.notifdex.ios.watchkitapp.widgets", pbxproj)
         self.assertIn("WATCHOS_DEPLOYMENT_TARGET = 27.0;", pbxproj)
+        self.assertIn("Embed Watch Content", pbxproj)
+        self.assertIn("$(CONTENTS_FOLDER_PATH)/Watch", pbxproj)
+        self.assertIn("NotifdexWatch.app in Embed Watch Content", pbxproj)
+        self.assertGreaterEqual(pbxproj.count("SKIP_INSTALL = YES;"), 4)
+
+        # Watch & widget Info.plist version keys must stay dynamic for unified archiving.
+        for plist_path in (watch_dir / "Info.plist", widget_dir / "Info.plist"):
+            info = plistlib.loads(plist_path.read_bytes())
+            self.assertEqual(info.get("CFBundleShortVersionString"), "$(MARKETING_VERSION)")
+            self.assertEqual(info.get("CFBundleVersion"), "$(CURRENT_PROJECT_VERSION)")
+
+        # Archive verification script must validate embedded Watch app and WidgetKit extension.
+        archive_script = (ROOT / "tools" / "archive-ios-testflight.sh").read_text(encoding="utf-8")
+        self.assertIn('Watch" / "NotifdexWatch.app', archive_script)
+        self.assertIn("NotifdexWatchWidgets.appex", archive_script)
 
 
 if __name__ == "__main__":

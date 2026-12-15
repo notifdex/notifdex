@@ -105,8 +105,58 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="macos" aria-pressed="false">macOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 18 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 19 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.5.4" rel="noopener">v0.5.4</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 14, 2026</span>
+      </div>
+      <h2>MCP Agents privacy firewall, 2-pane Docs, substring person matching, and iOS checklist triage</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            Added a dedicated <strong>Agents</strong> workspace for local read-only MCP
+            (<code>notifdex-mcp</code>): default-deny app allowlists, per-app
+            <strong>Title / Subtitle / Body</strong> visibility, fail-closed 2FA &amp; banking
+            blocking, inline link/card/SSN/contact redaction, global and per-app blocked words,
+            live <strong>What AI can see / Blocked</strong> preview, cursor pagination, and a
+            local-only <strong>Query log</strong> (<code>mcp-audit.db</code>).
+          </li>
+          <li>
+            Overhauled the built-in offline <strong>Docs</strong> tab into a searchable 2-pane
+            guide with a left-hand Table of Contents and full <strong>AI &amp; Agents (MCP)</strong>
+            documentation.
+          </li>
+          <li>
+            Added a copy-to-handle button, substring person match rules, clearer workspace
+            selection when creating people, and fixed menu bar <code>99+</code> badge wrapping.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            Added Gmail-style checklist triage, a compact header, <strong>Sort &amp; Group</strong>,
+            <strong>Open in App</strong> actions for supported source apps, and automatic
+            mark-as-read when opening unread notifications.
+          </li>
+          <li>
+            Restored native Liquid Glass capsule and segmented picker styling across the scope bar,
+            bulk bars, and Undo toast.
+          </li>
+          <li>
+            Moved full Inbox, Today, and People Map SQLite reads off the main thread for smoother
+            touch responsiveness and fixed CloudKit sync device gating.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">

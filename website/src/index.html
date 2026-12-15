@@ -6,7 +6,7 @@
   <title>Notifdex — Stop losing the messages that matter</title>
   <meta
     name="description"
-    content="Notifdex captures notifications locally on your Mac, iPhone, and iPad—with optional private iCloud sync—so you can search, organize by person, and follow up."
+    content="Notifdex captures notifications locally on your Mac, iPhone, and iPad—with optional private iCloud sync and an Apple Watch companion—so you can search, organize by person, and follow up."
   />
   <link rel="canonical" href="https://notifdex.com/" />
   <link rel="icon" type="image/png" href="/favicon.png" />
@@ -93,7 +93,7 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-copy">
-          <p class="hero-kicker">For macOS, iPhone &amp; iPad</p>
+          <p class="hero-kicker">Mac &middot; iPhone &middot; iPad &middot; Apple Watch</p>
           <h1>Stop losing the messages that matter.</h1>
           <div class="hero-lead">
             <p>
@@ -115,7 +115,7 @@
             <a class="action-link" href="/ios-setup">iOS setup guide &rarr;</a>
           </div>
           <p class="hero-colophon">
-            Free &amp; open source &middot; Local-first &middot; Optional private iCloud sync &middot; macOS 14+ &amp; iOS 27+
+            Free &amp; open source &middot; Local-first &middot; Optional private iCloud sync &middot; macOS 14+, iOS 27+, iPadOS 27+ &amp; watchOS
           </p>
         </div>
 
@@ -141,9 +141,14 @@
               <div class="preview-platform-group" role="group" aria-label="Preview platform">
                 <button type="button" class="preview-platform-btn" data-preview-platform="macos" aria-pressed="true">Mac</button>
                 <button type="button" class="preview-platform-btn" data-preview-platform="ios" aria-pressed="false">iPhone</button>
+                <button type="button" class="preview-platform-btn" data-preview-platform="ipad" aria-pressed="false">iPad</button>
+                <button type="button" class="preview-platform-btn" data-preview-platform="watchos" aria-pressed="false">Watch</button>
               </div>
             </div>
-            <p class="plate-note">Sample data only—nothing here touches your devices.</p>
+            <p class="plate-note">
+              Sample data only—all four devices share one live iCloud state. Triage on one device and switch tabs to see it sync.
+              <span id="preview-sync-status" class="preview-sync-pill" aria-live="polite">iCloud synced</span>
+            </p>
           </div>
 
           <div id="preview-mac-controls" class="atelier-bar">
@@ -181,7 +186,84 @@
             <span class="ios-preview-meta-text">Active via Apple Shortcuts</span>
             <a class="action-link" href="/ios-setup">Setup guide &rarr;</a>
           </div>
+
+          <div id="preview-ipad-controls" class="ios-preview-meta" hidden>
+            <span class="platform-pill platform-ios">iPadOS 27</span>
+            <span class="ios-preview-meta-text">Split view &middot; Synced via Private iCloud</span>
+            <a class="action-link" href="/ios-setup">Setup guide &rarr;</a>
+          </div>
+
+          <div id="preview-watch-controls" class="ios-preview-meta" hidden>
+            <span class="platform-pill platform-watchos">watchOS</span>
+            <span class="ios-preview-meta-text">Included with iPhone app &middot; Private iCloud</span>
+            <a class="action-link" href="/ios-setup#watchos-setup">Watch setup &rarr;</a>
+          </div>
         </div>
+
+        <div id="mac-desktop-stage" class="mac-desktop-stage">
+          <!-- Apple macOS Menu Bar strip above the app window -->
+          <div id="mac-os-menubar" class="mac-os-menubar" aria-label="macOS menu bar">
+            <div class="mac-os-menubar-left" aria-hidden="true">
+              <span class="mac-os-apple">&#63743;</span>
+              <span class="mac-os-appname">Notifdex</span>
+              <span class="mac-os-menu-item">File</span>
+              <span class="mac-os-menu-item">Edit</span>
+              <span class="mac-os-menu-item">View</span>
+              <span class="mac-os-menu-item">Window</span>
+              <span class="mac-os-menu-item">Help</span>
+            </div>
+            <div class="mac-os-menubar-right">
+              <button type="button" id="mac-menubar-trigger" class="menubar-status-item" aria-expanded="false" aria-controls="mac-menubar-popover" title="Click to preview Notifdex in the macOS menu bar">
+                <img src="/app-icon.png" alt="" width="14" height="14" />
+                <span id="mac-menubar-badge" class="menubar-peek-badge">2</span>
+              </button>
+              <span class="mac-os-status-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+                  <path d="M2.2 6.2a8.2 8.2 0 0 1 11.6 0" />
+                  <path d="M4.6 8.8a4.8 4.8 0 0 1 6.8 0" />
+                  <circle cx="8" cy="11.6" r="1" fill="currentColor" stroke="none" />
+                </svg>
+              </span>
+              <span class="mac-os-clock" aria-hidden="true">Tue 9:41 AM</span>
+            </div>
+          </div>
+
+          <!-- Hybrid Menu Bar Popover anchored under the macOS menu bar -->
+          <div id="mac-menubar-popover" class="menubar-popover" role="dialog" aria-label="Notifdex Menu Bar popover" hidden>
+            <div class="menubar-pop-head">
+              <span class="menubar-pop-brand">
+                <img src="/app-icon.png" alt="" width="14" height="14" />
+                <span>Notifdex</span>
+              </span>
+              <div class="menubar-pop-tabs" role="group" aria-label="Menu bar mode">
+                <button type="button" class="menubar-pop-tab" data-menubar-tab="feed" aria-pressed="true">Feed</button>
+                <button type="button" class="menubar-pop-tab" data-menubar-tab="pulse" aria-pressed="false">Pulse</button>
+              </div>
+              <button type="button" id="mac-menubar-close" class="menubar-pop-open" aria-label="Close menu bar popover">Open &#8599;</button>
+            </div>
+            <div id="mac-menubar-feed-pane">
+              <div class="menubar-pop-filters" role="group" aria-label="Menu bar feed filter">
+                <button type="button" class="menubar-filter-chip" data-menubar-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="menubar-filter-chip" data-menubar-filter="unread" aria-pressed="false">Unread</button>
+                <button type="button" class="menubar-filter-chip" data-menubar-filter="people" aria-pressed="false">People</button>
+              </div>
+              <div id="mac-menubar-list" class="menubar-pop-list"></div>
+            </div>
+            <div id="mac-menubar-pulse-pane" class="menubar-pulse-pane" hidden>
+              <div class="menubar-pulse-hero">
+                <span id="mac-menubar-unread-num" class="menubar-pulse-num">2</span>
+                <div>
+                  <div class="menubar-pulse-label">Unread alerts</div>
+                  <div class="menubar-pulse-sub">Private iCloud &middot; Synced with iPhone, iPad &amp; Watch</div>
+                </div>
+              </div>
+              <div id="mac-menubar-pulse-bars" class="menubar-pulse-bars"></div>
+            </div>
+            <div class="menubar-pop-foot">
+              <span class="sidebar-live"><span class="status-dot" aria-hidden="true"></span><span>Live capture &middot; 4 apps</span></span>
+              <span class="menubar-pop-sync">iCloud On</span>
+            </div>
+          </div>
 
         <div id="demo-app-window" class="app-window" data-pigment="mineral">
           <div class="window-titlebar">
@@ -191,18 +273,18 @@
                 <span class="tl tl-min"></span>
                 <span class="tl tl-max"></span>
               </div>
-              <span class="window-chrome-icon" aria-hidden="true" title="Toggle sidebar">
-                <svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
-              </span>
+              <button type="button" id="mac-toggle-sidebar" class="window-chrome-btn" aria-pressed="false" title="Toggle sidebar" aria-label="Toggle sidebar">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="5.5" y1="2.5" x2="5.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
+              </button>
               <span class="window-name">
                 <img src="/app-icon.png" alt="" width="17" height="17" />
                 <span>Notifdex</span>
               </span>
             </div>
             <div class="window-right">
-              <span class="window-chrome-icon" aria-hidden="true" title="Toggle inspector">
-                <svg viewBox="0 0 16 16" width="14" height="14"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="10.5" y1="2.5" x2="10.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
-              </span>
+              <button type="button" id="mac-toggle-inspector" class="window-chrome-btn" aria-pressed="false" title="Toggle inspector" aria-label="Toggle inspector">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><line x1="10.5" y1="2.5" x2="10.5" y2="13.5" stroke="currentColor" stroke-width="1.2" /></svg>
+              </button>
             </div>
           </div>
 
@@ -214,12 +296,14 @@
                     <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M2.2 9.5 3.6 3.5h8.8l1.4 6v3H2.2v-3Zm0 0h3.5l1 1.6h2.6l1-1.6h3.5" /></svg>
                     <span>Inbox</span>
                   </span>
+                  <span id="mac-sidebar-unread-count" class="sidebar-count">2</span>
                 </button>
                 <button type="button" class="sidebar-btn" role="tab" data-app-view="today" aria-selected="false">
                   <span class="sidebar-label">
                     <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.25" /><line x1="2" y1="6.5" x2="14" y2="6.5" stroke="currentColor" stroke-width="1.1" /><line x1="5.2" y1="1.6" x2="5.2" y2="4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /><line x1="10.8" y1="1.6" x2="10.8" y2="4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" /></svg>
                     <span>Today</span>
                   </span>
+                  <span id="mac-sidebar-today-count" class="sidebar-count">3</span>
                 </button>
                 <button type="button" class="sidebar-btn" role="tab" data-app-view="people" aria-selected="false">
                   <span class="sidebar-label">
@@ -247,17 +331,28 @@
                     <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M3.5 2.5v11M3.5 3h8.2l-1.6 2.8 1.6 2.8H3.5" /></svg>
                     <span>Flagged</span>
                   </span>
+                  <span id="mac-sidebar-flagged-count" class="sidebar-count">2</span>
                 </button>
                 <button type="button" class="sidebar-btn" role="tab" data-app-view="saved" aria-selected="false">
                   <span class="sidebar-label">
                     <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" d="M4 2.5h8v11L8 10.7 4 13.5v-11Z" /></svg>
                     <span>Saved</span>
                   </span>
+                  <span id="mac-sidebar-saved-count" class="sidebar-count">1</span>
                 </button>
                 <button type="button" class="sidebar-btn" role="tab" data-app-view="hidden" aria-selected="false">
                   <span class="sidebar-label">
                     <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" d="M2.2 8c1.4-2.5 3.6-3.8 5.8-3.8 2.2 0 4.4 1.3 5.8 3.8-1.4 2.5-3.6 3.8-5.8 3.8-2.2 0-4.4-1.3-5.8-3.8Z" /><line x1="2.8" y1="2.8" x2="13.2" y2="13.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
                     <span>Hidden</span>
+                  </span>
+                </button>
+              </div>
+
+              <div class="sidebar-group sidebar-agents-group">
+                <button type="button" class="sidebar-btn" role="tab" data-app-view="agents" aria-selected="false">
+                  <span class="sidebar-label">
+                    <svg class="sidebar-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.2" /><polyline fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" points="4.6,6.2 6.8,8.1 4.6,10" /><line x1="8.2" y1="10" x2="11.2" y2="10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
+                    <span>Agents</span>
                   </span>
                 </button>
               </div>
@@ -297,9 +392,18 @@
                 <div class="inbox-split">
                   <div class="inbox-list-col">
                     <div class="list-toolbar" role="group" aria-label="Filter inbox">
+                      <button type="button" id="mac-select-all" class="mac-check-btn" aria-pressed="false" title="Select all visible alerts" aria-label="Select all visible alerts"></button>
                       <button type="button" class="hairline-tab" data-inbox-filter="all" aria-pressed="true">All</button>
                       <button type="button" class="hairline-tab" data-inbox-filter="unread" aria-pressed="false">Unread</button>
                       <button type="button" class="hairline-tab" data-inbox-filter="flagged" aria-pressed="false">Flagged</button>
+                    </div>
+                    <div id="mac-bulk-bar" class="mac-bulk-bar" hidden>
+                      <span id="mac-bulk-count" class="mac-bulk-count">1 selected</span>
+                      <div class="mac-bulk-actions">
+                        <button type="button" class="mini-btn" data-mac-bulk="read">Mark Read</button>
+                        <button type="button" class="mini-btn" data-mac-bulk="flag">Flag</button>
+                        <button type="button" class="mini-btn" data-mac-bulk="clear">Clear</button>
+                      </div>
                     </div>
                     <div id="demo-alert-list" class="alert-list">
                       <button type="button" class="alert-row" aria-current="true">
@@ -313,7 +417,7 @@
                     </div>
                   </div>
 
-                  <div class="inspector-col" aria-live="polite">
+                  <div id="mac-inspector-col" class="inspector-col" aria-live="polite">
                     <div>
                       <div id="detail-meta" class="inspector-meta">Messages &middot; Today, 10:14 AM &middot; Forwarded from iPhone</div>
                       <h2 id="detail-title" class="inspector-title">Hannah Park</h2>
@@ -322,8 +426,9 @@
                       </p>
                       <div class="inspector-actions">
                         <span id="detail-action" class="mini-btn mini-btn-accent">Open in Messages</span>
-                        <span class="mini-btn">Flag</span>
-                        <span class="mini-btn">Hide similar</span>
+                        <button type="button" id="mac-detail-read-btn" class="mini-btn">Mark Read</button>
+                        <button type="button" id="mac-detail-flag-btn" class="mini-btn">Unflag</button>
+                        <button type="button" id="mac-detail-save-btn" class="mini-btn">Save</button>
                       </div>
                     </div>
 
@@ -533,6 +638,78 @@
                 </div>
               </div>
 
+              <!-- Agents (matches AgentsWorkspaceView.swift HSplitView in v0.5.6) -->
+              <div class="view-panel" data-view-panel="agents" role="tabpanel" hidden>
+                <div class="agents-demo-shell">
+                  <div class="agents-demo-header">
+                    <div class="agents-header-title-block">
+                      <h3>Agents</h3>
+                      <p id="mac-agents-subtitle" class="agents-header-sub">3 apps allowed &middot; 30 days &middot; Read-only</p>
+                    </div>
+                    <div class="agents-header-controls">
+                      <button type="button" id="mac-agents-master-toggle" class="agents-master-btn" aria-pressed="true">
+                        <span class="agents-switch-pill" aria-hidden="true"></span>
+                        <span>Local agent access</span>
+                      </button>
+                      <a class="mini-btn" href="/agents">Privacy Rules</a>
+                      <a class="mini-btn mini-btn-accent" href="/agents">Connect Agent</a>
+                    </div>
+                  </div>
+
+                  <div class="agents-split">
+                    <div class="agents-apps-col">
+                      <div class="agents-pane-bar">
+                        <span class="agents-pane-label">Apps</span>
+                        <span id="mac-agents-allowed-badge" class="agents-pane-count">3 allowed</span>
+                      </div>
+                      <div id="mac-agents-apps-list" class="agents-apps-list"></div>
+                    </div>
+
+                    <div class="agents-preview-col">
+                      <div class="agents-pane-bar agents-preview-bar">
+                        <div class="mac-segmented agents-segmented" role="group" aria-label="Agents preview tab">
+                          <button type="button" class="mac-seg-btn" data-agents-tab="can-see" aria-pressed="true">What AI can see</button>
+                          <button type="button" class="mac-seg-btn" data-agents-tab="blocked" aria-pressed="false">Blocked</button>
+                          <button type="button" class="mac-seg-btn" data-agents-tab="queries" aria-pressed="false">Query log</button>
+                        </div>
+                      </div>
+
+                      <div id="agents-pane-can-see" class="agents-pane">
+                        <ul id="mac-agents-allowed-list" class="agents-feed-list"></ul>
+                      </div>
+
+                      <div id="agents-pane-blocked" class="agents-pane" hidden>
+                        <div class="agents-reason-bar" role="group" aria-label="Filter blocked reasons">
+                          <button type="button" class="map-chip is-selected" data-agents-reason="all" aria-pressed="true">All</button>
+                          <button type="button" class="map-chip" data-agents-reason="keyword" aria-pressed="false">Keyword match</button>
+                          <button type="button" class="map-chip" data-agents-reason="app-off" aria-pressed="false">App off</button>
+                        </div>
+                        <ul id="mac-agents-blocked-list" class="agents-feed-list"></ul>
+                      </div>
+
+                      <div id="agents-pane-queries" class="agents-pane" hidden>
+                        <ul class="agents-feed-list">
+                          <li class="agents-feed-card">
+                            <div class="alert-row-meta">
+                              <span class="alert-source">Claude Code &middot; <code>search_alerts</code></span>
+                              <span class="agents-decision-shared">Shared</span>
+                            </div>
+                            <div class="alert-excerpt">Query: &ldquo;Thursday plans&rdquo; &middot; Blocked items excluded before response.</div>
+                          </li>
+                          <li class="agents-feed-card">
+                            <div class="alert-row-meta">
+                              <span class="alert-source">Codex CLI &middot; <code>list_followups</code></span>
+                              <span class="agents-decision-shared">Shared</span>
+                            </div>
+                            <div class="alert-excerpt">Returned open Today follow-ups for allowed apps only.</div>
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <!-- Docs -->
               <div class="view-panel" data-view-panel="docs" role="tabpanel" hidden>
                 <div class="single-pane">
@@ -555,25 +732,8 @@
               <div class="view-panel" data-view-panel="flagged" role="tabpanel" hidden>
                 <div class="single-pane">
                   <h3>Flagged</h3>
-                  <p class="pane-sub">Alerts marked for follow-up across your Mac and iPhone.</p>
-                  <ul class="hairline-list">
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">Messages &middot; iPhone</span>
-                        <span class="alert-time">10:14</span>
-                      </div>
-                      <div class="alert-sender">Hannah Park</div>
-                      <div class="alert-excerpt">Still good for Thursday? Also found that physical therapist my sister recommended—let me know if you want her number.</div>
-                    </li>
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">Gmail &middot; iPhone</span>
-                        <span class="alert-time">Yest</span>
-                      </div>
-                      <div class="alert-sender">Priya Nair</div>
-                      <div class="alert-excerpt">Thanks for connecting us—we’re grabbing coffee next Tuesday. Would love to catch up properly soon.</div>
-                    </li>
-                  </ul>
+                  <p class="pane-sub">Alerts marked for follow-up across your Mac, iPhone, iPad, and Apple Watch.</p>
+                  <ul id="mac-flagged-list" class="hairline-list"></ul>
                 </div>
               </div>
 
@@ -582,16 +742,7 @@
                 <div class="single-pane">
                   <h3>Saved</h3>
                   <p class="pane-sub">Bookmarked notifications protected from automatic retention cleanup.</p>
-                  <ul class="hairline-list">
-                    <li>
-                      <div class="alert-row-meta">
-                        <span class="alert-source">Gmail &middot; iPhone</span>
-                        <span class="alert-time">Mon</span>
-                      </div>
-                      <div class="alert-sender">Hannah Park</div>
-                      <div class="alert-excerpt">Forwarded the recipe for that roasted squash soup from last weekend.</div>
-                    </li>
-                  </ul>
+                  <ul id="mac-saved-list" class="hairline-list"></ul>
                 </div>
               </div>
 
@@ -613,6 +764,12 @@
               </div>
 
             </div>
+          </div>
+
+          <!-- Unified Undo Toast (Mac) -->
+          <div id="mac-undo-toast" class="preview-undo-toast" role="status" aria-live="polite" hidden>
+            <span id="mac-undo-text">Updated alerts</span>
+            <button type="button" id="mac-undo-btn" class="preview-undo-btn">Undo</button>
           </div>
 
           <!-- Compact glassmorphic UtilityModalOverlay (Apps & Recovery pop-up modals) -->
@@ -693,6 +850,7 @@
             </div>
           </div>
         </div>
+        </div>
 
         <div id="demo-ios-stage" class="ios-stage" hidden>
           <div class="ios-stage-grid">
@@ -704,22 +862,33 @@
               </div>
 
               <div class="ios-screen">
-                <!-- iOS Inbox (matches InboxView.swift) -->
+                <!-- iOS Inbox (matches InboxView.swift v0.5.6) -->
                 <div class="ios-panel" data-ios-panel="inbox" role="tabpanel">
                   <div id="ios-inbox-list-view">
-                    <div class="ios-nav-bar">
-                      <span class="ios-large-title">Inbox</span>
-                      <span class="ios-toolbar-icon" aria-hidden="true" title="Refresh Inbox">
-                        <svg viewBox="0 0 16 16" width="15" height="15"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M13 8a5 5 0 1 1-1.3-3.4M13 3v2.6h-2.6" /></svg>
-                      </span>
+                    <div class="ios-nav-bar ios-nav-inline">
+                      <span class="ios-inline-title">Inbox</span>
+                      <div class="ios-more-wrap">
+                        <button type="button" id="ios-more-btn" class="ios-toolbar-btn" aria-expanded="false" aria-controls="ios-more-menu" aria-label="Inbox options">
+                          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                            <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.35" />
+                            <circle cx="5.2" cy="8" r="0.9" fill="currentColor" />
+                            <circle cx="8" cy="8" r="0.9" fill="currentColor" />
+                            <circle cx="10.8" cy="8" r="0.9" fill="currentColor" />
+                          </svg>
+                        </button>
+                        <div id="ios-more-menu" class="ios-more-menu" role="menu" hidden>
+                          <button type="button" id="ios-group-toggle" class="ios-more-item" role="menuitemcheckbox" aria-checked="false">Group by App</button>
+                          <button type="button" id="ios-select-toggle" class="ios-more-item" role="menuitem">Select Alerts</button>
+                        </div>
+                      </div>
                     </div>
 
-                    <div class="ios-search-field" aria-hidden="true">
+                    <div class="ios-search-field ios-capsule-field" aria-hidden="true">
                       <svg viewBox="0 0 16 16" width="12" height="12"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><line x1="10.4" y1="10.4" x2="13.8" y2="13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
                       <span>Search app, title, or message</span>
                     </div>
 
-                    <div class="ios-segmented" role="group" aria-label="Filter iPhone inbox scope">
+                    <div class="ios-segmented ios-liquid-segmented" role="group" aria-label="Filter iPhone inbox scope">
                       <button type="button" class="ios-seg-btn" data-ios-filter="all" aria-pressed="true">All</button>
                       <button type="button" class="ios-seg-btn" data-ios-filter="unread" aria-pressed="false">Unread</button>
                       <button type="button" class="ios-seg-btn" data-ios-filter="flagged" aria-pressed="false">Flagged</button>
@@ -729,26 +898,33 @@
                       <button type="button" class="ios-app-chip" data-ios-app-filter="all" aria-pressed="true">
                         <span class="ios-chip-dot chip-prussian" aria-hidden="true"></span>
                         <span>All</span>
-                        <span class="ios-chip-count">4</span>
+                        <span class="ios-chip-count" data-ios-chip-count="all">4</span>
                       </button>
                       <button type="button" class="ios-app-chip" data-ios-app-filter="Messages" aria-pressed="false">
                         <span class="ios-chip-dot chip-messages" aria-hidden="true"></span>
                         <span>Messages</span>
-                        <span class="ios-chip-count">1</span>
+                        <span class="ios-chip-count" data-ios-chip-count="Messages">1</span>
                       </button>
                       <button type="button" class="ios-app-chip" data-ios-app-filter="WhatsApp" aria-pressed="false">
                         <span class="ios-chip-dot chip-whatsapp" aria-hidden="true"></span>
                         <span>WhatsApp</span>
-                        <span class="ios-chip-count">1</span>
+                        <span class="ios-chip-count" data-ios-chip-count="WhatsApp">1</span>
                       </button>
                       <button type="button" class="ios-app-chip" data-ios-app-filter="Gmail" aria-pressed="false">
                         <span class="ios-chip-dot chip-gmail" aria-hidden="true"></span>
                         <span>Gmail</span>
-                        <span class="ios-chip-count">1</span>
+                        <span class="ios-chip-count" data-ios-chip-count="Gmail">1</span>
                       </button>
                     </div>
 
                     <div id="demo-ios-alert-list" class="ios-plain-list"></div>
+
+                    <div id="ios-bulk-bar" class="ios-bulk-bar" hidden>
+                      <span id="ios-bulk-count" class="ios-bulk-count">1</span>
+                      <button type="button" class="ios-bulk-btn" data-ios-bulk="read">Mark Read</button>
+                      <button type="button" class="ios-bulk-btn" data-ios-bulk="flag">Flag</button>
+                      <button type="button" class="ios-bulk-btn ios-bulk-done" data-ios-bulk="clear">Done</button>
+                    </div>
                   </div>
 
                   <div id="ios-inbox-detail-view" class="ios-detail-view" hidden>
@@ -756,6 +932,11 @@
                     <div id="ios-detail-meta" class="ios-detail-meta"></div>
                     <h3 id="ios-detail-title" class="ios-detail-title"></h3>
                     <p id="ios-detail-body" class="ios-detail-body"></p>
+                    <div class="ios-detail-actions">
+                      <span id="ios-detail-open-btn" class="ios-detail-pill ios-detail-pill-primary">Open in App</span>
+                      <button type="button" id="ios-detail-read-btn" class="ios-detail-pill">Mark Read</button>
+                      <button type="button" id="ios-detail-flag-btn" class="ios-detail-pill">Flag</button>
+                    </div>
                     <div class="ios-grouped-card">
                       <div class="ios-detail-row">
                         <span class="ios-row-label">Person</span>
@@ -779,26 +960,32 @@
 
                 <!-- iOS Today -->
                 <div class="ios-panel" data-ios-panel="today" role="tabpanel" hidden>
-                  <div class="ios-nav-bar">
-                    <span class="ios-large-title">Today</span>
-                    <span class="ios-nav-sub">3 due</span>
+                  <div class="ios-nav-bar ios-nav-inline">
+                    <span class="ios-inline-title">Today</span>
+                    <span id="ios-today-due-label" class="ios-nav-sub">3 due</span>
                   </div>
-                  <ul class="ios-grouped-list">
-                    <li class="followup-row ios-followup-row" data-followup-id="f1">
+                  <div class="ios-chip-bar" role="group" aria-label="Filter Today by workspace">
+                    <button type="button" class="ios-app-chip" data-ios-today-ws="all" aria-pressed="true"><span>All</span></button>
+                    <button type="button" class="ios-app-chip" data-ios-today-ws="Friends" aria-pressed="false"><span>Friends</span></button>
+                    <button type="button" class="ios-app-chip" data-ios-today-ws="Home" aria-pressed="false"><span>Home</span></button>
+                    <button type="button" class="ios-app-chip" data-ios-today-ws="Work" aria-pressed="false"><span>Work</span></button>
+                  </div>
+                  <ul id="ios-today-list" class="ios-grouped-list">
+                    <li class="followup-row ios-followup-row" data-followup-id="f1" data-followup-ws="Friends">
                       <div>
                         <div class="followup-title ios-row-title">Reply to Hannah Park about Thursday</div>
                         <div class="ios-row-sub">Thu 12:00 PM &middot; Messages &middot; Friends</div>
                       </div>
                       <button type="button" class="followup-toggle" data-toggle-followup="f1" aria-pressed="false">Done</button>
                     </li>
-                    <li class="followup-row ios-followup-row" data-followup-id="f2">
+                    <li class="followup-row ios-followup-row" data-followup-id="f2" data-followup-ws="Home">
                       <div>
                         <div class="followup-title ios-row-title">Confirm 4 PM tile drop-off with Marco</div>
                         <div class="ios-row-sub">Today 3:00 PM &middot; WhatsApp &middot; Home</div>
                       </div>
                       <button type="button" class="followup-toggle" data-toggle-followup="f2" aria-pressed="false">Done</button>
                     </li>
-                    <li class="followup-row ios-followup-row" data-followup-id="f3">
+                    <li class="followup-row ios-followup-row" data-followup-id="f3" data-followup-ws="Work">
                       <div>
                         <div class="followup-title ios-row-title">Send Priya Nair a note for coffee</div>
                         <div class="ios-row-sub">Fri 10:00 AM &middot; Gmail &middot; Work</div>
@@ -810,35 +997,49 @@
 
                 <!-- iOS People -->
                 <div class="ios-panel" data-ios-panel="people" role="tabpanel" hidden>
-                  <div class="ios-nav-bar">
-                    <span class="ios-large-title">People</span>
-                    <span class="ios-nav-sub">4</span>
+                  <div class="ios-nav-bar ios-nav-inline">
+                    <span class="ios-inline-title">People</span>
+                    <div class="ios-mini-seg" role="group" aria-label="iPhone people view">
+                      <button type="button" class="ios-mini-seg-btn" data-ios-people-mode="list" aria-pressed="true">List</button>
+                      <button type="button" class="ios-mini-seg-btn" data-ios-people-mode="map" aria-pressed="false">Map</button>
+                    </div>
                   </div>
-                  <div class="ios-search-field" aria-hidden="true">
-                    <svg viewBox="0 0 16 16" width="12" height="12"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" /><line x1="10.4" y1="10.4" x2="13.8" y2="13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-                    <span>Search people</span>
+                  <div id="ios-people-list-pane">
+                    <div class="ios-grouped-card ios-profile-block">
+                      <div class="ios-profile-name">Hannah Park</div>
+                      <div class="ios-row-sub">Friends, Running club</div>
+                      <p class="ios-profile-note">
+                        Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
+                      </p>
+                    </div>
+                    <ul class="ios-grouped-list">
+                      <li class="ios-list-item">
+                        <div class="ios-row-title">Marco Rossi</div>
+                        <div class="ios-row-sub">Home &middot; WhatsApp &middot; Today 09:48</div>
+                      </li>
+                      <li class="ios-list-item">
+                        <div class="ios-row-title">Priya Nair</div>
+                        <div class="ios-row-sub">Work &middot; Gmail &middot; Yesterday</div>
+                      </li>
+                      <li class="ios-list-item">
+                        <div class="ios-row-title">Daniel Okafor</div>
+                        <div class="ios-row-sub">Community &middot; LinkedIn &middot; Yesterday</div>
+                      </li>
+                    </ul>
                   </div>
-                  <div class="ios-grouped-card ios-profile-block">
-                    <div class="ios-profile-name">Hannah Park</div>
-                    <div class="ios-row-sub">Friends, Running club</div>
-                    <p class="ios-profile-note">
-                      Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.
-                    </p>
+                  <div id="ios-people-map-pane" class="ios-people-map-pane" hidden>
+                    <div class="ios-map-canvas" aria-label="iPhone People Map">
+                      <div class="map-ring map-ring-outer" aria-hidden="true"></div>
+                      <div class="map-ring map-ring-mid" aria-hidden="true"></div>
+                      <div class="map-ring map-ring-inner" aria-hidden="true"></div>
+                      <div class="map-node map-node-you">You</div>
+                      <span class="map-node map-node-a is-selected"><span class="map-dot map-dot-friends" aria-hidden="true"></span>Hannah</span>
+                      <span class="map-node map-node-b"><span class="map-dot map-dot-home" aria-hidden="true"></span>Marco</span>
+                      <span class="map-node map-node-c"><span class="map-dot map-dot-work" aria-hidden="true"></span>Priya</span>
+                      <span class="map-node map-node-d"><span class="map-dot map-dot-community" aria-hidden="true"></span>Daniel</span>
+                    </div>
+                    <p class="ios-row-sub ios-map-caption">Concentric rings group contacts by recent activity across all your apps.</p>
                   </div>
-                  <ul class="ios-grouped-list">
-                    <li class="ios-list-item">
-                      <div class="ios-row-title">Marco Rossi</div>
-                      <div class="ios-row-sub">Home &middot; WhatsApp &middot; Today 09:48</div>
-                    </li>
-                    <li class="ios-list-item">
-                      <div class="ios-row-title">Priya Nair</div>
-                      <div class="ios-row-sub">Work &middot; Gmail &middot; Yesterday</div>
-                    </li>
-                    <li class="ios-list-item">
-                      <div class="ios-row-title">Daniel Okafor</div>
-                      <div class="ios-row-sub">Community &middot; LinkedIn &middot; Yesterday</div>
-                    </li>
-                  </ul>
                 </div>
 
                 <!-- iOS Notes -->
@@ -925,6 +1126,10 @@
                 </div>
               </div>
 
+              <div id="ios-undo-toast" class="ios-undo-toast" role="status" aria-live="polite" hidden>
+                <span id="ios-undo-text">Updated alerts</span>
+                <button type="button" id="ios-undo-btn" class="preview-undo-btn">Undo</button>
+              </div>
               <nav class="ios-tabbar" role="tablist" aria-label="iPhone app tabs">
                 <button type="button" class="ios-tab-btn" role="tab" data-ios-tab="inbox" aria-selected="true">
                   <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" d="M2.5 10.5 4 4h10l1.5 6.5V14h-13v-3.5Zm0 0h3.8l1.2 1.8h3l1.2-1.8h3.8" /></svg>
@@ -972,6 +1177,322 @@
                   <span>Get on iOS App Store</span>
                 </a>
                 <a class="action-secondary" href="/ios-setup">Interactive iOS setup guide &rarr;</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- iPad Interactive Preview (new 3rd tab, shared iCloud state) -->
+        <div id="demo-ipad-stage" class="ipad-stage" hidden>
+          <div class="ipad-device" aria-label="Interactive Notifdex for iPad preview">
+            <div class="ipad-statusbar" aria-hidden="true">
+              <span>9:41 &middot; Tue Dec 15</span>
+              <span class="ipad-status-right">Wi-Fi &middot; iCloud Synced &middot; 100%</span>
+            </div>
+
+            <div class="ipad-top-bar">
+              <div class="ipad-brand">
+                <img src="/app-icon.png" alt="" width="18" height="18" />
+                <span>Notifdex</span>
+              </div>
+              <nav class="ipad-tabbar" role="tablist" aria-label="iPad app tabs">
+                <button type="button" class="ipad-tab-btn" role="tab" data-ipad-tab="inbox" aria-selected="true">Inbox</button>
+                <button type="button" class="ipad-tab-btn" role="tab" data-ipad-tab="today" aria-selected="false">Today <span id="ipad-today-badge" class="ipad-tab-badge">3</span></button>
+                <button type="button" class="ipad-tab-btn" role="tab" data-ipad-tab="people" aria-selected="false">People</button>
+                <button type="button" class="ipad-tab-btn" role="tab" data-ipad-tab="notes" aria-selected="false">Notes</button>
+              </nav>
+              <div class="ipad-top-actions">
+                <button type="button" id="ipad-group-toggle" class="ipad-pill-btn" aria-pressed="false">Group by App</button>
+                <button type="button" id="ipad-select-toggle" class="ipad-pill-btn" aria-pressed="false">Select</button>
+              </div>
+            </div>
+
+            <div class="ipad-body">
+              <!-- iPad Inbox Split View -->
+              <div class="ipad-panel" data-ipad-panel="inbox" role="tabpanel">
+                <div class="ipad-split">
+                  <div class="ipad-list-col">
+                    <div class="ios-segmented ios-liquid-segmented" role="group" aria-label="Filter iPad inbox scope">
+                      <button type="button" class="ios-seg-btn" data-ipad-filter="all" aria-pressed="true">All</button>
+                      <button type="button" class="ios-seg-btn" data-ipad-filter="unread" aria-pressed="false">Unread</button>
+                      <button type="button" class="ios-seg-btn" data-ipad-filter="flagged" aria-pressed="false">Flagged</button>
+                    </div>
+                    <div id="ipad-bulk-bar" class="mac-bulk-bar" hidden>
+                      <span id="ipad-bulk-count" class="mac-bulk-count">1 selected</span>
+                      <div class="mac-bulk-actions">
+                        <button type="button" class="mini-btn" data-ipad-bulk="read">Mark Read</button>
+                        <button type="button" class="mini-btn" data-ipad-bulk="flag">Flag</button>
+                        <button type="button" class="mini-btn" data-ipad-bulk="clear">Done</button>
+                      </div>
+                    </div>
+                    <div id="demo-ipad-alert-list" class="ios-plain-list"></div>
+                  </div>
+
+                  <div class="ipad-detail-col" aria-live="polite">
+                    <div id="ipad-detail-meta" class="ios-detail-meta"></div>
+                    <h3 id="ipad-detail-title" class="ipad-detail-title"></h3>
+                    <p id="ipad-detail-body" class="ipad-detail-body"></p>
+                    <div class="ios-detail-actions">
+                      <span id="ipad-detail-open-btn" class="ios-detail-pill ios-detail-pill-primary">Open in App</span>
+                      <button type="button" id="ipad-detail-read-btn" class="ios-detail-pill">Mark Read</button>
+                      <button type="button" id="ipad-detail-flag-btn" class="ios-detail-pill">Flag</button>
+                      <button type="button" id="ipad-detail-save-btn" class="ios-detail-pill">Save</button>
+                    </div>
+                    <div class="ios-grouped-card">
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Person</span>
+                        <span id="ipad-detail-person" class="ios-row-val"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Workspace</span>
+                        <span id="ipad-detail-workspace" class="ios-row-val"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Follow-up</span>
+                        <span id="ipad-detail-followup" class="ios-row-val"></span>
+                      </div>
+                      <div class="ios-detail-row">
+                        <span class="ios-row-label">Sync</span>
+                        <span class="ios-row-val">Private iCloud &middot; Mac, iPhone, iPad, Watch</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- iPad Today -->
+              <div class="ipad-panel" data-ipad-panel="today" role="tabpanel" hidden>
+                <div class="ipad-single-pane">
+                  <div class="ipad-pane-head">
+                    <h3>Today</h3>
+                    <span id="ipad-today-due-label" class="ios-nav-sub">3 due</span>
+                  </div>
+                  <ul class="ios-grouped-list">
+                    <li class="followup-row ios-followup-row" data-followup-id="f1">
+                      <div>
+                        <div class="followup-title ios-row-title">Reply to Hannah Park about Thursday</div>
+                        <div class="ios-row-sub">Thu 12:00 PM &middot; Messages &middot; Friends</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f1" aria-pressed="false">Done</button>
+                    </li>
+                    <li class="followup-row ios-followup-row" data-followup-id="f2">
+                      <div>
+                        <div class="followup-title ios-row-title">Confirm 4 PM tile drop-off with Marco</div>
+                        <div class="ios-row-sub">Today 3:00 PM &middot; WhatsApp &middot; Home</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f2" aria-pressed="false">Done</button>
+                    </li>
+                    <li class="followup-row ios-followup-row" data-followup-id="f3">
+                      <div>
+                        <div class="followup-title ios-row-title">Send Priya Nair a note for coffee</div>
+                        <div class="ios-row-sub">Fri 10:00 AM &middot; Gmail &middot; Work</div>
+                      </div>
+                      <button type="button" class="followup-toggle" data-toggle-followup="f3" aria-pressed="false">Done</button>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <!-- iPad People -->
+              <div class="ipad-panel" data-ipad-panel="people" role="tabpanel" hidden>
+                <div class="ipad-split">
+                  <div class="ipad-list-col">
+                    <ul class="ios-grouped-list">
+                      <li class="ios-list-item">
+                        <div class="ios-row-title">Hannah Park</div>
+                        <div class="ios-row-sub">Friends, Running club &middot; Inner ring</div>
+                      </li>
+                      <li class="ios-list-item">
+                        <div class="ios-row-title">Marco Rossi</div>
+                        <div class="ios-row-sub">Home &middot; WhatsApp &middot; Today 09:48</div>
+                      </li>
+                      <li class="ios-list-item">
+                        <div class="ios-row-title">Priya Nair</div>
+                        <div class="ios-row-sub">Work &middot; Gmail &middot; Yesterday</div>
+                      </li>
+                      <li class="ios-list-item">
+                        <div class="ios-row-title">Daniel Okafor</div>
+                        <div class="ios-row-sub">Community &middot; LinkedIn &middot; Yesterday</div>
+                      </li>
+                    </ul>
+                  </div>
+                  <div class="ipad-detail-col">
+                    <div class="ios-map-canvas ipad-map-canvas" aria-label="iPad People Map">
+                      <div class="map-ring map-ring-outer" aria-hidden="true"></div>
+                      <div class="map-ring map-ring-mid" aria-hidden="true"></div>
+                      <div class="map-ring map-ring-inner" aria-hidden="true"></div>
+                      <div class="map-node map-node-you">You</div>
+                      <span class="map-node map-node-a is-selected"><span class="map-dot map-dot-friends" aria-hidden="true"></span>Hannah Park</span>
+                      <span class="map-node map-node-b"><span class="map-dot map-dot-home" aria-hidden="true"></span>Marco Rossi</span>
+                      <span class="map-node map-node-c"><span class="map-dot map-dot-work" aria-hidden="true"></span>Priya Nair</span>
+                      <span class="map-node map-node-d"><span class="map-dot map-dot-community" aria-hidden="true"></span>Daniel Okafor</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- iPad Notes -->
+              <div class="ipad-panel" data-ipad-panel="notes" role="tabpanel" hidden>
+                <div class="ipad-single-pane">
+                  <div class="ipad-pane-head">
+                    <h3>Notes</h3>
+                    <span class="ios-nav-sub">Synced over Private iCloud</span>
+                  </div>
+                  <ul class="ios-grouped-list">
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Hannah Park</div>
+                      <div class="ios-row-sub">People Note &middot; Updated today</div>
+                      <div class="ios-row-excerpt">Training for the half marathon in May. Her sister’s physical therapist is in Ballard—ask for the name on Thursday.</div>
+                    </li>
+                    <li class="ios-list-item">
+                      <div class="ios-row-title">Kitchen remodel</div>
+                      <div class="ios-row-sub">Personal &middot; Home</div>
+                      <div class="ios-row-excerpt">Marco bringing warm limestone tile samples at 4 PM today.</div>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div id="ipad-undo-toast" class="preview-undo-toast" role="status" aria-live="polite" hidden>
+              <span id="ipad-undo-text">Updated alerts</span>
+              <button type="button" id="ipad-undo-btn" class="preview-undo-btn">Undo</button>
+            </div>
+            <div class="ios-home-indicator" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <!-- Apple Watch Interactive Preview (new 4th tab, stacked bezel + complications left column) -->
+        <div id="demo-watch-stage" class="watch-stage" hidden>
+          <div class="watch-stage-grid">
+            <div class="watch-left-stack">
+              <div id="watch-device-frame" class="watch-device" data-wrist-down="false" aria-label="Interactive Notifdex for Apple Watch preview">
+                <span class="watch-crown" aria-hidden="true"></span>
+                <span class="watch-side-btn" aria-hidden="true"></span>
+                <div class="watch-screen">
+                  <div class="watch-statusbar" aria-hidden="true">
+                    <span id="watch-nav-caption" class="watch-status-title">Pulse</span>
+                    <span class="watch-status-time">9:41</span>
+                  </div>
+
+                  <!-- Watch Pulse Home (matches WatchPulseViews.swift) -->
+                  <div id="watch-view-home" class="watch-view">
+                    <button type="button" id="watch-hero-btn" class="watch-hero-card">
+                      <div class="watch-hero-top">
+                        <span id="watch-unread-num" class="watch-hero-count">2</span>
+                        <span class="watch-hero-label">Unread</span>
+                      </div>
+                      <div class="watch-hero-sub">
+                        <span class="watch-icloud-dot" aria-hidden="true"></span>
+                        <span id="watch-visible-today">4 visible today</span>
+                      </div>
+                    </button>
+
+                    <div class="watch-spark-card">
+                      <div class="watch-spark-head">
+                        <span>Last 12 Hours</span>
+                        <span class="watch-spark-now">Now</span>
+                      </div>
+                      <div id="watch-sparkline" class="watch-spark-bars" aria-hidden="true"></div>
+                    </div>
+
+                    <div class="watch-section-label">Unread by App</div>
+                    <div id="watch-app-bars" class="watch-app-bars"></div>
+
+                    <div class="watch-section-label">Queues</div>
+                    <div class="watch-queue-grid">
+                      <button type="button" class="watch-queue-btn" data-watch-queue="today">
+                        <span>Today</span>
+                        <span id="watch-q-today" class="watch-queue-count">3</span>
+                      </button>
+                      <button type="button" class="watch-queue-btn" data-watch-queue="flagged">
+                        <span>Flagged</span>
+                        <span id="watch-q-flagged" class="watch-queue-count">2</span>
+                      </button>
+                      <button type="button" class="watch-queue-btn" data-watch-queue="saved">
+                        <span>Saved</span>
+                        <span id="watch-q-saved" class="watch-queue-count">1</span>
+                      </button>
+                      <button type="button" class="watch-queue-btn" data-watch-queue="people">
+                        <span>People</span>
+                        <span class="watch-queue-count">4</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Watch List View (Unread / App / Today / Flagged / Saved / People) -->
+                  <div id="watch-view-list" class="watch-view" hidden>
+                    <button type="button" id="watch-list-back" class="watch-back-btn">&lsaquo; Pulse</button>
+                    <div id="watch-list-items" class="watch-list-items"></div>
+                  </div>
+
+                  <!-- Watch Alert Detail Triage View -->
+                  <div id="watch-view-detail" class="watch-view" hidden>
+                    <button type="button" id="watch-detail-back" class="watch-back-btn">&lsaquo; Back</button>
+                    <div id="watch-detail-meta" class="watch-detail-meta"></div>
+                    <div id="watch-detail-sender" class="watch-detail-sender watch-sensitive"></div>
+                    <p id="watch-detail-body" class="watch-detail-body watch-sensitive"></p>
+                    <div class="watch-detail-actions">
+                      <button type="button" id="watch-act-read" class="watch-action-btn watch-action-primary">Mark Read</button>
+                      <button type="button" id="watch-act-flag" class="watch-action-btn">Flag</button>
+                      <button type="button" id="watch-act-followup" class="watch-action-btn">Follow Up</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Watch Complications Strip (stacked beneath Watch bezel in left column) -->
+              <div id="watch-complications-strip" class="watch-complications" data-wrist-down="false" aria-label="Apple Watch WidgetKit complications">
+                <div class="watch-comp-card watch-comp-circular" aria-label="Circular unread gauge complication">
+                  <svg class="watch-gauge-svg" viewBox="0 0 56 56" width="54" height="54" aria-hidden="true">
+                    <circle class="watch-gauge-track" cx="28" cy="28" r="22" />
+                    <circle id="watch-gauge-arc" class="watch-gauge-arc" cx="28" cy="28" r="22" />
+                  </svg>
+                  <div class="watch-gauge-label">
+                    <span id="watch-comp-unread" class="watch-gauge-num">2</span>
+                    <span class="watch-gauge-cap">UNREAD</span>
+                  </div>
+                </div>
+
+                <div class="watch-comp-card watch-comp-rect" aria-label="Rectangular 12-hour Pulse complication">
+                  <div class="watch-comp-rect-head">
+                    <span class="watch-comp-brand">NOTIFDEX</span>
+                    <span id="watch-comp-rect-count" class="watch-comp-count">2 unread</span>
+                  </div>
+                  <div id="watch-comp-sparkline" class="watch-comp-spark" aria-hidden="true"></div>
+                  <div id="watch-comp-summary" class="watch-comp-summary watch-sensitive">Messages 1 &middot; WhatsApp 1</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ios-stage-aside">
+              <p class="ios-stage-eyebrow">Notifdex for Apple Watch</p>
+              <h3>Pulse and triage right on your wrist.</h3>
+              <p class="ios-stage-lead">
+                Tap <strong>Unread</strong>, an app bar, or a queue on the watch to triage any
+                alert—every <strong>Mark Read</strong>, <strong>Flag</strong>, or
+                <strong>Follow Up</strong> syncs live with the <strong>Mac</strong>,
+                <strong>iPhone</strong>, and <strong>iPad</strong> tabs above.
+              </p>
+
+              <div class="watch-privacy-control">
+                <div>
+                  <div class="watch-privacy-title">Wrist Down (Always-On)</div>
+                  <div class="watch-privacy-sub">Preview SwiftUI <code>.privacySensitive()</code> redaction on watch text &amp; complications.</div>
+                </div>
+                <button type="button" id="watch-wrist-down-toggle" class="watch-privacy-btn" aria-pressed="false">Off</button>
+              </div>
+
+              <ul class="ios-stage-points">
+                <li><strong>Included with iOS:</strong> Bundled inside the iPhone app—installs automatically via the iPhone Watch app with no separate download.</li>
+                <li><strong>Private iCloud sync:</strong> Syncs your Pulse, Today, Flagged, Saved, and People directly from your iPhone or Mac over CloudKit.</li>
+                <li><strong>Watch face complications:</strong> Circular unread gauge and Rectangular 12-hour Pulse sparkline backed by an App Group snapshot.</li>
+              </ul>
+              <div class="ios-stage-actions">
+                <a class="action-primary" href="https://apps.apple.com/us/app/notifdex/id6840114374" rel="noopener">
+                  <span>Included in iOS App Store</span>
+                </a>
+                <a class="action-secondary" href="/ios-setup#watchos-setup">Apple Watch setup steps &rarr;</a>
               </div>
             </div>
           </div>
@@ -1064,8 +1585,12 @@
                   <p class="arch-path-desc">Captures iPhone-only app alerts forwarded to your Mac via Apple’s iPhone Mirroring.</p>
                 </li>
                 <li class="arch-path-item">
-                  <div class="arch-path-title">iOS (iOS 27+)</div>
+                  <div class="arch-path-title">iOS &amp; iPadOS (27+)</div>
                   <p class="arch-path-desc">On-device capture via Apple Shortcuts Notification automations (<code>CaptureNotificationIntent</code>).</p>
+                </li>
+                <li class="arch-path-item arch-path-watch">
+                  <div class="arch-path-title">watchOS (Companion)</div>
+                  <p class="arch-path-desc">Glance &amp; triage from your wrist via Private iCloud sync from iPhone or Mac, plus WidgetKit complications.</p>
                 </li>
               </ul>
             </article>
@@ -1147,7 +1672,7 @@
                     <article class="arch-dest-card arch-dest-inbox">
                       <h4 class="arch-dest-title">Synced Inbox &amp; Relationship Notebook</h4>
                       <p class="arch-dest-desc">
-                        Searchable Inbox, People, Today follow-ups, and Notes across Mac, iPhone, and iPad.
+                        Searchable Inbox, People, Today follow-ups, Notes, and Watch Pulse across Mac, iPhone, iPad, and Apple Watch.
                       </p>
                       <div class="arch-dest-badge">
                         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -1180,7 +1705,7 @@
           <div class="arch-diagram-footer">
             <div class="arch-oss-callout">
               <span class="arch-oss-pill">100% Open Source &amp; Free</span>
-              <span class="arch-oss-copy">Free to use on Mac, iPhone, and iPad—no subscriptions, no paywalls, and fully inspectable source code.</span>
+              <span class="arch-oss-copy">Free to use on Mac, iPhone, iPad, and Apple Watch—no subscriptions, no paywalls, and fully inspectable source code.</span>
             </div>
             <a class="action-link arch-oss-link" href="https://github.com/notifdex/notifdex" rel="noopener">View source on GitHub &rarr;</a>
           </div>
@@ -1231,8 +1756,8 @@
         <div class="section-intro install-intro">
           <h2>Get Notifdex</h2>
           <p>
-            Free, open source, and local-first on Mac, iPhone, and iPad. Use either standalone, or
-            pair them with optional private Apple iCloud sync.
+            Free, open source, and local-first on Mac, iPhone, iPad, and Apple Watch. Use either
+            standalone, or pair them with optional private Apple iCloud sync.
           </p>
         </div>
 
@@ -1285,7 +1810,7 @@ open /Applications/Notifdex.app</code></pre>
 
           <div id="ios-setup" class="platform-card">
             <div class="platform-card-header">
-              <span class="platform-pill platform-ios">iPhone &amp; iPad</span>
+              <span class="platform-pill platform-ios">iPhone, iPad &amp; Apple Watch</span>
               <span class="platform-card-req">Requires iOS 27 / iPadOS 27 or later</span>
             </div>
             <h3>Capture on iPhone &amp; iPad</h3>
@@ -1293,6 +1818,10 @@ open /Applications/Notifdex.app</code></pre>
               Save incoming alerts directly on your iPhone or iPad—even when your Mac is asleep—and
               triage Inbox, Today, People, and Notes on the go.
             </p>
+            <div class="watch-included-callout">
+              <span class="platform-pill platform-watchos">Includes Apple Watch app &amp; complications</span>
+              <span class="watch-included-note">Installs automatically via the iPhone Watch app and syncs over Private iCloud.</span>
+            </div>
             <div class="code-frame">
               <div class="code-bar">
                 <span>1-tap Apple Shortcut (iOS 27+)</span>

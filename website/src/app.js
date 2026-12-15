@@ -818,10 +818,12 @@
       captured: "Today, 10:14 AM · Forwarded from iPhone",
       unread: true,
       flagged: true,
+      saved: true,
       person: "Hannah Park",
       workspace: "Friends",
       action: "Open in Messages",
       followup: "Thursday, 12:00 PM",
+      followupId: "f1",
     },
     {
       id: "alert-2",
@@ -834,10 +836,12 @@
       captured: "Today, 9:48 AM · Forwarded from iPhone",
       unread: true,
       flagged: false,
+      saved: false,
       person: "Marco Rossi",
       workspace: "Home",
       action: "Open in WhatsApp",
       followup: "Today, 3:00 PM",
+      followupId: "f2",
     },
     {
       id: "alert-3",
@@ -850,10 +854,12 @@
       captured: "Yesterday, 6:22 PM · Forwarded from iPhone",
       unread: false,
       flagged: true,
+      saved: false,
       person: "Priya Nair",
       workspace: "Work",
       action: "Open in Gmail",
       followup: "Friday, 10:00 AM",
+      followupId: "f3",
     },
     {
       id: "alert-4",
@@ -866,12 +872,114 @@
       captured: "Yesterday, 3:05 PM · Forwarded from iPhone",
       unread: false,
       flagged: false,
+      saved: false,
       person: "Daniel Okafor",
       workspace: "Community",
       action: "Open in LinkedIn",
       followup: "None",
+      followupId: null,
     },
   ];
+
+  const baseHourlyBuckets = [0, 1, 0, 2, 3, 2, 1, 2, 4, 2, 1, 2];
+  const completedFollowups = new Set();
+  const macSelectedIds = new Set();
+  const iosSelectedIds = new Set();
+  const ipadSelectedIds = new Set();
+  let lastUndoSnapshot = null;
+  let undoTimerId = null;
+
+  const syncStatusEl = document.getElementById("preview-sync-status");
+  let syncPulseTimer = null;
+
+  function pulseCloudSync(sourceLabel) {
+    if (!syncStatusEl) return;
+    syncStatusEl.textContent = `Synced from ${sourceLabel}`;
+    syncStatusEl.classList.add("is-pulsing");
+    if (syncPulseTimer) window.clearTimeout(syncPulseTimer);
+    syncPulseTimer = window.setTimeout(() => {
+      syncStatusEl.classList.remove("is-pulsing");
+      syncStatusEl.textContent = "iCloud synced";
+    }, 1800);
+  }
+
+  function snapshotAlertStates() {
+    return sampleAlerts.map((a) => ({
+      id: a.id,
+      unread: a.unread,
+      flagged: a.flagged,
+      saved: a.saved,
+    }));
+  }
+
+  function restoreAlertStates(snapshot) {
+    if (!snapshot) return;
+    for (const saved of snapshot) {
+      const target = sampleAlerts.find((a) => a.id === saved.id);
+      if (target) {
+        target.unread = saved.unread;
+        target.flagged = saved.flagged;
+        target.saved = saved.saved;
+      }
+    }
+    hideAllUndoToasts();
+    syncAllDevices("Undo");
+  }
+
+  function hideAllUndoToasts() {
+    for (const id of ["mac-undo-toast", "ios-undo-toast", "ipad-undo-toast"]) {
+      const el = document.getElementById(id);
+      if (el) el.hidden = true;
+    }
+  }
+
+  function showUndoToast(surface, message, snapshot) {
+    lastUndoSnapshot = snapshot;
+    hideAllUndoToasts();
+    const toastId = `${surface}-undo-toast`;
+    const textId = `${surface}-undo-text`;
+    const toast = document.getElementById(toastId);
+    const text = document.getElementById(textId);
+    if (text) text.textContent = message;
+    if (toast) toast.hidden = false;
+    if (undoTimerId) window.clearTimeout(undoTimerId);
+    undoTimerId = window.setTimeout(() => {
+      hideAllUndoToasts();
+      lastUndoSnapshot = null;
+    }, 5000);
+  }
+
+  for (const btnId of ["mac-undo-btn", "ios-undo-btn", "ipad-undo-btn"]) {
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.addEventListener("click", () => restoreAlertStates(lastUndoSnapshot));
+    }
+  }
+
+  function getOpenFollowupCount() {
+    return ["f1", "f2", "f3"].filter((id) => !completedFollowups.has(id)).length;
+  }
+
+  function getUnreadCount() {
+    return sampleAlerts.filter((a) => a.unread).length;
+  }
+
+  function getFlaggedCount() {
+    return sampleAlerts.filter((a) => a.flagged).length;
+  }
+
+  function getSavedCount() {
+    return sampleAlerts.filter((a) => a.saved).length;
+  }
+
+  function getUnreadByApp() {
+    const map = new Map();
+    for (const item of sampleAlerts) {
+      if (!item.unread) continue;
+      map.set(item.app, (map.get(item.app) || 0) + 1);
+    }
+    return Array.from(map.entries()).map(([app, count]) => ({ app, count }));
+  }
 
   // Atelier pigment switcher
   const appWindow = document.getElementById("demo-app-window");
@@ -884,6 +992,182 @@
         other.setAttribute("aria-pressed", String(other === btn));
       }
     });
+  }
+
+  // Mac collapsible sidebar & inspector toggles
+  const macToggleSidebar = document.getElementById("mac-toggle-sidebar");
+  const macToggleInspector = document.getElementById("mac-toggle-inspector");
+  if (macToggleSidebar && appWindow) {
+    macToggleSidebar.addEventListener("click", () => {
+      const collapsed = appWindow.classList.toggle("is-sidebar-collapsed");
+      macToggleSidebar.setAttribute("aria-pressed", String(collapsed));
+    });
+  }
+  if (macToggleInspector && appWindow) {
+    macToggleInspector.addEventListener("click", () => {
+      const collapsed = appWindow.classList.toggle("is-inspector-collapsed");
+      macToggleInspector.setAttribute("aria-pressed", String(collapsed));
+    });
+  }
+
+  // Mac Hybrid Menu Bar Popover
+  const menuBarTrigger = document.getElementById("mac-menubar-trigger");
+  const menuBarPopover = document.getElementById("mac-menubar-popover");
+  const menuBarClose = document.getElementById("mac-menubar-close");
+  const menuBarTabButtons = Array.from(document.querySelectorAll("[data-menubar-tab]"));
+  const menuBarFilterButtons = Array.from(document.querySelectorAll("[data-menubar-filter]"));
+  const menuBarFeedPane = document.getElementById("mac-menubar-feed-pane");
+  const menuBarPulsePane = document.getElementById("mac-menubar-pulse-pane");
+  const menuBarListEl = document.getElementById("mac-menubar-list");
+  let menuBarFilter = "all";
+
+  function setMenuBarOpen(open) {
+    if (!menuBarPopover || !menuBarTrigger) return;
+    menuBarPopover.hidden = !open;
+    menuBarTrigger.setAttribute("aria-expanded", String(open));
+  }
+
+  if (menuBarTrigger) {
+    menuBarTrigger.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      setMenuBarOpen(menuBarPopover ? menuBarPopover.hidden : false);
+    });
+  }
+  if (menuBarClose) {
+    menuBarClose.addEventListener("click", () => setMenuBarOpen(false));
+  }
+  for (const btn of menuBarTabButtons) {
+    btn.addEventListener("click", () => {
+      const isPulse = btn.dataset.menubarTab === "pulse";
+      if (menuBarFeedPane) menuBarFeedPane.hidden = isPulse;
+      if (menuBarPulsePane) menuBarPulsePane.hidden = !isPulse;
+      for (const other of menuBarTabButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+    });
+  }
+  for (const btn of menuBarFilterButtons) {
+    btn.addEventListener("click", () => {
+      menuBarFilter = btn.dataset.menubarFilter || "all";
+      for (const other of menuBarFilterButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      renderMenuBarPopover();
+    });
+  }
+
+  function renderMenuBarPopover() {
+    const unread = getUnreadCount();
+    const badge = document.getElementById("mac-menubar-badge");
+    if (badge) {
+      badge.textContent = String(unread);
+      badge.hidden = unread === 0;
+    }
+    const unreadNum = document.getElementById("mac-menubar-unread-num");
+    if (unreadNum) unreadNum.textContent = String(unread);
+
+    if (menuBarListEl) {
+      const items = sampleAlerts.filter((item) => {
+        if (menuBarFilter === "unread") return item.unread;
+        if (menuBarFilter === "people") return Boolean(item.person);
+        return true;
+      });
+      menuBarListEl.textContent = "";
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "menubar-pop-empty";
+        empty.textContent = "All caught up.";
+        menuBarListEl.appendChild(empty);
+      } else {
+        for (const item of items.slice(0, 3)) {
+          const row = document.createElement("div");
+          row.className = "menubar-pop-row";
+
+          const info = document.createElement("div");
+          info.className = "menubar-pop-info";
+
+          const top = document.createElement("div");
+          top.className = "alert-row-meta";
+          const src = document.createElement("span");
+          src.className = "alert-source";
+          if (item.unread) {
+            const dot = document.createElement("span");
+            dot.className = "unread-dot";
+            dot.setAttribute("aria-hidden", "true");
+            src.appendChild(dot);
+          }
+          src.appendChild(document.createTextNode(item.app));
+          const tm = document.createElement("span");
+          tm.className = "alert-time";
+          tm.textContent = item.time;
+          top.appendChild(src);
+          top.appendChild(tm);
+
+          const sender = document.createElement("div");
+          sender.className = "menubar-pop-sender";
+          sender.textContent = item.sender;
+
+          const excerpt = document.createElement("div");
+          excerpt.className = "menubar-pop-excerpt";
+          excerpt.textContent = item.body;
+
+          info.appendChild(top);
+          info.appendChild(sender);
+          info.appendChild(excerpt);
+
+          const act = document.createElement("button");
+          act.type = "button";
+          act.className = "menubar-row-btn";
+          act.textContent = item.unread ? "Read" : "Unread";
+          act.addEventListener("click", () => {
+            item.unread = !item.unread;
+            syncAllDevices("Mac Menu Bar");
+          });
+
+          row.appendChild(info);
+          row.appendChild(act);
+          menuBarListEl.appendChild(row);
+        }
+      }
+    }
+
+    const pulseBars = document.getElementById("mac-menubar-pulse-bars");
+    if (pulseBars) {
+      pulseBars.textContent = "";
+      const byApp = getUnreadByApp();
+      if (!byApp.length) {
+        const empty = document.createElement("div");
+        empty.className = "menubar-pop-empty";
+        empty.textContent = "Zero unread across all apps.";
+        pulseBars.appendChild(empty);
+      } else {
+        const maxC = Math.max(1, ...byApp.map((b) => b.count));
+        for (const bucket of byApp) {
+          const itemEl = document.createElement("div");
+          itemEl.className = "menubar-pulse-row";
+          const head = document.createElement("div");
+          head.className = "menubar-pulse-row-head";
+          const name = document.createElement("span");
+          name.textContent = bucket.app;
+          const cnt = document.createElement("span");
+          cnt.className = "menubar-pulse-row-count";
+          cnt.textContent = String(bucket.count);
+          head.appendChild(name);
+          head.appendChild(cnt);
+
+          const track = document.createElement("div");
+          track.className = "watch-bar-track";
+          const fill = document.createElement("div");
+          const pctStep = Math.max(1, Math.min(4, Math.round((bucket.count / maxC) * 4)));
+          fill.className = `watch-bar-fill bar-w-${pctStep * 25}`;
+          track.appendChild(fill);
+
+          itemEl.appendChild(head);
+          itemEl.appendChild(track);
+          pulseBars.appendChild(itemEl);
+        }
+      }
+    }
   }
 
   // Sidebar view switcher
@@ -902,11 +1186,258 @@
     });
   }
 
-  // Inbox list + inspector
+  // Agents workspace preview (matches AgentsWorkspaceView.swift HSplitView)
+  const agentsTabButtons = Array.from(document.querySelectorAll("[data-agents-tab]"));
+  const agentsPanes = {
+    "can-see": document.getElementById("agents-pane-can-see"),
+    blocked: document.getElementById("agents-pane-blocked"),
+    queries: document.getElementById("agents-pane-queries"),
+  };
+  const agentsMasterToggle = document.getElementById("mac-agents-master-toggle");
+  const agentsAppsListEl = document.getElementById("mac-agents-apps-list");
+  const agentsBlockedListEl = document.getElementById("mac-agents-blocked-list");
+  const agentsAllApps = ["Messages", "WhatsApp", "Gmail", "LinkedIn", "Chase"];
+  const agentsAllowedApps = new Set(["Messages", "WhatsApp", "Gmail"]);
+  let agentsMasterEnabled = true;
+  let agentsBlockedReasonFilter = "all";
+
+  const agentsKeywordBlockedSamples = [
+    {
+      app: "Messages",
+      time: "10:02",
+      reason: "keyword",
+      reasonLabel: "Blocked by keyword",
+      before: "Your ",
+      match: "verification code",
+      after: " is 482910. Never share this code.",
+    },
+    {
+      app: "Gmail",
+      time: "09:15",
+      reason: "keyword",
+      reasonLabel: "Blocked by keyword",
+      before: "Your ",
+      match: "one-time password",
+      after: " for portal sign-in expires in 5 minutes.",
+    },
+  ];
+
+  function renderAgentsWorkspace() {
+    const allowedCount = agentsMasterEnabled ? agentsAllowedApps.size : 0;
+    const subEl = document.getElementById("mac-agents-subtitle");
+    if (subEl) {
+      subEl.textContent = agentsMasterEnabled
+        ? `${allowedCount} ${allowedCount === 1 ? "app" : "apps"} allowed · 30 days · Read-only`
+        : "Paused · Local agent access is turned off";
+    }
+    const badgeEl = document.getElementById("mac-agents-allowed-badge");
+    if (badgeEl) badgeEl.textContent = `${allowedCount} allowed`;
+    if (agentsMasterToggle) {
+      agentsMasterToggle.setAttribute("aria-pressed", String(agentsMasterEnabled));
+    }
+
+    if (agentsAppsListEl) {
+      agentsAppsListEl.textContent = "";
+      const allowedGroup = agentsAllApps.filter((a) => agentsAllowedApps.has(a));
+      const offGroup = agentsAllApps.filter((a) => !agentsAllowedApps.has(a));
+
+      function appendAppSection(title, apps) {
+        const heading = document.createElement("div");
+        heading.className = "agents-app-section-head";
+        heading.textContent = `${title} (${apps.length})`;
+        agentsAppsListEl.appendChild(heading);
+
+        for (const appName of apps) {
+          const isOn = agentsAllowedApps.has(appName);
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "agents-app-row";
+          row.setAttribute("aria-pressed", String(isOn));
+
+          const name = document.createElement("span");
+          name.className = "agents-app-name";
+          name.textContent = appName;
+
+          const pill = document.createElement("span");
+          pill.className = isOn ? "agents-switch-pill is-on" : "agents-switch-pill";
+          pill.setAttribute("aria-hidden", "true");
+
+          row.appendChild(name);
+          row.appendChild(pill);
+          row.addEventListener("click", () => {
+            if (agentsAllowedApps.has(appName)) agentsAllowedApps.delete(appName);
+            else agentsAllowedApps.add(appName);
+            renderAgentsWorkspace();
+          });
+          agentsAppsListEl.appendChild(row);
+        }
+      }
+
+      appendAppSection("Allowed", allowedGroup);
+      appendAppSection("Off", offGroup);
+    }
+
+    const agentsAllowedList = document.getElementById("mac-agents-allowed-list");
+    if (agentsAllowedList) {
+      agentsAllowedList.textContent = "";
+      const visible = agentsMasterEnabled
+        ? sampleAlerts.filter((a) => agentsAllowedApps.has(a.app))
+        : [];
+      if (!visible.length) {
+        const empty = document.createElement("li");
+        empty.className = "preview-empty-state";
+        empty.textContent = agentsMasterEnabled
+          ? "No alerts visible — toggle an app on in the Apps pane."
+          : "Local agent access is off — nothing is shared with MCP clients.";
+        agentsAllowedList.appendChild(empty);
+      } else {
+        for (const item of visible) {
+          const li = document.createElement("li");
+          li.className = "agents-feed-card";
+          const meta = document.createElement("div");
+          meta.className = "alert-row-meta";
+          const src = document.createElement("span");
+          src.className = "alert-source";
+          src.textContent = `${item.app} · ${item.workspace} · ${item.unread ? "Unread" : "Read"}`;
+          const tm = document.createElement("span");
+          tm.className = "alert-time";
+          tm.textContent = item.time;
+          meta.appendChild(src);
+          meta.appendChild(tm);
+          const s = document.createElement("div");
+          s.className = "alert-sender";
+          s.textContent = item.sender;
+          const b = document.createElement("div");
+          b.className = "alert-excerpt";
+          b.textContent = item.body;
+          li.appendChild(meta);
+          li.appendChild(s);
+          li.appendChild(b);
+          agentsAllowedList.appendChild(li);
+        }
+      }
+    }
+
+    if (agentsBlockedListEl) {
+      agentsBlockedListEl.textContent = "";
+      const blockedEntries = [];
+      for (const kw of agentsKeywordBlockedSamples) {
+        blockedEntries.push(kw);
+      }
+      for (const item of sampleAlerts) {
+        if (!agentsMasterEnabled || !agentsAllowedApps.has(item.app)) {
+          blockedEntries.push({
+            app: item.app,
+            time: item.time,
+            reason: "app-off",
+            reasonLabel: agentsMasterEnabled ? "App not in allowlist" : "Access paused",
+            before: `${item.sender}: ${item.body}`,
+            match: "",
+            after: "",
+          });
+        }
+      }
+      if (!agentsAllowedApps.has("Chase")) {
+        blockedEntries.push({
+          app: "Chase",
+          time: "Yest",
+          reason: "app-off",
+          reasonLabel: "App not in allowlist",
+          before: "Direct deposit received · Hidden from all local MCP clients.",
+          match: "",
+          after: "",
+        });
+      }
+
+      const filtered = blockedEntries.filter(
+        (e) => agentsBlockedReasonFilter === "all" || e.reason === agentsBlockedReasonFilter
+      );
+      if (!filtered.length) {
+        const empty = document.createElement("li");
+        empty.className = "preview-empty-state";
+        empty.textContent = "No blocked items for this reason.";
+        agentsBlockedListEl.appendChild(empty);
+      } else {
+        for (const entry of filtered) {
+          const li = document.createElement("li");
+          li.className = "agents-feed-card";
+          const meta = document.createElement("div");
+          meta.className = "alert-row-meta";
+          const src = document.createElement("span");
+          src.className = "alert-source";
+          src.textContent = `${entry.app} · ${entry.reasonLabel}`;
+          const tm = document.createElement("span");
+          tm.className = "alert-time";
+          tm.textContent = entry.time;
+          meta.appendChild(src);
+          meta.appendChild(tm);
+
+          const ex = document.createElement("div");
+          ex.className = "alert-excerpt";
+          ex.appendChild(document.createTextNode(entry.before));
+          if (entry.match) {
+            const mark = document.createElement("mark");
+            mark.className = "rule-highlight";
+            mark.textContent = entry.match;
+            ex.appendChild(mark);
+          }
+          if (entry.after) {
+            ex.appendChild(document.createTextNode(entry.after));
+          }
+          li.appendChild(meta);
+          li.appendChild(ex);
+          agentsBlockedListEl.appendChild(li);
+        }
+      }
+    }
+  }
+
+  if (agentsMasterToggle) {
+    agentsMasterToggle.addEventListener("click", () => {
+      agentsMasterEnabled = !agentsMasterEnabled;
+      renderAgentsWorkspace();
+    });
+  }
+
+  for (const btn of agentsTabButtons) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.agentsTab || "can-see";
+      for (const other of agentsTabButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      for (const [key, pane] of Object.entries(agentsPanes)) {
+        if (pane) pane.hidden = key !== target;
+      }
+    });
+  }
+
+  const agentsReasonButtons = Array.from(document.querySelectorAll("[data-agents-reason]"));
+  for (const btn of agentsReasonButtons) {
+    btn.addEventListener("click", () => {
+      agentsBlockedReasonFilter = btn.dataset.agentsReason || "all";
+      for (const other of agentsReasonButtons) {
+        other.classList.toggle("is-selected", other === btn);
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      renderAgentsWorkspace();
+    });
+  }
+
+  // Mac Inbox list + inspector + checklist multi-select
   const alertListEl = document.getElementById("demo-alert-list");
   const filterButtons = Array.from(document.querySelectorAll("[data-inbox-filter]"));
+  const macSelectAllBtn = document.getElementById("mac-select-all");
+  const macBulkBar = document.getElementById("mac-bulk-bar");
+  const macBulkCount = document.getElementById("mac-bulk-count");
+  const macDetailReadBtn = document.getElementById("mac-detail-read-btn");
+  const macDetailFlagBtn = document.getElementById("mac-detail-flag-btn");
+  const macDetailSaveBtn = document.getElementById("mac-detail-save-btn");
   let activeFilter = "all";
   let selectedId = sampleAlerts[0].id;
+
+  function getSelectedMacAlert() {
+    return sampleAlerts.find((a) => a.id === selectedId) || sampleAlerts[0];
+  }
 
   function renderInspector(alert) {
     const fields = {
@@ -923,18 +1454,121 @@
       const el = document.getElementById(id);
       if (el) el.textContent = text;
     }
+    if (macDetailReadBtn) macDetailReadBtn.textContent = alert.unread ? "Mark Read" : "Mark Unread";
+    if (macDetailFlagBtn) macDetailFlagBtn.textContent = alert.flagged ? "Unflag" : "Flag";
+    if (macDetailSaveBtn) macDetailSaveBtn.textContent = alert.saved ? "Saved ✓" : "Save";
   }
 
-  function renderList() {
-    if (!alertListEl) return;
-    const items = sampleAlerts.filter((item) => {
+  if (macDetailReadBtn) {
+    macDetailReadBtn.addEventListener("click", () => {
+      const alert = getSelectedMacAlert();
+      alert.unread = !alert.unread;
+      syncAllDevices("Mac");
+    });
+  }
+  if (macDetailFlagBtn) {
+    macDetailFlagBtn.addEventListener("click", () => {
+      const alert = getSelectedMacAlert();
+      alert.flagged = !alert.flagged;
+      syncAllDevices("Mac");
+    });
+  }
+  if (macDetailSaveBtn) {
+    macDetailSaveBtn.addEventListener("click", () => {
+      const alert = getSelectedMacAlert();
+      alert.saved = !alert.saved;
+      syncAllDevices("Mac");
+    });
+  }
+
+  function getFilteredMacItems() {
+    return sampleAlerts.filter((item) => {
       if (activeFilter === "unread") return item.unread;
       if (activeFilter === "flagged") return item.flagged;
       return true;
     });
+  }
+
+  function updateMacBulkBar() {
+    if (macBulkBar) macBulkBar.hidden = macSelectedIds.size === 0;
+    if (macBulkCount) macBulkCount.textContent = `${macSelectedIds.size} selected`;
+    if (macSelectAllBtn) {
+      const visible = getFilteredMacItems();
+      const allSelected = visible.length > 0 && visible.every((i) => macSelectedIds.has(i.id));
+      macSelectAllBtn.setAttribute("aria-pressed", String(allSelected));
+      macSelectAllBtn.classList.toggle("is-checked", allSelected);
+    }
+  }
+
+  if (macSelectAllBtn) {
+    macSelectAllBtn.addEventListener("click", () => {
+      const visible = getFilteredMacItems();
+      const allSelected = visible.length > 0 && visible.every((i) => macSelectedIds.has(i.id));
+      if (allSelected) {
+        macSelectedIds.clear();
+      } else {
+        for (const item of visible) macSelectedIds.add(item.id);
+      }
+      renderList();
+    });
+  }
+
+  for (const btn of Array.from(document.querySelectorAll("[data-mac-bulk]"))) {
+    btn.addEventListener("click", () => {
+      const action = btn.dataset.macBulk;
+      if (action === "clear") {
+        macSelectedIds.clear();
+        renderList();
+        return;
+      }
+      if (!macSelectedIds.size) return;
+      const snap = snapshotAlertStates();
+      const count = macSelectedIds.size;
+      for (const item of sampleAlerts) {
+        if (!macSelectedIds.has(item.id)) continue;
+        if (action === "read") item.unread = false;
+        if (action === "flag") item.flagged = true;
+      }
+      macSelectedIds.clear();
+      syncAllDevices("Mac");
+      showUndoToast("mac", action === "read" ? `Marked ${count} read` : `Flagged ${count} alerts`, snap);
+    });
+  }
+
+  function renderList() {
+    if (!alertListEl) return;
+    const items = getFilteredMacItems();
+    updateMacBulkBar();
 
     alertListEl.textContent = "";
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "preview-empty-state";
+      empty.textContent = "No alerts match this filter.";
+      alertListEl.appendChild(empty);
+      return;
+    }
+
     for (const item of items) {
+      const rowWrap = document.createElement("div");
+      rowWrap.className = "alert-row-wrap";
+      if (item.id === selectedId) rowWrap.classList.add("is-current");
+      if (macSelectedIds.has(item.id)) rowWrap.classList.add("is-selected");
+
+      const check = document.createElement("button");
+      check.type = "button";
+      check.className = "mac-check-btn";
+      const isChecked = macSelectedIds.has(item.id);
+      check.classList.toggle("is-checked", isChecked);
+      check.setAttribute("aria-pressed", String(isChecked));
+      check.setAttribute("aria-label", `Select ${item.sender}`);
+      check.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (macSelectedIds.has(item.id)) macSelectedIds.delete(item.id);
+        else macSelectedIds.add(item.id);
+        renderList();
+      });
+
       const row = document.createElement("button");
       row.type = "button";
       row.className = "alert-row";
@@ -952,6 +1586,13 @@
         src.appendChild(dot);
       }
       src.appendChild(document.createTextNode(`${item.app} · ${item.device}`));
+      if (item.flagged) {
+        const flag = document.createElement("span");
+        flag.className = "ios-flag-mark";
+        flag.textContent = " ⚑";
+        flag.setAttribute("aria-hidden", "true");
+        src.appendChild(flag);
+      }
 
       const time = document.createElement("span");
       time.className = "alert-time";
@@ -978,8 +1619,95 @@
         renderList();
       });
 
-      alertListEl.appendChild(row);
+      rowWrap.appendChild(check);
+      rowWrap.appendChild(row);
+      alertListEl.appendChild(rowWrap);
     }
+  }
+
+  function renderMacSecondaryViews() {
+    const unreadBadge = document.getElementById("mac-sidebar-unread-count");
+    if (unreadBadge) unreadBadge.textContent = String(getUnreadCount());
+    const todayBadge = document.getElementById("mac-sidebar-today-count");
+    if (todayBadge) todayBadge.textContent = String(getOpenFollowupCount());
+    const flaggedBadge = document.getElementById("mac-sidebar-flagged-count");
+    if (flaggedBadge) flaggedBadge.textContent = String(getFlaggedCount());
+    const savedBadge = document.getElementById("mac-sidebar-saved-count");
+    if (savedBadge) savedBadge.textContent = String(getSavedCount());
+
+    const flaggedList = document.getElementById("mac-flagged-list");
+    if (flaggedList) {
+      flaggedList.textContent = "";
+      const flagged = sampleAlerts.filter((a) => a.flagged);
+      if (!flagged.length) {
+        const li = document.createElement("li");
+        li.className = "alert-excerpt";
+        li.textContent = "No flagged alerts right now.";
+        flaggedList.appendChild(li);
+      } else {
+        for (const item of flagged) {
+          const li = document.createElement("li");
+          const meta = document.createElement("div");
+          meta.className = "alert-row-meta";
+          const src = document.createElement("span");
+          src.className = "alert-source";
+          src.textContent = `${item.app} · ${item.device}`;
+          const tm = document.createElement("span");
+          tm.className = "alert-time";
+          tm.textContent = item.time;
+          meta.appendChild(src);
+          meta.appendChild(tm);
+          const s = document.createElement("div");
+          s.className = "alert-sender";
+          s.textContent = item.sender;
+          const b = document.createElement("div");
+          b.className = "alert-excerpt";
+          b.textContent = item.body;
+          li.appendChild(meta);
+          li.appendChild(s);
+          li.appendChild(b);
+          flaggedList.appendChild(li);
+        }
+      }
+    }
+
+    const savedList = document.getElementById("mac-saved-list");
+    if (savedList) {
+      savedList.textContent = "";
+      const saved = sampleAlerts.filter((a) => a.saved);
+      if (!saved.length) {
+        const li = document.createElement("li");
+        li.className = "alert-excerpt";
+        li.textContent = "No saved alerts yet.";
+        savedList.appendChild(li);
+      } else {
+        for (const item of saved) {
+          const li = document.createElement("li");
+          const meta = document.createElement("div");
+          meta.className = "alert-row-meta";
+          const src = document.createElement("span");
+          src.className = "alert-source";
+          src.textContent = `${item.app} · ${item.device}`;
+          const tm = document.createElement("span");
+          tm.className = "alert-time";
+          tm.textContent = item.time;
+          meta.appendChild(src);
+          meta.appendChild(tm);
+          const s = document.createElement("div");
+          s.className = "alert-sender";
+          s.textContent = item.sender;
+          const b = document.createElement("div");
+          b.className = "alert-excerpt";
+          b.textContent = item.body;
+          li.appendChild(meta);
+          li.appendChild(s);
+          li.appendChild(b);
+          savedList.appendChild(li);
+        }
+      }
+    }
+
+    renderAgentsWorkspace();
   }
 
   for (const btn of filterButtons) {
@@ -992,58 +1720,65 @@
     });
   }
 
-  renderList();
-  renderInspector(sampleAlerts[0]);
-
-  // Today follow-up toggles (synced across Mac and iPhone previews)
-  const completedFollowups = new Set();
+  // Today follow-up toggles (synced across Mac, iPhone, iPad, and Apple Watch)
   const toggleButtons = Array.from(document.querySelectorAll("[data-toggle-followup]"));
 
-  function syncFollowupState(id) {
-    const isDone = completedFollowups.has(id);
-    const matchingRows = Array.from(document.querySelectorAll(`.followup-row[data-followup-id="${id}"]`));
-    for (const row of matchingRows) {
-      row.classList.toggle("is-done", isDone);
-      const btn = row.querySelector("[data-toggle-followup]");
-      if (btn) {
-        btn.textContent = isDone ? "Reopen" : "Done";
-        btn.setAttribute("aria-pressed", String(isDone));
+  function syncFollowupUI() {
+    for (const id of ["f1", "f2", "f3"]) {
+      const isDone = completedFollowups.has(id);
+      const matchingRows = Array.from(document.querySelectorAll(`.followup-row[data-followup-id="${id}"]`));
+      for (const row of matchingRows) {
+        row.classList.toggle("is-done", isDone);
+        const btn = row.querySelector("[data-toggle-followup]");
+        if (btn) {
+          btn.textContent = isDone ? "Reopen" : "Done";
+          btn.setAttribute("aria-pressed", String(isDone));
+        }
       }
     }
+    const openCount = getOpenFollowupCount();
+    const iosDue = document.getElementById("ios-today-due-label");
+    if (iosDue) iosDue.textContent = `${openCount} due`;
+    const ipadDue = document.getElementById("ipad-today-due-label");
+    if (ipadDue) ipadDue.textContent = `${openCount} due`;
+    const ipadTabBadge = document.getElementById("ipad-today-badge");
+    if (ipadTabBadge) ipadTabBadge.textContent = String(openCount);
+    const iosTabBadge = document.querySelector(".ios-tab-badge");
+    if (iosTabBadge) iosTabBadge.textContent = String(openCount);
   }
 
   for (const btn of toggleButtons) {
     btn.addEventListener("click", () => {
       const id = btn.dataset.toggleFollowup;
-      if (id) {
-        if (completedFollowups.has(id)) {
-          completedFollowups.delete(id);
-        } else {
-          completedFollowups.add(id);
-        }
-        syncFollowupState(id);
-        return;
-      }
-      const row = btn.closest(".followup-row");
-      if (!row) return;
-      const done = row.classList.toggle("is-done");
-      btn.textContent = done ? "Reopen" : "Done";
-      btn.setAttribute("aria-pressed", String(done));
+      if (!id) return;
+      if (completedFollowups.has(id)) completedFollowups.delete(id);
+      else completedFollowups.add(id);
+      syncAllDevices("Today");
     });
   }
 
-  // Mac / iPhone interactive preview switcher
+  // 4-device interactive preview switcher (Mac | iPhone | iPad | Watch)
   const previewPlatformButtons = Array.from(document.querySelectorAll("[data-preview-platform]"));
+  const macDesktopStage = document.getElementById("mac-desktop-stage");
   const iosStage = document.getElementById("demo-ios-stage");
+  const ipadStage = document.getElementById("demo-ipad-stage");
+  const watchStage = document.getElementById("demo-watch-stage");
   const macControls = document.getElementById("preview-mac-controls");
   const iosControls = document.getElementById("preview-ios-controls");
+  const ipadControls = document.getElementById("preview-ipad-controls");
+  const watchControls = document.getElementById("preview-watch-controls");
 
   function setPreviewPlatform(platform) {
-    const isIos = platform === "ios";
-    if (appWindow) appWindow.hidden = isIos;
-    if (iosStage) iosStage.hidden = !isIos;
-    if (macControls) macControls.hidden = isIos;
-    if (iosControls) iosControls.hidden = !isIos;
+    if (macDesktopStage) macDesktopStage.hidden = platform !== "macos";
+    if (appWindow) appWindow.hidden = platform !== "macos";
+    if (platform !== "macos") setMenuBarOpen(false);
+    if (iosStage) iosStage.hidden = platform !== "ios";
+    if (ipadStage) ipadStage.hidden = platform !== "ipad";
+    if (watchStage) watchStage.hidden = platform !== "watchos";
+    if (macControls) macControls.hidden = platform !== "macos";
+    if (iosControls) iosControls.hidden = platform !== "ios";
+    if (ipadControls) ipadControls.hidden = platform !== "ipad";
+    if (watchControls) watchControls.hidden = platform !== "watchos";
     for (const btn of previewPlatformButtons) {
       btn.setAttribute("aria-pressed", String(btn.dataset.previewPlatform === platform));
     }
@@ -1198,7 +1933,7 @@
     });
   }
 
-  // iPhone interactive preview: tabs, inbox list, scope + app filters, detail drill-in, setup subtabs
+  // iPhone interactive preview (v0.5.6): inline header + ellipsis menu, Group by App, tap-avatar checklist, live detail triage, Today workspace filter, People Map
   const iosTabButtons = Array.from(document.querySelectorAll("[data-ios-tab]"));
   const iosPanels = Array.from(document.querySelectorAll("[data-ios-panel]"));
   const iosAlertListEl = document.getElementById("demo-ios-alert-list");
@@ -1211,8 +1946,19 @@
   const iosSetupNavTitle = document.getElementById("ios-setup-nav-title");
   const iosSetupCapturePane = document.getElementById("ios-setup-capture-pane");
   const iosSetupSyncPane = document.getElementById("ios-setup-sync-pane");
+  const iosMoreBtn = document.getElementById("ios-more-btn");
+  const iosMoreMenu = document.getElementById("ios-more-menu");
+  const iosGroupToggle = document.getElementById("ios-group-toggle");
+  const iosSelectToggle = document.getElementById("ios-select-toggle");
+  const iosBulkBar = document.getElementById("ios-bulk-bar");
+  const iosBulkCount = document.getElementById("ios-bulk-count");
+  const iosDetailReadBtn = document.getElementById("ios-detail-read-btn");
+  const iosDetailFlagBtn = document.getElementById("ios-detail-flag-btn");
   let iosActiveFilter = "all";
   let iosActiveApp = "all";
+  let iosGroupByApp = false;
+  let iosSelectMode = false;
+  let iosActiveDetailId = null;
 
   const iosAppGlyphs = {
     Messages: "💬",
@@ -1221,11 +1967,75 @@
     LinkedIn: "in",
   };
 
-  function openIosDetail(alert) {
+  if (iosMoreBtn && iosMoreMenu) {
+    iosMoreBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const willOpen = iosMoreMenu.hidden;
+      iosMoreMenu.hidden = !willOpen;
+      iosMoreBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    document.addEventListener("click", (ev) => {
+      if (!iosMoreMenu.hidden && !iosMoreMenu.contains(ev.target) && ev.target !== iosMoreBtn) {
+        iosMoreMenu.hidden = true;
+        iosMoreBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+
+  if (iosGroupToggle) {
+    iosGroupToggle.addEventListener("click", () => {
+      iosGroupByApp = !iosGroupByApp;
+      iosGroupToggle.setAttribute("aria-checked", String(iosGroupByApp));
+      iosGroupToggle.textContent = iosGroupByApp ? "✓ Group by App" : "Group by App";
+      if (iosMoreMenu) iosMoreMenu.hidden = true;
+      if (iosMoreBtn) iosMoreBtn.setAttribute("aria-expanded", "false");
+      renderIosList();
+    });
+  }
+
+  if (iosSelectToggle) {
+    iosSelectToggle.addEventListener("click", () => {
+      iosSelectMode = !iosSelectMode;
+      if (!iosSelectMode) iosSelectedIds.clear();
+      if (iosMoreMenu) iosMoreMenu.hidden = true;
+      if (iosMoreBtn) iosMoreBtn.setAttribute("aria-expanded", "false");
+      renderIosList();
+    });
+  }
+
+  for (const btn of Array.from(document.querySelectorAll("[data-ios-bulk]"))) {
+    btn.addEventListener("click", () => {
+      const action = btn.dataset.iosBulk;
+      if (action === "clear") {
+        iosSelectedIds.clear();
+        iosSelectMode = false;
+        renderIosList();
+        return;
+      }
+      if (!iosSelectedIds.size) return;
+      const snap = snapshotAlertStates();
+      const count = iosSelectedIds.size;
+      for (const item of sampleAlerts) {
+        if (!iosSelectedIds.has(item.id)) continue;
+        if (action === "read") item.unread = false;
+        if (action === "flag") item.flagged = true;
+      }
+      iosSelectedIds.clear();
+      iosSelectMode = false;
+      syncAllDevices("iPhone");
+      showUndoToast("ios", action === "read" ? `Marked ${count} read` : `Flagged ${count} alerts`, snap);
+    });
+  }
+
+  function renderIosDetail() {
+    if (!iosActiveDetailId) return;
+    const alert = sampleAlerts.find((a) => a.id === iosActiveDetailId);
+    if (!alert) return;
     const fields = {
       "ios-detail-meta": `${alert.app} · ${alert.time} · iPhone`,
       "ios-detail-title": alert.title,
       "ios-detail-body": alert.body,
+      "ios-detail-open-btn": alert.action,
       "ios-detail-person": alert.person,
       "ios-detail-workspace": alert.workspace,
       "ios-detail-followup": alert.followup,
@@ -1234,88 +2044,182 @@
       const el = document.getElementById(id);
       if (el) el.textContent = text;
     }
+    if (iosDetailReadBtn) iosDetailReadBtn.textContent = alert.unread ? "Mark Read" : "Mark Unread";
+    if (iosDetailFlagBtn) iosDetailFlagBtn.textContent = alert.flagged ? "Unflag" : "Flag";
+  }
+
+  function openIosDetail(alert) {
+    iosActiveDetailId = alert.id;
+    renderIosDetail();
     if (iosInboxListView) iosInboxListView.hidden = true;
     if (iosInboxDetailView) iosInboxDetailView.hidden = false;
   }
 
   function closeIosDetail() {
+    iosActiveDetailId = null;
     if (iosInboxDetailView) iosInboxDetailView.hidden = true;
     if (iosInboxListView) iosInboxListView.hidden = false;
   }
 
-  function renderIosList() {
-    if (!iosAlertListEl) return;
-    const items = sampleAlerts.filter((item) => {
-      if (iosActiveFilter === "unread" && !item.unread) return false;
-      if (iosActiveFilter === "flagged" && !item.flagged) return false;
-      if (iosActiveApp !== "all" && item.app !== iosActiveApp) return false;
-      return true;
+  if (iosDetailReadBtn) {
+    iosDetailReadBtn.addEventListener("click", () => {
+      const alert = sampleAlerts.find((a) => a.id === iosActiveDetailId);
+      if (!alert) return;
+      alert.unread = !alert.unread;
+      syncAllDevices("iPhone");
+    });
+  }
+  if (iosDetailFlagBtn) {
+    iosDetailFlagBtn.addEventListener("click", () => {
+      const alert = sampleAlerts.find((a) => a.id === iosActiveDetailId);
+      if (!alert) return;
+      alert.flagged = !alert.flagged;
+      syncAllDevices("iPhone");
+    });
+  }
+
+  function createMobileAlertRow(item, opts) {
+    const appSlug = item.app.toLowerCase();
+    const isChecked = opts.selectedSet.has(item.id);
+
+    const row = document.createElement("div");
+    row.className = "ios-inbox-row";
+    if (opts.currentId && item.id === opts.currentId) row.classList.add("is-current");
+    if (isChecked) row.classList.add("is-checked");
+
+    const avatarBtn = document.createElement("button");
+    avatarBtn.type = "button";
+    avatarBtn.className = `ios-app-badge ios-app-badge-${appSlug}`;
+    if (isChecked) avatarBtn.classList.add("is-selected-avatar");
+    avatarBtn.setAttribute("aria-label", `Select ${item.sender}`);
+    avatarBtn.setAttribute("aria-pressed", String(isChecked));
+    avatarBtn.textContent = isChecked ? "✓" : (iosAppGlyphs[item.app] || "●");
+    if (item.unread && !isChecked) {
+      const dot = document.createElement("span");
+      dot.className = "ios-unread-dot";
+      avatarBtn.appendChild(dot);
+    }
+    avatarBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      opts.onToggleSelect(item.id);
     });
 
-    iosAlertListEl.textContent = "";
-    for (const item of items) {
-      const appSlug = item.app.toLowerCase();
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "ios-inbox-row";
+    const mainBtn = document.createElement("button");
+    mainBtn.type = "button";
+    mainBtn.className = "ios-row-main-btn";
 
-      const badge = document.createElement("span");
-      badge.className = `ios-app-badge ios-app-badge-${appSlug}`;
-      badge.setAttribute("aria-hidden", "true");
-      badge.textContent = iosAppGlyphs[item.app] || "●";
-      if (item.unread) {
-        const dot = document.createElement("span");
-        dot.className = "ios-unread-dot";
-        badge.appendChild(dot);
-      }
+    const top = document.createElement("div");
+    top.className = "ios-row-top";
 
-      const main = document.createElement("div");
-      main.className = "ios-row-main";
+    const appName = document.createElement("span");
+    appName.className = `ios-app-name ios-app-name-${appSlug}`;
+    appName.textContent = item.app;
 
-      const top = document.createElement("div");
-      top.className = "ios-row-top";
+    const prov = document.createElement("span");
+    prov.className = "ios-prov-pill";
+    prov.textContent = item.device;
 
-      const appName = document.createElement("span");
-      appName.className = `ios-app-name ios-app-name-${appSlug}`;
-      appName.textContent = item.app;
-
-      const prov = document.createElement("span");
-      prov.className = "ios-prov-pill";
-      prov.textContent = "iPhone";
-
-      const right = document.createElement("span");
-      right.className = "ios-row-right";
-      if (item.flagged) {
-        const flag = document.createElement("span");
-        flag.className = "ios-flag-mark";
-        flag.textContent = "⚑";
-        flag.setAttribute("aria-hidden", "true");
-        right.appendChild(flag);
-      }
-      right.appendChild(document.createTextNode(item.time));
-
-      top.appendChild(appName);
-      top.appendChild(prov);
-      top.appendChild(right);
-
-      const sender = document.createElement("div");
-      sender.className = "ios-row-sender";
-      sender.textContent = item.sender;
-
-      const body = document.createElement("div");
-      body.className = "ios-row-body";
-      body.textContent = item.body;
-
-      main.appendChild(top);
-      main.appendChild(sender);
-      main.appendChild(body);
-
-      row.appendChild(badge);
-      row.appendChild(main);
-
-      row.addEventListener("click", () => openIosDetail(item));
-      iosAlertListEl.appendChild(row);
+    const right = document.createElement("span");
+    right.className = "ios-row-right";
+    if (item.flagged) {
+      const flag = document.createElement("span");
+      flag.className = "ios-flag-mark";
+      flag.textContent = "⚑";
+      flag.setAttribute("aria-hidden", "true");
+      right.appendChild(flag);
     }
+    right.appendChild(document.createTextNode(item.time));
+
+    top.appendChild(appName);
+    top.appendChild(prov);
+    top.appendChild(right);
+
+    const sender = document.createElement("div");
+    sender.className = "ios-row-sender";
+    sender.textContent = item.sender;
+
+    const body = document.createElement("div");
+    body.className = "ios-row-body";
+    body.textContent = item.body;
+
+    mainBtn.appendChild(top);
+    mainBtn.appendChild(sender);
+    mainBtn.appendChild(body);
+    mainBtn.addEventListener("click", () => opts.onOpen(item));
+
+    row.appendChild(avatarBtn);
+    row.appendChild(mainBtn);
+    return row;
+  }
+
+  function renderGroupedOrFlatList(container, items, groupByApp, rowOpts) {
+    container.textContent = "";
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "preview-empty-state";
+      empty.textContent = "No alerts match this filter.";
+      container.appendChild(empty);
+      return;
+    }
+    if (!groupByApp) {
+      for (const item of items) {
+        container.appendChild(createMobileAlertRow(item, rowOpts));
+      }
+      return;
+    }
+    const groups = new Map();
+    for (const item of items) {
+      if (!groups.has(item.app)) groups.set(item.app, []);
+      groups.get(item.app).push(item);
+    }
+    for (const [app, groupItems] of groups.entries()) {
+      const head = document.createElement("div");
+      head.className = "ios-group-header";
+      head.textContent = `${app} (${groupItems.length})`;
+      container.appendChild(head);
+      for (const item of groupItems) {
+        container.appendChild(createMobileAlertRow(item, rowOpts));
+      }
+    }
+  }
+
+  function renderIosList() {
+    if (!iosAlertListEl) return;
+    const scopeItems = sampleAlerts.filter((item) => {
+      if (iosActiveFilter === "unread" && !item.unread) return false;
+      if (iosActiveFilter === "flagged" && !item.flagged) return false;
+      return true;
+    });
+    for (const countEl of Array.from(document.querySelectorAll("[data-ios-chip-count]"))) {
+      const appKey = countEl.dataset.iosChipCount;
+      const n = appKey === "all" ? scopeItems.length : scopeItems.filter((i) => i.app === appKey).length;
+      countEl.textContent = String(n);
+    }
+
+    const items = scopeItems.filter((item) => iosActiveApp === "all" || item.app === iosActiveApp);
+    if (iosBulkBar) iosBulkBar.hidden = iosSelectedIds.size === 0;
+    if (iosBulkCount) iosBulkCount.textContent = `${iosSelectedIds.size}`;
+
+    renderGroupedOrFlatList(iosAlertListEl, items, iosGroupByApp, {
+      selectedSet: iosSelectedIds,
+      currentId: null,
+      onToggleSelect(id) {
+        if (iosSelectedIds.has(id)) iosSelectedIds.delete(id);
+        else iosSelectedIds.add(id);
+        iosSelectMode = iosSelectedIds.size > 0;
+        renderIosList();
+      },
+      onOpen(item) {
+        if (iosSelectMode) {
+          if (iosSelectedIds.has(item.id)) iosSelectedIds.delete(item.id);
+          else iosSelectedIds.add(item.id);
+          renderIosList();
+        } else {
+          openIosDetail(item);
+        }
+      },
+    });
+    renderIosDetail();
   }
 
   for (const btn of iosTabButtons) {
@@ -1353,6 +2257,36 @@
     });
   }
 
+  // iPhone Today workspace filter
+  const iosTodayWsButtons = Array.from(document.querySelectorAll("[data-ios-today-ws]"));
+  const iosTodayRows = Array.from(document.querySelectorAll("#ios-today-list .ios-followup-row"));
+  for (const btn of iosTodayWsButtons) {
+    btn.addEventListener("click", () => {
+      const ws = btn.dataset.iosTodayWs || "all";
+      for (const other of iosTodayWsButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      for (const row of iosTodayRows) {
+        row.hidden = ws !== "all" && row.dataset.followupWs !== ws;
+      }
+    });
+  }
+
+  // iPhone People List | Map toggle
+  const iosPeopleModeButtons = Array.from(document.querySelectorAll("[data-ios-people-mode]"));
+  const iosPeopleListPane = document.getElementById("ios-people-list-pane");
+  const iosPeopleMapPane = document.getElementById("ios-people-map-pane");
+  for (const btn of iosPeopleModeButtons) {
+    btn.addEventListener("click", () => {
+      const isMap = btn.dataset.iosPeopleMode === "map";
+      if (iosPeopleListPane) iosPeopleListPane.hidden = isMap;
+      if (iosPeopleMapPane) iosPeopleMapPane.hidden = !isMap;
+      for (const other of iosPeopleModeButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+    });
+  }
+
   for (const btn of iosSetupSubButtons) {
     btn.addEventListener("click", () => {
       const isSync = btn.dataset.iosSetupSub === "sync";
@@ -1369,7 +2303,447 @@
     iosDetailBackBtn.addEventListener("click", closeIosDetail);
   }
 
-  renderIosList();
+  // iPad interactive preview (split view, shared iCloud state)
+  const ipadTabButtons = Array.from(document.querySelectorAll("[data-ipad-tab]"));
+  const ipadPanels = Array.from(document.querySelectorAll("[data-ipad-panel]"));
+  const ipadFilterButtons = Array.from(document.querySelectorAll("[data-ipad-filter]"));
+  const ipadAlertListEl = document.getElementById("demo-ipad-alert-list");
+  const ipadGroupToggle = document.getElementById("ipad-group-toggle");
+  const ipadSelectToggle = document.getElementById("ipad-select-toggle");
+  const ipadBulkBar = document.getElementById("ipad-bulk-bar");
+  const ipadBulkCount = document.getElementById("ipad-bulk-count");
+  const ipadDetailReadBtn = document.getElementById("ipad-detail-read-btn");
+  const ipadDetailFlagBtn = document.getElementById("ipad-detail-flag-btn");
+  const ipadDetailSaveBtn = document.getElementById("ipad-detail-save-btn");
+  let ipadActiveFilter = "all";
+  let ipadGroupByApp = false;
+  let ipadSelectMode = false;
+  let ipadSelectedAlertId = sampleAlerts[0].id;
+
+  function renderIpadDetail() {
+    const alert = sampleAlerts.find((a) => a.id === ipadSelectedAlertId) || sampleAlerts[0];
+    const fields = {
+      "ipad-detail-meta": `${alert.app} · ${alert.captured}`,
+      "ipad-detail-title": alert.title,
+      "ipad-detail-body": alert.body,
+      "ipad-detail-open-btn": alert.action,
+      "ipad-detail-person": alert.person,
+      "ipad-detail-workspace": alert.workspace,
+      "ipad-detail-followup": alert.followup,
+    };
+    for (const [id, text] of Object.entries(fields)) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+    if (ipadDetailReadBtn) ipadDetailReadBtn.textContent = alert.unread ? "Mark Read" : "Mark Unread";
+    if (ipadDetailFlagBtn) ipadDetailFlagBtn.textContent = alert.flagged ? "Unflag" : "Flag";
+    if (ipadDetailSaveBtn) ipadDetailSaveBtn.textContent = alert.saved ? "Saved ✓" : "Save";
+  }
+
+  function renderIpadList() {
+    if (!ipadAlertListEl) return;
+    const items = sampleAlerts.filter((item) => {
+      if (ipadActiveFilter === "unread" && !item.unread) return false;
+      if (ipadActiveFilter === "flagged" && !item.flagged) return false;
+      return true;
+    });
+    if (ipadBulkBar) ipadBulkBar.hidden = ipadSelectedIds.size === 0;
+    if (ipadBulkCount) ipadBulkCount.textContent = `${ipadSelectedIds.size} selected`;
+    if (ipadSelectToggle) ipadSelectToggle.setAttribute("aria-pressed", String(ipadSelectMode));
+
+    renderGroupedOrFlatList(ipadAlertListEl, items, ipadGroupByApp, {
+      selectedSet: ipadSelectedIds,
+      currentId: ipadSelectedAlertId,
+      onToggleSelect(id) {
+        if (ipadSelectedIds.has(id)) ipadSelectedIds.delete(id);
+        else ipadSelectedIds.add(id);
+        ipadSelectMode = ipadSelectedIds.size > 0;
+        renderIpadList();
+      },
+      onOpen(item) {
+        if (ipadSelectMode) {
+          if (ipadSelectedIds.has(item.id)) ipadSelectedIds.delete(item.id);
+          else ipadSelectedIds.add(item.id);
+          renderIpadList();
+        } else {
+          ipadSelectedAlertId = item.id;
+          renderIpadList();
+          renderIpadDetail();
+        }
+      },
+    });
+    renderIpadDetail();
+  }
+
+  for (const btn of ipadTabButtons) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.ipadTab;
+      for (const other of ipadTabButtons) {
+        other.setAttribute("aria-selected", String(other === btn));
+      }
+      for (const panel of ipadPanels) {
+        panel.hidden = panel.dataset.ipadPanel !== target;
+      }
+    });
+  }
+  for (const btn of ipadFilterButtons) {
+    btn.addEventListener("click", () => {
+      ipadActiveFilter = btn.dataset.ipadFilter || "all";
+      for (const other of ipadFilterButtons) {
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+      renderIpadList();
+    });
+  }
+  if (ipadGroupToggle) {
+    ipadGroupToggle.addEventListener("click", () => {
+      ipadGroupByApp = !ipadGroupByApp;
+      ipadGroupToggle.setAttribute("aria-pressed", String(ipadGroupByApp));
+      renderIpadList();
+    });
+  }
+  if (ipadSelectToggle) {
+    ipadSelectToggle.addEventListener("click", () => {
+      ipadSelectMode = !ipadSelectMode;
+      if (!ipadSelectMode) ipadSelectedIds.clear();
+      renderIpadList();
+    });
+  }
+  for (const btn of Array.from(document.querySelectorAll("[data-ipad-bulk]"))) {
+    btn.addEventListener("click", () => {
+      const action = btn.dataset.ipadBulk;
+      if (action === "clear") {
+        ipadSelectedIds.clear();
+        ipadSelectMode = false;
+        renderIpadList();
+        return;
+      }
+      if (!ipadSelectedIds.size) return;
+      const snap = snapshotAlertStates();
+      const count = ipadSelectedIds.size;
+      for (const item of sampleAlerts) {
+        if (!ipadSelectedIds.has(item.id)) continue;
+        if (action === "read") item.unread = false;
+        if (action === "flag") item.flagged = true;
+      }
+      ipadSelectedIds.clear();
+      ipadSelectMode = false;
+      syncAllDevices("iPad");
+      showUndoToast("ipad", action === "read" ? `Marked ${count} read` : `Flagged ${count} alerts`, snap);
+    });
+  }
+  if (ipadDetailReadBtn) {
+    ipadDetailReadBtn.addEventListener("click", () => {
+      const alert = sampleAlerts.find((a) => a.id === ipadSelectedAlertId) || sampleAlerts[0];
+      alert.unread = !alert.unread;
+      syncAllDevices("iPad");
+    });
+  }
+  if (ipadDetailFlagBtn) {
+    ipadDetailFlagBtn.addEventListener("click", () => {
+      const alert = sampleAlerts.find((a) => a.id === ipadSelectedAlertId) || sampleAlerts[0];
+      alert.flagged = !alert.flagged;
+      syncAllDevices("iPad");
+    });
+  }
+  if (ipadDetailSaveBtn) {
+    ipadDetailSaveBtn.addEventListener("click", () => {
+      const alert = sampleAlerts.find((a) => a.id === ipadSelectedAlertId) || sampleAlerts[0];
+      alert.saved = !alert.saved;
+      syncAllDevices("iPad");
+    });
+  }
+
+  // Apple Watch interactive preview (Pulse Home, Queues, Alert Detail triage, Wrist Down redaction, Complications)
+  const watchDeviceFrame = document.getElementById("watch-device-frame");
+  const watchComplicationsStrip = document.getElementById("watch-complications-strip");
+  const watchNavCaption = document.getElementById("watch-nav-caption");
+  const watchViewHome = document.getElementById("watch-view-home");
+  const watchViewList = document.getElementById("watch-view-list");
+  const watchViewDetail = document.getElementById("watch-view-detail");
+  const watchHeroBtn = document.getElementById("watch-hero-btn");
+  const watchListBack = document.getElementById("watch-list-back");
+  const watchDetailBack = document.getElementById("watch-detail-back");
+  const watchListItemsEl = document.getElementById("watch-list-items");
+  const watchActRead = document.getElementById("watch-act-read");
+  const watchActFlag = document.getElementById("watch-act-flag");
+  const watchActFollowup = document.getElementById("watch-act-followup");
+  const watchWristToggle = document.getElementById("watch-wrist-down-toggle");
+  let watchScreenMode = "home";
+  let watchListScope = { kind: "unread", label: "Unread", app: null };
+  let watchDetailAlertId = null;
+
+  function setWatchScreen(mode, caption) {
+    watchScreenMode = mode;
+    if (watchViewHome) watchViewHome.hidden = mode !== "home";
+    if (watchViewList) watchViewList.hidden = mode !== "list";
+    if (watchViewDetail) watchViewDetail.hidden = mode !== "detail";
+    if (watchNavCaption) watchNavCaption.textContent = caption || "Pulse";
+  }
+
+  function renderSparklineBars(container, buckets) {
+    if (!container) return;
+    container.textContent = "";
+    const maxB = Math.max(1, ...buckets);
+    buckets.forEach((val, idx) => {
+      const bar = document.createElement("span");
+      const hStep = val === 0 ? 1 : Math.max(2, Math.min(8, Math.round((val / maxB) * 8)));
+      bar.className = `watch-spark-bar spark-h-${hStep}${idx === buckets.length - 1 ? " is-now" : ""}`;
+      container.appendChild(bar);
+    });
+  }
+
+  function renderWatchList() {
+    if (!watchListItemsEl) return;
+    watchListItemsEl.textContent = "";
+
+    if (watchListScope.kind === "people") {
+      for (const person of Object.values(mapPeople)) {
+        const card = document.createElement("div");
+        card.className = "watch-list-card";
+        const title = document.createElement("div");
+        title.className = "watch-list-sender watch-sensitive";
+        title.textContent = person.name;
+        const sub = document.createElement("div");
+        sub.className = "watch-list-excerpt watch-sensitive";
+        sub.textContent = person.activity;
+        card.appendChild(title);
+        card.appendChild(sub);
+        watchListItemsEl.appendChild(card);
+      }
+      return;
+    }
+
+    const items = sampleAlerts.filter((item) => {
+      if (watchListScope.kind === "unread") return item.unread;
+      if (watchListScope.kind === "app") return item.unread && item.app === watchListScope.app;
+      if (watchListScope.kind === "today") return item.followupId && !completedFollowups.has(item.followupId);
+      if (watchListScope.kind === "flagged") return item.flagged;
+      if (watchListScope.kind === "saved") return item.saved;
+      return true;
+    });
+
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "watch-empty";
+      empty.textContent = "All caught up.";
+      watchListItemsEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "watch-list-card";
+      const meta = document.createElement("div");
+      meta.className = "watch-list-meta";
+      const appSpan = document.createElement("span");
+      appSpan.textContent = item.app;
+      const tmSpan = document.createElement("span");
+      tmSpan.textContent = item.flagged ? `⚑ ${item.time}` : item.time;
+      meta.appendChild(appSpan);
+      meta.appendChild(tmSpan);
+
+      const sender = document.createElement("div");
+      sender.className = "watch-list-sender watch-sensitive";
+      sender.textContent = item.sender;
+
+      const excerpt = document.createElement("div");
+      excerpt.className = "watch-list-excerpt watch-sensitive";
+      excerpt.textContent = item.body;
+
+      btn.appendChild(meta);
+      btn.appendChild(sender);
+      btn.appendChild(excerpt);
+      btn.addEventListener("click", () => {
+        watchDetailAlertId = item.id;
+        renderWatchDetail();
+        setWatchScreen("detail", item.app);
+      });
+      watchListItemsEl.appendChild(btn);
+    }
+  }
+
+  function renderWatchDetail() {
+    if (!watchDetailAlertId) return;
+    const item = sampleAlerts.find((a) => a.id === watchDetailAlertId);
+    if (!item) return;
+    const metaEl = document.getElementById("watch-detail-meta");
+    if (metaEl) metaEl.textContent = `${item.app} · ${item.time}`;
+    const senderEl = document.getElementById("watch-detail-sender");
+    if (senderEl) senderEl.textContent = item.sender;
+    const bodyEl = document.getElementById("watch-detail-body");
+    if (bodyEl) bodyEl.textContent = item.body;
+    if (watchActRead) watchActRead.textContent = item.unread ? "Mark Read" : "Mark Unread";
+    if (watchActFlag) watchActFlag.textContent = item.flagged ? "Unflag" : "Flag";
+    if (watchActFollowup) {
+      const hasOpen = item.followupId && !completedFollowups.has(item.followupId);
+      watchActFollowup.textContent = hasOpen ? "Complete Follow-Up" : "Follow Up";
+    }
+  }
+
+  function renderWatchAndComplications() {
+    const unread = getUnreadCount();
+    const byApp = getUnreadByApp();
+
+    const unreadEl = document.getElementById("watch-unread-num");
+    if (unreadEl) unreadEl.textContent = String(unread);
+    const qToday = document.getElementById("watch-q-today");
+    if (qToday) qToday.textContent = String(getOpenFollowupCount());
+    const qFlagged = document.getElementById("watch-q-flagged");
+    if (qFlagged) qFlagged.textContent = String(getFlaggedCount());
+    const qSaved = document.getElementById("watch-q-saved");
+    if (qSaved) qSaved.textContent = String(getSavedCount());
+
+    const liveBuckets = baseHourlyBuckets.slice();
+    liveBuckets[liveBuckets.length - 1] = unread;
+    renderSparklineBars(document.getElementById("watch-sparkline"), liveBuckets);
+    renderSparklineBars(document.getElementById("watch-comp-sparkline"), liveBuckets);
+
+    const appBarsEl = document.getElementById("watch-app-bars");
+    if (appBarsEl) {
+      appBarsEl.textContent = "";
+      if (!byApp.length) {
+        const empty = document.createElement("div");
+        empty.className = "watch-empty";
+        empty.textContent = "Zero unread across all apps.";
+        appBarsEl.appendChild(empty);
+      } else {
+        const maxC = Math.max(1, ...byApp.map((b) => b.count));
+        for (const bucket of byApp) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "watch-app-row";
+          const head = document.createElement("div");
+          head.className = "watch-app-row-head";
+          const name = document.createElement("span");
+          name.textContent = bucket.app;
+          const cnt = document.createElement("span");
+          cnt.className = "watch-app-row-count";
+          cnt.textContent = String(bucket.count);
+          head.appendChild(name);
+          head.appendChild(cnt);
+
+          const track = document.createElement("div");
+          track.className = "watch-bar-track";
+          const fill = document.createElement("div");
+          const pctStep = Math.max(1, Math.min(4, Math.round((bucket.count / maxC) * 4)));
+          fill.className = `watch-bar-fill bar-w-${pctStep * 25}`;
+          track.appendChild(fill);
+
+          btn.appendChild(head);
+          btn.appendChild(track);
+          btn.addEventListener("click", () => {
+            watchListScope = { kind: "app", label: bucket.app, app: bucket.app };
+            renderWatchList();
+            setWatchScreen("list", bucket.app);
+          });
+          appBarsEl.appendChild(btn);
+        }
+      }
+    }
+
+    // Complications: Circular unread ring + Rectangular summary
+    const compUnread = document.getElementById("watch-comp-unread");
+    if (compUnread) compUnread.textContent = String(unread);
+    const compRectCount = document.getElementById("watch-comp-rect-count");
+    if (compRectCount) compRectCount.textContent = unread === 0 ? "Caught up" : `${unread} unread`;
+    const compSummary = document.getElementById("watch-comp-summary");
+    if (compSummary) {
+      compSummary.textContent = byApp.length
+        ? byApp.map((b) => `${b.app} ${b.count}`).join(" · ")
+        : "All caught up across devices";
+    }
+    const gaugeArc = document.getElementById("watch-gauge-arc");
+    if (gaugeArc) {
+      const circumference = 2 * Math.PI * 22;
+      const ratio = Math.min(1, unread / 4);
+      gaugeArc.setAttribute("stroke-dasharray", circumference.toFixed(1));
+      gaugeArc.setAttribute("stroke-dashoffset", (circumference * (1 - ratio)).toFixed(1));
+    }
+
+    if (watchScreenMode === "list") renderWatchList();
+    if (watchScreenMode === "detail") renderWatchDetail();
+  }
+
+  if (watchHeroBtn) {
+    watchHeroBtn.addEventListener("click", () => {
+      watchListScope = { kind: "unread", label: "Unread", app: null };
+      renderWatchList();
+      setWatchScreen("list", "Unread");
+    });
+  }
+  for (const btn of Array.from(document.querySelectorAll("[data-watch-queue]"))) {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.watchQueue || "today";
+      const labels = { today: "Today", flagged: "Flagged", saved: "Saved", people: "People" };
+      watchListScope = { kind, label: labels[kind] || "Queue", app: null };
+      renderWatchList();
+      setWatchScreen("list", labels[kind] || "Queue");
+    });
+  }
+  if (watchListBack) {
+    watchListBack.addEventListener("click", () => setWatchScreen("home", "Pulse"));
+  }
+  if (watchDetailBack) {
+    watchDetailBack.addEventListener("click", () => {
+      renderWatchList();
+      setWatchScreen("list", watchListScope.label);
+    });
+  }
+  if (watchActRead) {
+    watchActRead.addEventListener("click", () => {
+      const item = sampleAlerts.find((a) => a.id === watchDetailAlertId);
+      if (!item) return;
+      item.unread = !item.unread;
+      syncAllDevices("Apple Watch");
+    });
+  }
+  if (watchActFlag) {
+    watchActFlag.addEventListener("click", () => {
+      const item = sampleAlerts.find((a) => a.id === watchDetailAlertId);
+      if (!item) return;
+      item.flagged = !item.flagged;
+      syncAllDevices("Apple Watch");
+    });
+  }
+  if (watchActFollowup) {
+    watchActFollowup.addEventListener("click", () => {
+      const item = sampleAlerts.find((a) => a.id === watchDetailAlertId);
+      if (!item) return;
+      if (item.followupId) {
+        if (completedFollowups.has(item.followupId)) completedFollowups.delete(item.followupId);
+        else completedFollowups.add(item.followupId);
+      } else {
+        item.followup = item.followup === "None" ? "Tomorrow, 9:00 AM" : "None";
+      }
+      syncAllDevices("Apple Watch");
+    });
+  }
+  if (watchWristToggle) {
+    watchWristToggle.addEventListener("click", () => {
+      const next = watchWristToggle.getAttribute("aria-pressed") !== "true";
+      watchWristToggle.setAttribute("aria-pressed", String(next));
+      watchWristToggle.textContent = next ? "On (Redacted)" : "Off";
+      if (watchDeviceFrame) watchDeviceFrame.dataset.wristDown = String(next);
+      if (watchComplicationsStrip) watchComplicationsStrip.dataset.wristDown = String(next);
+    });
+  }
+
+  function syncAllDevices(sourceLabel) {
+    renderList();
+    renderInspector(getSelectedMacAlert());
+    renderMacSecondaryViews();
+    renderMenuBarPopover();
+    renderIosList();
+    renderIpadList();
+    syncFollowupUI();
+    renderWatchAndComplications();
+    if (sourceLabel) pulseCloudSync(sourceLabel);
+  }
+
+  // Initial synchronized render across Mac, iPhone, iPad, and Watch
+  syncAllDevices(null);
 
   // Copy command buttons (install, update)
   const copyButtons = Array.from(document.querySelectorAll("[data-copy-target]"));
@@ -1391,12 +2765,14 @@
   }
 })();
 
-// Updates page platform filter (All / macOS / iOS)
+// Updates page platform filter (All / macOS / iOS / watchOS)
 (() => {
   const buttons = Array.from(document.querySelectorAll("[data-updates-platform]"));
   const entries = Array.from(document.querySelectorAll(".release-entry[data-platforms]"));
   const countEl = document.getElementById("updates-filter-count");
   if (!buttons.length || !entries.length) return;
+
+  const platformNames = { macos: "macOS", ios: "iOS", watchos: "watchOS" };
 
   function applyFilter(platform) {
     let visible = 0;
@@ -1408,8 +2784,8 @@
         visible += 1;
         const groups = Array.from(entry.querySelectorAll(".release-platform-group[data-platform]"));
         for (const group of groups) {
-          const groupPlatform = group.dataset.platform || "shared";
-          group.hidden = platform !== "all" && groupPlatform !== "shared" && groupPlatform !== platform;
+          const groupPlatforms = (group.dataset.platform || "shared").split(/\s+/).filter(Boolean);
+          group.hidden = platform !== "all" && !groupPlatforms.includes("shared") && !groupPlatforms.includes(platform);
         }
       }
     }
@@ -1417,7 +2793,7 @@
       const label = visible === 1 ? "release" : "releases";
       countEl.textContent = platform === "all"
         ? `Showing all ${visible} ${label}`
-        : `Showing ${visible} ${platform === "macos" ? "macOS" : "iOS"} ${label}`;
+        : `Showing ${visible} ${platformNames[platform] || platform} ${label}`;
     }
   }
 

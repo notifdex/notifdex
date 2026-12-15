@@ -309,20 +309,23 @@ struct AgentsWorkspaceView: View {
         dismiss: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        ZStack {
-            Color.black.opacity(colorScheme == .dark ? 0.48 : 0.24)
-                .ignoresSafeArea()
+        let modalSurface = colorScheme == .dark
+            ? Color(red: 0.135, green: 0.14, blue: 0.15)
+            : Color(red: 0.99, green: 0.99, blue: 0.995)
+
+        return ZStack {
+            Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { dismiss() }
 
             content()
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(modalSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(tokens.hairlineStrong, lineWidth: 0.75)
                 )
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.5 : 0.22), radius: 24, y: 12)
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.55 : 0.22), radius: 26, y: 12)
                 .padding(24)
         }
         .transition(.opacity)
@@ -722,31 +725,101 @@ struct AgentsWorkspaceView: View {
 
     // MARK: - Right Pane: Live Preview & Query Log
 
+    private var previewTabBar: some View {
+        HStack(spacing: 2) {
+            previewTabButton(.canSee, title: "What AI can see", count: canSeeItems.count, width: 146)
+            previewTabButton(.blocked, title: "Blocked", count: blockedItems.count, width: 96)
+            previewTabButton(.queries, title: "Query log", count: vm.queryLog.count, width: 106)
+        }
+        .padding(2)
+        .background(tokens.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(tokens.hairline, lineWidth: 0.5)
+        )
+        .fixedSize()
+    }
+
+    private func previewTabButton(
+        _ tab: AgentsPreviewTab,
+        title: String,
+        count: Int,
+        width: CGFloat
+    ) -> some View {
+        let selected = vm.activeTab == tab
+        return Button {
+            vm.activeTab = tab
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? .primary : .secondary)
+            .frame(width: width, height: 22)
+            .background(
+                selected
+                    ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                    : Color.clear,
+                in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+            )
+            .shadow(
+                color: selected && colorScheme == .light ? Color.black.opacity(0.08) : .clear,
+                radius: 1.5,
+                y: 0.5
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var queryLogFilterBar: some View {
+        HStack(spacing: 2) {
+            ForEach(AgentsQueryFilter.allCases) { f in
+                let selected = vm.queryLogFilter == f
+                Button {
+                    vm.queryLogFilter = f
+                } label: {
+                    Text(f.rawValue)
+                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(
+                            selected
+                                ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                                : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(tokens.subtleFill, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .stroke(tokens.hairline, lineWidth: 0.5)
+        )
+        .fixedSize()
+    }
+
     private var previewAndLogPane: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Picker("View", selection: $vm.activeTab) {
-                    Text("What AI can see (\(canSeeItems.count))").tag(AgentsPreviewTab.canSee)
-                    Text("Blocked (\(blockedItems.count))").tag(AgentsPreviewTab.blocked)
-                    Text("Query log (\(vm.queryLog.count))").tag(AgentsPreviewTab.queries)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 360)
+                previewTabBar
 
                 Spacer(minLength: 8)
 
                 Group {
                     if vm.activeTab == .queries {
-                        Picker("Filter", selection: $vm.queryLogFilter) {
-                            ForEach(AgentsQueryFilter.allCases) { f in
-                                Text(f.rawValue).tag(f)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .controlSize(.small)
-                        .frame(width: 220)
+                        queryLogFilterBar
                     } else {
                         TextField("Search", text: $vm.feedSearch)
                             .textFieldStyle(.roundedBorder)
@@ -754,7 +827,7 @@ struct AgentsWorkspaceView: View {
                             .frame(width: 170)
                     }
                 }
-                .frame(width: 220, alignment: .trailing)
+                .frame(width: 224, alignment: .trailing)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

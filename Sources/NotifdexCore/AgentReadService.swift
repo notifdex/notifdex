@@ -118,10 +118,21 @@ public struct AgentReadPolicy: Codable, Equatable, Sendable {
         return canonical.contains(key)
     }
 
-    public mutating func setAppAllowed(_ appName: String, allowed: Bool) {
+    public mutating func setAppAllowed(_ appName: String, allowed: Bool, allKnownApps: [String] = []) {
         let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        var current = allowedApps ?? []
+        var current: Set<String>
+        if let existing = allowedApps {
+            current = existing
+        } else if !allowed {
+            current = Set(
+                allKnownApps
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            )
+        } else {
+            current = []
+        }
         if allowed {
             current.insert(trimmed)
         } else {

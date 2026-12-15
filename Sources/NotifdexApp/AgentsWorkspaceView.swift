@@ -399,26 +399,15 @@ struct AgentsWorkspaceView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     appSectionHeader("Allowed", count: allowedAppsList.count)
                     if allowedAppsList.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("No apps allowed yet. Turn on any app below to let AI assistants read it.")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            let starterApps = ["Calendar", "Slack", "Linear"].filter { vm.discoveredApps.contains($0) }
-                            if !starterApps.isEmpty {
-                                Button("Turn on \(starterApps.joined(separator: ", "))") {
-                                    var updated = policy
-                                    for app in starterApps { updated.setAppAllowed(app, allowed: true) }
-                                    appModel.updateAgentAccess(updated)
-                                }
-                                .buttonStyle(.link)
-                                .font(.system(size: 12, weight: .medium))
-                            }
-                        }
-                        .padding(12)
+                        Text("No apps allowed yet. Turn on any app below to let AI assistants read it.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(12)
                     } else {
                         ForEach(allowedAppsList, id: \.self) { appName in
                             appRow(appName, isAllowed: true)
+                                .id("allowed-\(appName)")
                             Rectangle().fill(tokens.hairline).frame(height: 0.5)
                         }
                     }
@@ -432,6 +421,7 @@ struct AgentsWorkspaceView: View {
                     } else {
                         ForEach(offAppsList, id: \.self) { appName in
                             appRow(appName, isAllowed: false)
+                                .id("off-\(appName)")
                             Rectangle().fill(tokens.hairline).frame(height: 0.5)
                         }
                     }
@@ -497,10 +487,10 @@ struct AgentsWorkspaceView: View {
                 }
 
                 Toggle("", isOn: Binding(
-                    get: { isAllowed },
+                    get: { appModel.agentAccessPolicy.isAppAllowed(appName) },
                     set: { enabled in
-                        var updated = policy
-                        updated.setAppAllowed(appName, allowed: enabled)
+                        var updated = appModel.agentAccessPolicy
+                        updated.setAppAllowed(appName, allowed: enabled, allKnownApps: vm.discoveredApps)
                         if !enabled, vm.expandedAppName == appName {
                             vm.expandedAppName = nil
                         }
@@ -510,6 +500,7 @@ struct AgentsWorkspaceView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.mini)
+                .id("toggle-\(appName)-\(isAllowed ? "on" : "off")")
             }
 
             if editing {
@@ -741,26 +732,29 @@ struct AgentsWorkspaceView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 420)
+                .frame(width: 360)
 
                 Spacer(minLength: 8)
 
-                if vm.activeTab == .queries {
-                    Picker("Filter", selection: $vm.queryLogFilter) {
-                        ForEach(AgentsQueryFilter.allCases) { f in
-                            Text(f.rawValue).tag(f)
+                Group {
+                    if vm.activeTab == .queries {
+                        Picker("Filter", selection: $vm.queryLogFilter) {
+                            ForEach(AgentsQueryFilter.allCases) { f in
+                                Text(f.rawValue).tag(f)
+                            }
                         }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
-                    .frame(maxWidth: 250)
-                } else {
-                    TextField("Search", text: $vm.feedSearch)
-                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
                         .controlSize(.small)
-                        .frame(width: 170)
+                        .frame(width: 220)
+                    } else {
+                        TextField("Search", text: $vm.feedSearch)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .frame(width: 170)
+                    }
                 }
+                .frame(width: 220, alignment: .trailing)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

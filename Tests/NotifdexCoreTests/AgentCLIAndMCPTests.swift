@@ -388,6 +388,33 @@ final class AgentCLIAndMCPTests: XCTestCase {
         XCTAssertEqual(remaining.map(\.id), ["fresh-q"])
     }
 
+    func testSetAppAllowedTogglesRepeatedlyAndMigratesLegacyNilAllowlist() {
+        var policy = AgentReadPolicy.defaultSecure()
+        XCTAssertFalse(policy.isAppAllowed("Slack"))
+        XCTAssertFalse(policy.isAppAllowed("Messages"))
+
+        policy.setAppAllowed("Slack", allowed: true, allKnownApps: ["Messages", "Slack", "WhatsApp"])
+        XCTAssertTrue(policy.isAppAllowed("Slack"))
+        XCTAssertFalse(policy.isAppAllowed("Messages"))
+
+        policy.setAppAllowed("Messages", allowed: true, allKnownApps: ["Messages", "Slack", "WhatsApp"])
+        XCTAssertTrue(policy.isAppAllowed("Slack"))
+        XCTAssertTrue(policy.isAppAllowed("Messages"))
+
+        policy.setAppAllowed("Slack", allowed: false, allKnownApps: ["Messages", "Slack", "WhatsApp"])
+        XCTAssertFalse(policy.isAppAllowed("Slack"))
+        XCTAssertTrue(policy.isAppAllowed("Messages"))
+
+        // Legacy v1 unrestricted policy (allowedApps == nil): turning off one app keeps the other known apps on.
+        var legacy = AgentReadPolicy(enabled: true, allowedApps: nil)
+        XCTAssertTrue(legacy.isAppAllowed("Mail"))
+        XCTAssertTrue(legacy.isAppAllowed("Slack"))
+        legacy.setAppAllowed("Mail", allowed: false, allKnownApps: ["Mail", "Messages", "Slack"])
+        XCTAssertFalse(legacy.isAppAllowed("Mail"))
+        XCTAssertTrue(legacy.isAppAllowed("Messages"))
+        XCTAssertTrue(legacy.isAppAllowed("Slack"))
+    }
+
     private func callMCP(_ handler: AgentMCPHandler, method: String, params: [String: Any]) throws -> [String: Any] {
         let req: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": method, "params": params]
         let reqData = try JSONSerialization.data(withJSONObject: req)

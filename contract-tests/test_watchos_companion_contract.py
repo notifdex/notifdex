@@ -17,6 +17,8 @@ class WatchOSCompanionContractTests(unittest.TestCase):
     def test_cloudkit_and_hybrid_sync_support_watch_peer(self):
         ck = (ROOT / "Sources" / "NotifdexCore" / "CloudKitSyncTransport.swift").read_text(encoding="utf-8")
         self.assertIn("os(watchOS)", ck)
+        self.assertIn("targetEnvironment(simulator)", ck)
+        self.assertIn("evaluateMobileEntitlement", ck)
 
         sync = (ROOT / "Sources" / "NotifdexCore" / "HybridSync.swift").read_text(encoding="utf-8")
         self.assertIn("case watch", sync)
@@ -50,6 +52,12 @@ class WatchOSCompanionContractTests(unittest.TestCase):
         views = (watch_dir / "WatchPulseViews.swift").read_text(encoding="utf-8")
         self.assertIn(".privacySensitive()", views)
         self.assertIn("NSUserActivity", views)
+        self.assertIn("model.syncState.footerText()", views)
+        self.assertIn("model.syncState.badgeKind", views)
+
+        # Formal model for mobile CloudKit entitlement and Watch sync state must exist.
+        self.assertTrue((ROOT / "spec" / "MobileCloudKitSync.tla").is_file())
+        self.assertTrue((ROOT / "spec" / "MobileCloudKitSync.cfg").is_file())
 
         # Xcode project must contain both targets with WATCHOS_DEPLOYMENT_TARGET = 27.0 and embed NotifdexWatch in NotifdexiOS.
         pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")

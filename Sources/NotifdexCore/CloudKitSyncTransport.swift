@@ -73,17 +73,46 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
         }
         return false
         #elseif os(iOS) || os(watchOS)
-        // On physical iOS/watchOS devices, embedded.mobileprovision declares the authorized iCloud containers.
-        if let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-           let data = try? Data(contentsOf: profileURL),
-           let ascii = String(data: data, encoding: .isoLatin1) {
-            return ascii.contains(containerIdentifier)
-        }
-        // On iOS Simulator, fall back to whether an iCloud ubiquity token is present.
-        return FileManager.default.ubiquityIdentityToken != nil
+        // Dev / Ad-Hoc / TestFlight builds include embedded.mobileprovision; App Store builds strip it.
+        let mobileProvisionASCII: String? = {
+            guard let profileURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+                  let data = try? Data(contentsOf: profileURL) else {
+                return nil
+            }
+            return String(data: data, encoding: .isoLatin1)
+        }()
+        #if targetEnvironment(simulator)
+        let isSimulator = true
+        #else
+        let isSimulator = false
+        #endif
+        return Self.evaluateMobileEntitlement(
+            containerIdentifier: containerIdentifier,
+            mobileProvisionASCII: mobileProvisionASCII,
+            isSimulator: isSimulator,
+            hasUbiquityIdentityToken: FileManager.default.ubiquityIdentityToken != nil
+        )
         #else
         return false
         #endif
+    }
+
+    internal static func evaluateMobileEntitlement(
+        containerIdentifier: String,
+        mobileProvisionASCII: String?,
+        isSimulator: Bool,
+        hasUbiquityIdentityToken: Bool
+    ) -> Bool {
+        if let ascii = mobileProvisionASCII {
+            return ascii.contains(containerIdentifier)
+        }
+        if !isSimulator {
+            // App Store re-signing strips embedded.mobileprovision from iOS/watchOS bundles.
+            // Entitlements are enforced by App Store signing and verified at archive time;
+            // signed-out iCloud accounts are handled cleanly by CKContainer.accountStatus().
+            return true
+        }
+        return hasUbiquityIdentityToken
     }
 
     public func checkAccountAvailable() async throws -> Bool {

@@ -251,3 +251,117 @@ public extension CaptureStore {
         )
     }
 }
+
+/// Visual iCloud status badge derived deterministically from `WatchSyncState`
+/// so bypassed or failed syncs can never display a healthy green iCloud icon.
+/// Mirrors `BadgeState` in `spec/MobileCloudKitSync.tla`.
+public enum WatchSyncBadgeKind: Equatable, Sendable {
+    case neutral
+    case healthy
+    case warning
+    case bypassed
+}
+
+/// Mutually exclusive lifecycle phases for Apple Watch CloudKit sync.
+/// Mirrors `SyncPhases` in `spec/MobileCloudKitSync.tla`.
+public enum WatchSyncPhase: Equatable, Sendable {
+    case idle
+    case syncing
+    case synced(Date)
+    case localPreview(String)
+    case failed(String)
+}
+
+/// Pure, single-flight Watch sync state machine shared between `NotifdexWatch` and tests.
+/// Corresponds 1-to-1 with `spec/MobileCloudKitSync.tla`.
+public struct WatchSyncState: Equatable, Sendable {
+    public private(set) var phase: WatchSyncPhase
+    public private(set) var lastSyncedAt: Date?
+
+    public init(phase: WatchSyncPhase = .idle, lastSyncedAt: Date? = nil) {
+        self.phase = phase
+        if case .synced(let date) = phase {
+            self.lastSyncedAt = date
+        } else {
+            self.lastSyncedAt = lastSyncedAt
+        }
+    }
+
+    public var isSyncing: Bool {
+        if case .syncing = phase { return true }
+        return false
+    }
+
+    public var syncError: String? {
+        if case .failed(let message) = phase {
+            return message
+        }
+        return nil
+    }
+
+    public var syncStatusMessage: String {
+        switch phase {
+        case .idle:
+            return "iCloud Sync"
+        case .syncing:
+            return "Syncing iCloud…"
+        case .synced:
+            return "Synced"
+        case .localPreview(let reason):
+            return reason.isEmpty ? "Local preview" : reason
+        case .failed:
+            return "Sync paused"
+        }
+    }
+
+    public var badgeKind: WatchSyncBadgeKind {
+        switch phase {
+        case .synced:
+            return .healthy
+        case .failed:
+            return .warning
+        case .localPreview:
+            return .bypassed
+        case .syncing:
+            return lastSyncedAt != nil ? .healthy : .neutral
+        case .idle:
+            return lastSyncedAt != nil ? .healthy : .neutral
+        }
+    }
+
+    /// Always returns a non-empty status string for the Watch footer under `Refresh Now`.
+    public func footerText(relativeTo now: Date = Date()) -> String {
+        if let error = syncError, !error.isEmpty {
+            return error
+        }
+        if case .localPreview(let reason) = phase {
+            return reason.isEmpty ? "Local preview" : reason
+        }
+        if let syncedAt = lastSyncedAt {
+            return "Synced \(RelativeTimeFormat.elapsed(since: syncedAt, now: now))"
+        }
+        return syncStatusMessage
+    }
+
+    /// Enforces single-flight sync execution (`BeginSync` in `spec/MobileCloudKitSync.tla`).
+    @discardableResult
+    public mutating func beginSync() -> Bool {
+        guard !isSyncing else { return false }
+        phase = .syncing
+        return true
+    }
+
+    public mutating func finishSynced(at date: Date) {
+        lastSyncedAt = date
+        phase = .synced(date)
+    }
+
+    public mutating func finishLocalPreview(reason: String = "Local preview") {
+        phase = .localPreview(reason.isEmpty ? "Local preview" : reason)
+    }
+
+    public mutating func finishFailed(error: String) {
+        let trimmed = error.trimmingCharacters(in: .whitespacesAndNewlines)
+        phase = .failed(trimmed.isEmpty ? "Sync paused" : trimmed)
+    }
+}

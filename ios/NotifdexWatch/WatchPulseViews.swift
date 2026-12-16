@@ -50,9 +50,9 @@ struct WatchPulseRootView: View {
                                     .font(.system(size: 15, weight: .semibold))
                             }
                             HStack(spacing: 4) {
-                                Image(systemName: model.syncError == nil ? "icloud.fill" : "exclamationmark.icloud.fill")
+                                Image(systemName: syncBadgeSymbol)
                                     .font(.system(size: 9))
-                                    .foregroundStyle(model.syncError == nil ? WatchPulseTheme.celadon : WatchPulseTheme.sienna)
+                                    .foregroundStyle(syncBadgeColor)
                                 Text("\(snapshot.todayVisibleCount) visible today")
                                     .font(.system(size: 11).monospacedDigit())
                                     .foregroundStyle(.secondary)
@@ -195,21 +195,39 @@ struct WatchPulseRootView: View {
                         .frame(maxWidth: .infinity)
                     }
 
-                    if let syncError = model.syncError, !syncError.isEmpty {
-                        Text(syncError)
-                            .font(.system(size: 10))
-                            .foregroundStyle(WatchPulseTheme.sienna)
-                            .multilineTextAlignment(.center)
-                    } else if let syncedAt = model.lastSyncedAt {
-                        Text("Synced \(RelativeTimeFormat.elapsed(since: syncedAt))")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(model.syncState.footerText())
+                        .font(.system(size: 10))
+                        .foregroundStyle(model.syncError == nil ? Color.secondary : WatchPulseTheme.sienna)
+                        .multilineTextAlignment(.center)
                 }
                 .listRowBackground(Color.clear)
             }
             .navigationTitle("Notifdex")
             .containerBackground(WatchPulseTheme.ambient, for: .navigation)
+        }
+    }
+
+    private var syncBadgeSymbol: String {
+        switch model.syncState.badgeKind {
+        case .healthy:
+            return "icloud.fill"
+        case .warning:
+            return "exclamationmark.icloud.fill"
+        case .bypassed:
+            return "icloud.slash"
+        case .neutral:
+            return "icloud"
+        }
+    }
+
+    private var syncBadgeColor: Color {
+        switch model.syncState.badgeKind {
+        case .healthy:
+            return WatchPulseTheme.celadon
+        case .warning:
+            return WatchPulseTheme.sienna
+        case .bypassed, .neutral:
+            return WatchPulseTheme.mineral
         }
     }
 

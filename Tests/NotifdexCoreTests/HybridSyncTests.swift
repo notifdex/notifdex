@@ -847,6 +847,253 @@ final class HybridSyncTests: XCTestCase {
                           "Unexpected error message: \(err.description)")
         }
     }
+
+    func testCloudKitMobileEntitlementHandlesAppStoreBuildsWithoutMobileProvision() {
+        let container = CloudKitSyncTransport.defaultContainerIdentifier
+
+        // Dev / Ad-Hoc / TestFlight builds include embedded.mobileprovision and must match the container ID.
+        XCTAssertTrue(
+            CloudKitSyncTransport.evaluateMobileEntitlement(
+                containerIdentifier: container,
+                mobileProvisionASCII: "<string>\(container)</string>",
+                isSimulator: false,
+                hasUbiquityIdentityToken: false
+            )
+        )
+        XCTAssertFalse(
+            CloudKitSyncTransport.evaluateMobileEntitlement(
+                containerIdentifier: container,
+                mobileProvisionASCII: "<string>iCloud.com.example.other</string>",
+                isSimulator: false,
+                hasUbiquityIdentityToken: true
+            )
+        )
+
+        // App Store builds strip embedded.mobileprovision; on physical iOS/watchOS devices,
+        // CloudKit must remain enabled even when ubiquityIdentityToken is nil (always nil on watchOS,
+        // or when iCloud Drive is disabled on iOS).
+        XCTAssertTrue(
+            CloudKitSyncTransport.evaluateMobileEntitlement(
+                containerIdentifier: container,
+                mobileProvisionASCII: nil,
+                isSimulator: false,
+                hasUbiquityIdentityToken: false
+            )
+        )
+
+        // Simulators have no embedded.mobileprovision and keep the ubiquity token fallback.
+        XCTAssertFalse(
+            CloudKitSyncTransport.evaluateMobileEntitlement(
+                containerIdentifier: container,
+                mobileProvisionASCII: nil,
+                isSimulator: true,
+                hasUbiquityIdentityToken: false
+            )
+        )
+        XCTAssertTrue(
+            CloudKitSyncTransport.evaluateMobileEntitlement(
+                containerIdentifier: container,
+                mobileProvisionASCII: nil,
+                isSimulator: true,
+                hasUbiquityIdentityToken: true
+            )
+        )
+    }
+
+    /// Exhaustive BFS model-based test driving the actual Swift production reducer (`WatchSyncState`)
+    /// and entitlement gate (`CloudKitSyncTransport.evaluateMobileEntitlement`) across all reachable
+    /// states of `spec/MobileCloudKitSync.tla`, asserting every TLA+ invariant directly on Swift code.
+    func testMobileCloudKitSyncSwiftStateMachineMatchesTLASpecInvariants() {
+        enum Platform: CaseIterable { case ios, watchos }
+        enum BuildChannel: CaseIterable { case devEntitled, devUnentitled, appStore, simulator }
+        enum PhaseTag: Hashable { case idle, syncing, synced, localPreview, failed }
+
+        struct StateKey: Hashable {
+            let platform: Platform
+            let channel: BuildChannel
+            let ubiquityToken: Bool
+            let iCloudAccountAvailable: Bool
+            let phase: PhaseTag
+            let hasSyncedOnce: Bool
+        }
+
+        let container = CloudKitSyncTransport.defaultContainerIdentifier
+        let fixedDate = Date(timeIntervalSince1970: 1_760_000_000)
+
+        func isEntitled(_ channel: BuildChannel, ubiquity: Bool) -> Bool {
+            switch channel {
+            case .devEntitled:
+                return CloudKitSyncTransport.evaluateMobileEntitlement(
+                    containerIdentifier: container,
+                    mobileProvisionASCII: "<string>\(container)</string>",
+                    isSimulator: false,
+                    hasUbiquityIdentityToken: ubiquity
+                )
+            case .devUnentitled:
+                return CloudKitSyncTransport.evaluateMobileEntitlement(
+                    containerIdentifier: container,
+                    mobileProvisionASCII: "<string>iCloud.com.example.other</string>",
+                    isSimulator: false,
+                    hasUbiquityIdentityToken: ubiquity
+                )
+            case .appStore:
+                return CloudKitSyncTransport.evaluateMobileEntitlement(
+                    containerIdentifier: container,
+                    mobileProvisionASCII: nil,
+                    isSimulator: false,
+                    hasUbiquityIdentityToken: ubiquity
+                )
+            case .simulator:
+                return CloudKitSyncTransport.evaluateMobileEntitlement(
+                    containerIdentifier: container,
+                    mobileProvisionASCII: nil,
+                    isSimulator: true,
+                    hasUbiquityIdentityToken: ubiquity
+                )
+            }
+        }
+
+        func phaseTag(_ phase: WatchSyncPhase) -> PhaseTag {
+            switch phase {
+            case .idle: return .idle
+            case .syncing: return .syncing
+            case .synced: return .synced
+            case .localPreview: return .localPreview
+            case .failed: return .failed
+            }
+        }
+
+        var queue: [(StateKey, WatchSyncState)] = []
+        var visited: Set<StateKey> = []
+
+        for platform in Platform.allCases {
+            let ubiquityChoices: [Bool] = platform == .watchos ? [false] : [false, true]
+            for channel in BuildChannel.allCases {
+                for ubiquity in ubiquityChoices {
+                    for account in [false, true] {
+                        let initial = WatchSyncState()
+                        let key = StateKey(
+                            platform: platform,
+                            channel: channel,
+                            ubiquityToken: ubiquity,
+                            iCloudAccountAvailable: account,
+                            phase: phaseTag(initial.phase),
+                            hasSyncedOnce: initial.lastSyncedAt != nil
+                        )
+                        if visited.insert(key).inserted {
+                            queue.append((key, initial))
+                        }
+                    }
+                }
+            }
+        }
+
+        var transitionsChecked = 0
+        var sawWatchOSAppStoreSynced = false
+        var sawLocalPreviewBypassed = false
+        var sawSignedOutError = false
+
+        var cursor = 0
+        while cursor < queue.count {
+            let (key, state) = queue[cursor]
+            cursor += 1
+
+            let entitled = isEntitled(key.channel, ubiquity: key.ubiquityToken)
+
+            // Assert all MobileCloudKitSync.tla invariants directly on the Swift implementation.
+            if key.platform == .watchos {
+                XCTAssertFalse(key.ubiquityToken)
+            }
+            if key.channel == .appStore {
+                XCTAssertTrue(entitled, "AppStoreAlwaysEntitled violated for \(key)")
+                XCTAssertNotEqual(key.phase, .localPreview, "AppStoreNeverLocalPreview violated for \(key)")
+            }
+            if key.channel == .devUnentitled {
+                XCTAssertFalse(entitled, "DevUnentitledNeverCallsCloudKit violated for \(key)")
+                XCTAssertNotEqual(key.phase, .synced, "DevUnentitledNeverCallsCloudKit violated for \(key)")
+            }
+            if key.phase == .localPreview {
+                sawLocalPreviewBypassed = true
+                XCTAssertEqual(state.badgeKind, .bypassed, "BypassedSyncNeverShowsHealthyBadge violated")
+                XCTAssertFalse(state.syncStatusMessage.isEmpty, "Bypassed sync must surface status text")
+            }
+            if key.phase == .failed {
+                XCTAssertEqual(state.badgeKind, .warning, "FailedSyncSurfacesWarning violated")
+                XCTAssertNotNil(state.syncError)
+                XCTAssertFalse(state.syncError?.isEmpty ?? true)
+            }
+            if key.phase == .synced {
+                XCTAssertNotNil(state.lastSyncedAt, "SyncedStateIsHealthy violated")
+                XCTAssertEqual(state.badgeKind, .healthy, "SyncedStateIsHealthy violated")
+                if key.platform == .watchos && key.channel == .appStore {
+                    sawWatchOSAppStoreSynced = true
+                }
+            }
+            XCTAssertFalse(state.footerText(relativeTo: fixedDate).isEmpty, "Footer must always surface status")
+
+            func enqueue(
+                ubiquity: Bool = key.ubiquityToken,
+                account: Bool = key.iCloudAccountAvailable,
+                nextState: WatchSyncState
+            ) {
+                transitionsChecked += 1
+                let nextKey = StateKey(
+                    platform: key.platform,
+                    channel: key.channel,
+                    ubiquityToken: ubiquity,
+                    iCloudAccountAvailable: account,
+                    phase: phaseTag(nextState.phase),
+                    hasSyncedOnce: nextState.lastSyncedAt != nil
+                )
+                if visited.insert(nextKey).inserted {
+                    queue.append((nextKey, nextState))
+                }
+            }
+
+            // ToggleICloudAccount
+            enqueue(account: !key.iCloudAccountAvailable, nextState: state)
+
+            // ToggleUbiquityToken (iOS only)
+            if key.platform == .ios {
+                enqueue(ubiquity: !key.ubiquityToken, nextState: state)
+            }
+
+            // BeginSync (single-flight enforced by reducer)
+            var began = state
+            let didBegin = began.beginSync()
+            XCTAssertEqual(didBegin, key.phase != .syncing)
+            if didBegin {
+                enqueue(nextState: began)
+            }
+
+            // Completion transitions from syncing
+            if key.phase == .syncing {
+                if entitled {
+                    if key.iCloudAccountAvailable {
+                        var ok = state
+                        ok.finishSynced(at: fixedDate)
+                        enqueue(nextState: ok)
+                    }
+                    var err = state
+                    err.finishFailed(error: "Sign in to iCloud in Settings to enable Notifdex CloudKit sync.")
+                    if !key.iCloudAccountAvailable {
+                        sawSignedOutError = true
+                    }
+                    enqueue(nextState: err)
+                } else {
+                    var local = state
+                    local.finishLocalPreview()
+                    enqueue(nextState: local)
+                }
+            }
+        }
+
+        XCTAssertGreaterThan(visited.count, 50)
+        XCTAssertGreaterThan(transitionsChecked, 100)
+        XCTAssertTrue(sawWatchOSAppStoreSynced, "WatchOS App Store build must reach synced state without ubiquity token")
+        XCTAssertTrue(sawLocalPreviewBypassed, "Unentitled/simulator build must reach bypassed localPreview state")
+        XCTAssertTrue(sawSignedOutError, "Entitled build with signed-out iCloud account must surface error")
+    }
     #endif
 
     // MARK: - Cross-Device Phone-Format Collapsing (#121)

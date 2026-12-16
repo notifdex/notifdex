@@ -23,17 +23,22 @@ private actor WatchSyncWorker {
         return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
     }
 
-    func syncAndReload() async throws -> (snapshot: WatchPulseSnapshot, statusMessage: String, syncedAt: Date?) {
+    enum SyncOutcome: Sendable {
+        case synced(snapshot: WatchPulseSnapshot, at: Date)
+        case localPreview(snapshot: WatchPulseSnapshot, reason: String)
+    }
+
+    func syncAndReload() async throws -> SyncOutcome {
         let store = try ensureStore()
         if transport.hasCloudKitEntitlement() {
             try? await transport.ensureDatabaseSubscription()
             let coordinator = HybridSyncCoordinator(store: store, transport: transport)
             _ = try await coordinator.syncNow(localDeviceID: deviceID)
             let snapshot = try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
-            return (snapshot, "Synced", Date())
+            return .synced(snapshot: snapshot, at: Date())
         } else {
             let snapshot = try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
-            return (snapshot, "Local preview", nil)
+            return .localPreview(snapshot: snapshot, reason: "Local preview")
         }
     }
 
@@ -118,11 +123,13 @@ final class WatchAppModel: ObservableObject {
     static let shared = WatchAppModel()
 
     @Published private(set) var snapshot: WatchPulseSnapshot = WatchPulseSnapshot()
-    @Published private(set) var isSyncing: Bool = false
-    @Published private(set) var lastSyncedAt: Date?
-    @Published private(set) var syncStatusMessage: String = "iCloud Sync"
-    @Published private(set) var syncError: String?
+    @Published private(set) var syncState: WatchSyncState = WatchSyncState()
     @Published private(set) var toastMessage: String?
+
+    var isSyncing: Bool { syncState.isSyncing }
+    var lastSyncedAt: Date? { syncState.lastSyncedAt }
+    var syncStatusMessage: String { syncState.syncStatusMessage }
+    var syncError: String? { syncState.syncError }
 
     /// Optimistic per-alert overrides so buttons flip instantaneously before SQLite/CloudKit finishes.
     @Published private var optimisticOverrides: [Int64: WatchPulseAlert] = [:]
@@ -166,8 +173,7 @@ final class WatchAppModel: ObservableObject {
         )
         self.snapshot = demoSnapshot
         self.lastWidgetChangeKey = demoSnapshot.widgetChangeKey
-        self.lastSyncedAt = referenceDate.addingTimeInterval(-120)
-        self.syncStatusMessage = "Synced"
+        self.syncState = WatchSyncState(phase: .synced(referenceDate.addingTimeInterval(-120)))
         self.hasBootstrapped = true
     }
 
@@ -285,9 +291,8 @@ final class WatchAppModel: ObservableObject {
         do {
             let localSnapshot = try await worker.openAndLoadSnapshot()
             applySnapshot(localSnapshot)
-            syncError = nil
         } catch {
-            syncError = error.localizedDescription
+            syncState.finishFailed(error: error.localizedDescription)
             return
         }
 
@@ -296,23 +301,22 @@ final class WatchAppModel: ObservableObject {
 
     @discardableResult
     func syncNow(reason: String) async -> Bool {
-        guard !isScreenshotDemo, !isSyncing else { return false }
-        isSyncing = true
-        defer { isSyncing = false }
+        guard !isScreenshotDemo, syncState.beginSync() else { return false }
 
         let beforeKey = snapshot.widgetChangeKey
         do {
-            let result = try await worker.syncAndReload()
-            applySnapshot(result.snapshot)
-            syncStatusMessage = result.statusMessage
-            if let syncedAt = result.syncedAt {
-                lastSyncedAt = syncedAt
+            let outcome = try await worker.syncAndReload()
+            switch outcome {
+            case .synced(let nextSnapshot, let syncedAt):
+                applySnapshot(nextSnapshot)
+                syncState.finishSynced(at: syncedAt)
+            case .localPreview(let nextSnapshot, let reason):
+                applySnapshot(nextSnapshot)
+                syncState.finishLocalPreview(reason: reason)
             }
-            syncError = nil
             return snapshot.widgetChangeKey != beforeKey
         } catch {
-            syncError = error.localizedDescription
-            syncStatusMessage = "Sync paused"
+            syncState.finishFailed(error: error.localizedDescription)
             return false
         }
     }
@@ -443,7 +447,7 @@ final class WatchAppModel: ObservableObject {
                 _ = await syncNow(reason: "mutation")
             } catch {
                 optimisticOverrides.removeValue(forKey: clearingOverrideID)
-                syncError = error.localizedDescription
+                syncState.finishFailed(error: error.localizedDescription)
             }
         }
     }

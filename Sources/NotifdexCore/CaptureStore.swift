@@ -144,6 +144,8 @@ public final class CaptureStore {
         do {
             #if os(iOS)
             Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
+            #elseif os(macOS)
+            Self.hardenDatabasePermissions(atPath: path)
             #endif
             sqlite3_busy_timeout(database, 3000)
             try execute("PRAGMA foreign_keys = ON")
@@ -153,6 +155,9 @@ public final class CaptureStore {
             // In WAL mode, NORMAL avoids per-intent flash fsync stalls that trigger iOS Shortcuts timeouts.
             try execute("PRAGMA synchronous = NORMAL")
             #else
+            #if os(macOS)
+            Self.hardenDatabasePermissions(atPath: path)
+            #endif
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
@@ -508,6 +513,14 @@ public final class CaptureStore {
                 [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                 ofItemAtPath: target
             )
+        }
+    }
+    #elseif os(macOS)
+    private static func hardenDatabasePermissions(atPath path: String) {
+        guard !path.isEmpty, path != ":memory:", !path.hasPrefix("file::memory:") else { return }
+        let targets = [path, path + "-wal", path + "-shm"]
+        for target in targets where FileManager.default.fileExists(atPath: target) {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target)
         }
     }
     #endif

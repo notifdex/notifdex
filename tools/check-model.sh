@@ -37,6 +37,7 @@ run_tlc StorageCleanup.cfg StorageCleanup.tla
 run_tlc CrossDeviceCollapse.cfg CrossDeviceCollapse.tla
 run_tlc AgentReadBoundary.cfg AgentReadBoundary.tla
 run_tlc MobileCloudKitSync.cfg MobileCloudKitSync.tla
+run_tlc PrivacyControlPlane.cfg PrivacyControlPlane.tla
 
 # Verify every .cfg file in spec/ was checked so new models can never silently skip CI.
 for cfg in *.cfg; do

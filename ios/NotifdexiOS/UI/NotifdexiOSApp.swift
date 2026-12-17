@@ -81,6 +81,9 @@ struct NotifdexiOSApp: App {
             case "sync":
                 initialTab = .setup
                 initialSetupSection = .sync
+            case "privacy":
+                initialTab = .setup
+                initialSetupSection = .privacy
             case "capture":
                 initialTab = .setup
                 initialSetupSection = .capture

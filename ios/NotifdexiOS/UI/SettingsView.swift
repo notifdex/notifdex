@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var viewModel: AppViewModel
     var embedded: Bool = false
     var onShowWelcome: (() -> Void)? = nil
+    var onOpenPrivacy: (() -> Void)? = nil
     @State private var confirmClear = false
 
     var body: some View {
@@ -22,6 +23,25 @@ struct SettingsView: View {
 
     private var contentList: some View {
         List {
+            Section {
+                if let onOpenPrivacy {
+                    Button {
+                        onOpenPrivacy()
+                    } label: {
+                        privacyControlCenterRow
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        PrivacyControlView(viewModel: viewModel)
+                    } label: {
+                        privacyControlCenterRow
+                    }
+                }
+            } header: {
+                Text("Privacy")
+            }
+
             Section {
                 NavigationLink {
                     StorageManagementView(viewModel: viewModel)
@@ -64,7 +84,7 @@ struct SettingsView: View {
                 if viewModel.isSyncPaired {
                     Toggle("Automatic iCloud Sync", isOn: Binding(
                         get: { viewModel.autoSyncEnabled },
-                        set: { viewModel.setAutoSyncEnabled($0) }
+                        set: { viewModel.requestSetAutoSyncEnabled($0) }
                     ))
                 }
 
@@ -80,7 +100,7 @@ struct SettingsView: View {
 
                 if !viewModel.isSyncPaired {
                     Button {
-                        viewModel.enableCloudKitSync()
+                        viewModel.requestEnableCloudKitSync()
                     } label: {
                         Label("Enable & Pair iCloud Sync", systemImage: "icloud.and.arrow.up")
                     }
@@ -229,7 +249,7 @@ struct SettingsView: View {
                     confirmClear = true
                 } label: {
                     HStack {
-                        Label("Clear Shortcuts Telemetry Log", systemImage: "trash")
+                        Label("Clear Shortcuts Execution Log", systemImage: "trash")
                         Spacer()
                         Text("\(viewModel.executionLogs.count)")
                             .font(.subheadline.monospacedDigit())
@@ -275,7 +295,7 @@ struct SettingsView: View {
             }
         }
         .confirmationDialog(
-            "Clear Shortcuts telemetry log?",
+            "Clear Shortcuts execution log?",
             isPresented: $confirmClear,
             titleVisibility: .visible
         ) {
@@ -286,6 +306,46 @@ struct SettingsView: View {
         } message: {
             Text("This device only: clears recent Shortcuts intent execution diagnostics. Captured notifications are not affected.")
         }
+    }
+
+    private var privacyControlCenterRow: some View {
+        let drift = viewModel.privacyDriftReport
+        let badgeTint: Color = drift.hasCritical
+            ? NotifdexTheme.vermilion
+            : (drift.hasWarnings ? NotifdexTheme.sienna : NotifdexTheme.celadon)
+        let badgeLabel: String = drift.hasCritical
+            ? "Action Needed"
+            : (drift.hasWarnings ? "Drift" : (viewModel.isSyncPaired ? "iCloud Sync" : "Local Only"))
+
+        return HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(badgeTint.opacity(0.14))
+                    .frame(width: 34, height: 34)
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(badgeTint)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Privacy")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("Where your notifications stay, iCloud Sync, and telemetry")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(badgeLabel)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(badgeTint)
+            if onOpenPrivacy != nil {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 
     private func outcomeColor(_ outcome: String) -> Color {

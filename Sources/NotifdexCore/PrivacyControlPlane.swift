@@ -1,0 +1,648 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+// MARK: - Privacy Control Plane Core Model (Issue #356)
+// Pure value types with zero SwiftUI/AppKit/UIKit/SQLite/CloudKit dependencies.
+// `PrivacyPolicySpec` is a projected declarative view over existing authoritative stores
+// (settings.json / iOS CaptureSettingsState, CaptureStore sync_state + sync_devices,
+// and macOS agent-access.json) — never a 4th split-brain config file.
+
+public enum PrivacyPlatform: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case macOS = "macos"
+    case iOS = "ios"
+    case watchOS = "watchos"
+
+    public static var current: PrivacyPlatform {
+        #if os(macOS)
+        return .macOS
+        #elseif os(watchOS)
+        return .watchOS
+        #else
+        return .iOS
+        #endif
+    }
+
+    public var supportsLocalAgent: Bool {
+        self == .macOS
+    }
+
+    public var supportsFullDiskAccessRecovery: Bool {
+        self == .macOS
+    }
+}
+
+public enum PrivacyGateKind: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case capture
+    case storage
+    case cloudKitSync = "cloudkit_sync"
+    case localAgent = "local_agent"
+    case futureGate = "future_gate"
+
+    public var id: String { rawValue }
+}
+
+/// Orthogonal posture presets separating Apple CloudKit Sync from macOS Local Agent Access.
+/// On iOS/watchOS, only `.strictLocalOnly` and `.privateAppleSync` are selectable.
+public enum PrivacyPosturePreset: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case strictLocalOnly = "strict_local_only"
+    case privateAppleSync = "private_apple_sync"
+    case localOnlyWithAI = "local_only_with_ai"
+    case syncAndLocalAI = "sync_and_local_ai"
+    case custom = "custom"
+
+    public var id: String { rawValue }
+
+    public static func selectablePresets(for platform: PrivacyPlatform) -> [PrivacyPosturePreset] {
+        switch platform {
+        case .macOS:
+            return [.strictLocalOnly, .privateAppleSync, .localOnlyWithAI, .syncAndLocalAI]
+        case .iOS, .watchOS:
+            return [.strictLocalOnly, .privateAppleSync]
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .strictLocalOnly:
+            return "lock.fill"
+        case .privateAppleSync:
+            return "icloud.fill"
+        case .localOnlyWithAI:
+            return "cpu"
+        case .syncAndLocalAI:
+            return "icloud.and.arrow.up"
+        case .custom:
+            return "slider.horizontal.3"
+        }
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .strictLocalOnly:
+            return "Local Only"
+        case .privateAppleSync:
+            return "Private Apple Sync"
+        case .localOnlyWithAI:
+            #if os(macOS)
+            return "Local + AI"
+            #else
+            return "Custom"
+            #endif
+        case .syncAndLocalAI:
+            #if os(macOS)
+            return "Sync + AI"
+            #else
+            return "Custom"
+            #endif
+        case .custom:
+            return "Custom"
+        }
+    }
+
+    public var shortSubtitle: String {
+        switch self {
+        case .strictLocalOnly:
+            return "On-device archive only. iCloud Sync off."
+        case .privateAppleSync:
+            return "Syncs across your Apple devices via Private iCloud."
+        case .localOnlyWithAI:
+            #if os(macOS)
+            return "On-device only (no iCloud), with opt-in local read-only MCP."
+            #else
+            return "Custom privacy configuration."
+            #endif
+        case .syncAndLocalAI:
+            #if os(macOS)
+            return "Private iCloud Sync plus opt-in local read-only MCP."
+            #else
+            return "Custom privacy configuration."
+            #endif
+        case .custom:
+            return "Fine-grained gate overrides active."
+        }
+    }
+}
+
+public struct CapturePrivacySpec: Codable, Equatable, Sendable {
+    public var paused: Bool
+    public var enabledAppLabels: [String]
+    public var automaticRecovery: Bool
+    public var silentDatabaseRecoveryEnabled: Bool
+
+    public init(
+        paused: Bool = false,
+        enabledAppLabels: [String] = [],
+        automaticRecovery: Bool = true,
+        silentDatabaseRecoveryEnabled: Bool = true
+    ) {
+        self.paused = paused
+        self.enabledAppLabels = Self.normalizeAppLabels(enabledAppLabels)
+        self.automaticRecovery = automaticRecovery
+        self.silentDatabaseRecoveryEnabled = silentDatabaseRecoveryEnabled
+    }
+
+    public static func normalizeAppLabels(_ labels: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for raw in labels {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = SyncLogicalKey.canonicalAppName(trimmed)
+            if !key.isEmpty, seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result.sorted { lhs, rhs in
+            let cmp = lhs.localizedCaseInsensitiveCompare(rhs)
+            return cmp == .orderedSame ? lhs < rhs : cmp == .orderedAscending
+        }
+    }
+
+    public var canonicalEnabledAppSet: Set<String> {
+        Set(enabledAppLabels.map(SyncLogicalKey.canonicalAppName).filter { !$0.isEmpty })
+    }
+}
+
+public enum RetentionPolicyMode: String, Codable, Equatable, Sendable {
+    /// Manual one-shot storage cleanup only (scheduled auto-wipe is tracked in #333).
+    case manualOnly = "manual_only"
+}
+
+public struct RetentionPrivacySpec: Codable, Equatable, Sendable {
+    public var mode: RetentionPolicyMode
+    public var localPrunedBefore: Double?
+
+    public init(mode: RetentionPolicyMode = .manualOnly, localPrunedBefore: Double? = nil) {
+        self.mode = mode
+        self.localPrunedBefore = localPrunedBefore
+    }
+}
+
+public struct CloudKitSyncPrivacySpec: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var autoSyncEnabled: Bool
+
+    public init(enabled: Bool = false, autoSyncEnabled: Bool = true) {
+        self.enabled = enabled
+        self.autoSyncEnabled = autoSyncEnabled
+    }
+}
+
+public extension AgentProtectionFlags {
+    var allEnabled: Bool {
+        blockOTPCodes && blockFinancialAlerts && redactSensitiveDetails && redactContacts
+    }
+}
+
+public struct LocalAgentPrivacySpec: Codable, Equatable, Sendable {
+    public var schemaVersion: Int
+    public var enabled: Bool
+    /// `nil` indicates a legacy v1 unrestricted allowlist; `[]` is v2 default-deny.
+    public var allowedApps: [String]?
+    public var allowedWorkspaceIDs: [String]?
+    public var maxLimit: Int
+    public var maxLookbackHours: Int?
+    public var protections: AgentProtectionFlags
+    public var blockedWords: [String]
+    public var appOverrides: [String: AgentAppPolicyOverride]
+
+    public init(
+        schemaVersion: Int = AgentReadPolicy.currentSchemaVersion,
+        enabled: Bool = false,
+        allowedApps: [String]? = [],
+        allowedWorkspaceIDs: [String]? = nil,
+        maxLimit: Int = 25,
+        maxLookbackHours: Int? = 168,
+        protections: AgentProtectionFlags = AgentProtectionFlags(),
+        blockedWords: [String] = [],
+        appOverrides: [String: AgentAppPolicyOverride] = [:]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.enabled = enabled
+        self.allowedApps = allowedApps.map { CapturePrivacySpec.normalizeAppLabels($0) }
+        self.allowedWorkspaceIDs = allowedWorkspaceIDs.map { Array(Set($0)).sorted() }
+        self.maxLimit = max(1, min(maxLimit, 200))
+        if let maxLookbackHours, maxLookbackHours > 0 {
+            self.maxLookbackHours = maxLookbackHours
+        } else {
+            self.maxLookbackHours = nil
+        }
+        self.protections = protections
+        self.blockedWords = Self.normalizeBlockedWords(blockedWords)
+        var normalizedOverrides: [String: AgentAppPolicyOverride] = [:]
+        for (app, override) in appOverrides {
+            let key = SyncLogicalKey.canonicalAppName(app)
+            if !key.isEmpty {
+                normalizedOverrides[key] = override
+            }
+        }
+        self.appOverrides = normalizedOverrides
+    }
+
+    public init(from policy: AgentReadPolicy) {
+        self.init(
+            schemaVersion: policy.schemaVersion,
+            enabled: policy.enabled,
+            allowedApps: policy.allowedApps.map { Array($0) },
+            allowedWorkspaceIDs: policy.allowedWorkspaceIDs.map { Array($0) },
+            maxLimit: policy.maxLimit,
+            maxLookbackHours: policy.maxLookbackHours,
+            protections: policy.protections,
+            blockedWords: policy.blockedWords,
+            appOverrides: policy.appOverrides
+        )
+    }
+
+    public static func defaultSecure(enabled: Bool = false) -> LocalAgentPrivacySpec {
+        LocalAgentPrivacySpec(from: AgentReadPolicy.defaultSecure(enabled: enabled))
+    }
+
+    public func toAgentReadPolicy() -> AgentReadPolicy {
+        AgentReadPolicy(
+            schemaVersion: schemaVersion,
+            enabled: enabled,
+            allowedApps: allowedApps.map { Set($0) },
+            allowedWorkspaceIDs: allowedWorkspaceIDs.map { Set($0) },
+            maxLimit: maxLimit,
+            maxLookbackHours: maxLookbackHours,
+            protections: protections,
+            blockedWords: blockedWords,
+            appOverrides: appOverrides
+        )
+    }
+
+    public var isLegacyUnrestrictedAllowlist: Bool {
+        allowedApps == nil
+    }
+
+    public var canonicalAllowedAppSet: Set<String>? {
+        allowedApps.map { apps in
+            Set(apps.map(SyncLogicalKey.canonicalAppName).filter { !$0.isEmpty })
+        }
+    }
+
+    public static func normalizeBlockedWords(_ words: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for raw in words {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result.sorted { lhs, rhs in
+            let cmp = lhs.localizedCaseInsensitiveCompare(rhs)
+            return cmp == .orderedSame ? lhs < rhs : cmp == .orderedAscending
+        }
+    }
+}
+
+public struct PrivacyPolicySpec: Codable, Equatable, Sendable {
+    public static let currentSchemaVersion = 1
+
+    public var schemaVersion: Int
+    public var platform: PrivacyPlatform
+    public var capture: CapturePrivacySpec
+    public var retention: RetentionPrivacySpec
+    public var cloudKitSync: CloudKitSyncPrivacySpec
+    public var localAgent: LocalAgentPrivacySpec?
+
+    public init(
+        schemaVersion: Int = PrivacyPolicySpec.currentSchemaVersion,
+        platform: PrivacyPlatform = .current,
+        capture: CapturePrivacySpec = CapturePrivacySpec(),
+        retention: RetentionPrivacySpec = RetentionPrivacySpec(),
+        cloudKitSync: CloudKitSyncPrivacySpec = CloudKitSyncPrivacySpec(),
+        localAgent: LocalAgentPrivacySpec? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.platform = platform
+        self.capture = capture
+        self.retention = retention
+        self.cloudKitSync = cloudKitSync
+        if platform.supportsLocalAgent {
+            self.localAgent = localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: false)
+        } else {
+            self.localAgent = nil
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case platform
+        case capture
+        case retention
+        case cloudKitSync
+        case localAgent
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        let decodedPlatform = try c.decode(PrivacyPlatform.self, forKey: .platform)
+        self.platform = decodedPlatform
+        let rawCapture = try c.decode(CapturePrivacySpec.self, forKey: .capture)
+        self.capture = CapturePrivacySpec(
+            paused: rawCapture.paused,
+            enabledAppLabels: rawCapture.enabledAppLabels,
+            automaticRecovery: decodedPlatform.supportsFullDiskAccessRecovery ? rawCapture.automaticRecovery : false,
+            silentDatabaseRecoveryEnabled: decodedPlatform.supportsFullDiskAccessRecovery ? rawCapture.silentDatabaseRecoveryEnabled : false
+        )
+        self.retention = try c.decodeIfPresent(RetentionPrivacySpec.self, forKey: .retention) ?? RetentionPrivacySpec()
+        self.cloudKitSync = try c.decode(CloudKitSyncPrivacySpec.self, forKey: .cloudKitSync)
+        let decodedAgent = try c.decodeIfPresent(LocalAgentPrivacySpec.self, forKey: .localAgent)
+        if decodedPlatform.supportsLocalAgent {
+            self.localAgent = decodedAgent.map { LocalAgentPrivacySpec(from: $0.toAgentReadPolicy()) }
+                ?? LocalAgentPrivacySpec.defaultSecure(enabled: false)
+        } else {
+            self.localAgent = decodedAgent
+        }
+    }
+}
+
+public enum PrivacyPolicyProjection {
+    public static func projectMacOS(
+        captureSettings: CaptureSettings?,
+        syncPaired: Bool,
+        autoSyncEnabled: Bool,
+        localPrunedBefore: Double?,
+        agentPolicy: AgentReadPolicy
+    ) -> PrivacyPolicySpec {
+        let enabledNames = captureSettings?.apps.filter(\.enabled).map(\.name) ?? []
+        let capture = CapturePrivacySpec(
+            paused: captureSettings?.paused ?? false,
+            enabledAppLabels: enabledNames,
+            automaticRecovery: captureSettings?.automaticRecovery ?? true,
+            silentDatabaseRecoveryEnabled: captureSettings?.silentDatabaseRecoveryEnabled ?? true
+        )
+        let retention = RetentionPrivacySpec(
+            mode: .manualOnly,
+            localPrunedBefore: localPrunedBefore
+        )
+        let sync = CloudKitSyncPrivacySpec(
+            enabled: syncPaired,
+            autoSyncEnabled: autoSyncEnabled
+        )
+        let agent = LocalAgentPrivacySpec(from: agentPolicy)
+        return PrivacyPolicySpec(
+            schemaVersion: PrivacyPolicySpec.currentSchemaVersion,
+            platform: .macOS,
+            capture: capture,
+            retention: retention,
+            cloudKitSync: sync,
+            localAgent: agent
+        )
+    }
+
+    public static func projectIOS(
+        paused: Bool,
+        enabledAppLabels: [String],
+        syncPaired: Bool,
+        autoSyncEnabled: Bool,
+        localPrunedBefore: Double?,
+        platform: PrivacyPlatform = .iOS
+    ) -> PrivacyPolicySpec {
+        let resolvedPlatform: PrivacyPlatform = platform == .watchOS ? .watchOS : .iOS
+        let capture = CapturePrivacySpec(
+            paused: paused,
+            enabledAppLabels: enabledAppLabels,
+            automaticRecovery: false,
+            silentDatabaseRecoveryEnabled: false
+        )
+        let retention = RetentionPrivacySpec(
+            mode: .manualOnly,
+            localPrunedBefore: localPrunedBefore
+        )
+        let sync = CloudKitSyncPrivacySpec(
+            enabled: syncPaired,
+            autoSyncEnabled: autoSyncEnabled
+        )
+        return PrivacyPolicySpec(
+            schemaVersion: PrivacyPolicySpec.currentSchemaVersion,
+            platform: resolvedPlatform,
+            capture: capture,
+            retention: retention,
+            cloudKitSync: sync,
+            localAgent: nil
+        )
+    }
+
+    /// Classifies the current spec into one of the named orthogonal postures or `.custom`.
+    public static func classifiedPreset(for spec: PrivacyPolicySpec) -> PrivacyPosturePreset {
+        if spec.cloudKitSync.enabled && !spec.cloudKitSync.autoSyncEnabled {
+            return .custom
+        }
+
+        if spec.platform.supportsLocalAgent, let agent = spec.localAgent, agent.enabled {
+            if agent.isLegacyUnrestrictedAllowlist || !agent.protections.allEnabled {
+                return .custom
+            }
+            return spec.cloudKitSync.enabled ? .syncAndLocalAI : .localOnlyWithAI
+        }
+
+        return spec.cloudKitSync.enabled ? .privateAppleSync : .strictLocalOnly
+    }
+
+    /// Synthesizes a proposed spec for a chosen preset while preserving user-curated
+    /// rules (allowed apps, blocked words, per-app overrides, capture apps) on tightening.
+    public static func applyingPreset(
+        _ preset: PrivacyPosturePreset,
+        to current: PrivacyPolicySpec
+    ) -> PrivacyPolicySpec {
+        var next = current
+        switch preset {
+        case .strictLocalOnly:
+            next.cloudKitSync.enabled = false
+            if next.platform.supportsLocalAgent {
+                var agent = next.localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: false)
+                agent.enabled = false
+                next.localAgent = agent
+            } else {
+                next.localAgent = nil
+            }
+
+        case .privateAppleSync:
+            next.cloudKitSync.enabled = true
+            next.cloudKitSync.autoSyncEnabled = true
+            if next.platform.supportsLocalAgent {
+                var agent = next.localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: false)
+                agent.enabled = false
+                next.localAgent = agent
+            } else {
+                next.localAgent = nil
+            }
+
+        case .localOnlyWithAI:
+            next.cloudKitSync.enabled = false
+            if next.platform.supportsLocalAgent {
+                var agent = next.localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: true)
+                agent.enabled = true
+                agent.schemaVersion = AgentReadPolicy.currentSchemaVersion
+                if agent.allowedApps == nil {
+                    agent.allowedApps = []
+                }
+                next.localAgent = agent
+            } else {
+                next.localAgent = nil
+            }
+
+        case .syncAndLocalAI:
+            next.cloudKitSync.enabled = true
+            next.cloudKitSync.autoSyncEnabled = true
+            if next.platform.supportsLocalAgent {
+                var agent = next.localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: true)
+                agent.enabled = true
+                agent.schemaVersion = AgentReadPolicy.currentSchemaVersion
+                if agent.allowedApps == nil {
+                    agent.allowedApps = []
+                }
+                next.localAgent = agent
+            } else {
+                next.localAgent = nil
+            }
+
+        case .custom:
+            break
+        }
+        return next
+    }
+
+    /// Reconciles macOS `CaptureSettings` with a target `PrivacyPolicySpec` without losing
+    /// `sourceID` or existing custom app metadata.
+    public static func apply(
+        _ spec: PrivacyPolicySpec,
+        to settings: CaptureSettings
+    ) -> CaptureSettings {
+        var updated = settings
+        updated.paused = spec.capture.paused
+        updated.automaticRecovery = spec.capture.automaticRecovery
+        updated.silentDatabaseRecoveryEnabled = spec.capture.silentDatabaseRecoveryEnabled
+
+        let desiredCanonical = spec.capture.canonicalEnabledAppSet
+        var matchedCanonical: Set<String> = []
+        for idx in updated.apps.indices {
+            let appKeys = Set(
+                ([updated.apps[idx].name] + Array(updated.apps[idx].labels))
+                    .map(SyncLogicalKey.canonicalAppName)
+                    .filter { !$0.isEmpty }
+            )
+            let shouldEnable = !appKeys.isDisjoint(with: desiredCanonical)
+            updated.apps[idx].enabled = shouldEnable
+            if shouldEnable {
+                matchedCanonical.formUnion(appKeys)
+            }
+        }
+
+        for label in spec.capture.enabledAppLabels {
+            let key = SyncLogicalKey.canonicalAppName(label)
+            guard !key.isEmpty, !matchedCanonical.contains(key) else { continue }
+            updated.apps.append(
+                CaptureApp(id: UUID().uuidString, name: label, labels: [label], enabled: true)
+            )
+            matchedCanonical.insert(key)
+        }
+        return updated
+    }
+}
+
+public enum PrivacyPolicyCodec {
+    public enum CodecError: Error, LocalizedError, Equatable, Sendable {
+        case unsupportedSchemaVersion(Int)
+        case platformMismatch(expected: PrivacyPlatform, found: PrivacyPlatform)
+        case localAgentNotSupportedOnPlatform(PrivacyPlatform)
+        case invalidJSON(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unsupportedSchemaVersion(let version):
+                return "Unsupported privacy policy schema version \(version) (expected \(PrivacyPolicySpec.currentSchemaVersion))."
+            case .platformMismatch(let expected, let found):
+                return "Policy targets \(found.rawValue), but this device is \(expected.rawValue)."
+            case .localAgentNotSupportedOnPlatform(let platform):
+                return "Imported policy contains a section unsupported on \(platform.rawValue)."
+            case .invalidJSON(let detail):
+                return "Invalid privacy policy JSON: \(detail)"
+            }
+        }
+    }
+
+    /// Exports a portable, PII-free `PrivacyPolicySpec` (strips `localPrunedBefore` machine timestamp).
+    public static func portableSpec(from spec: PrivacyPolicySpec) -> PrivacyPolicySpec {
+        var copy = spec
+        copy.retention.localPrunedBefore = nil
+        if !copy.platform.supportsLocalAgent {
+            copy.localAgent = nil
+        }
+        return copy
+    }
+
+    public static func encodeCanonicalJSON(
+        _ spec: PrivacyPolicySpec,
+        prettyPrinted: Bool = true
+    ) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = prettyPrinted ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
+        return try encoder.encode(portableSpec(from: spec))
+    }
+
+    public static func encodeCanonicalJSONString(
+        _ spec: PrivacyPolicySpec,
+        prettyPrinted: Bool = true
+    ) throws -> String {
+        let data = try encodeCanonicalJSON(spec, prettyPrinted: prettyPrinted)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    public static func decodeAndValidate(
+        _ data: Data,
+        expectedPlatform: PrivacyPlatform
+    ) throws -> PrivacyPolicySpec {
+        let decoded: PrivacyPolicySpec
+        do {
+            decoded = try JSONDecoder().decode(PrivacyPolicySpec.self, from: data)
+        } catch {
+            throw CodecError.invalidJSON(error.localizedDescription)
+        }
+
+        guard decoded.schemaVersion == PrivacyPolicySpec.currentSchemaVersion else {
+            throw CodecError.unsupportedSchemaVersion(decoded.schemaVersion)
+        }
+        guard decoded.platform == expectedPlatform else {
+            throw CodecError.platformMismatch(expected: expectedPlatform, found: decoded.platform)
+        }
+        if !expectedPlatform.supportsLocalAgent && decoded.localAgent != nil {
+            throw CodecError.localAgentNotSupportedOnPlatform(expectedPlatform)
+        }
+        return portableSpec(from: decoded)
+    }
+
+    public static func contentDigest(_ spec: PrivacyPolicySpec) -> String {
+        guard let data = try? encodeCanonicalJSON(spec, prettyPrinted: false) else {
+            return ""
+        }
+        return sha256Hex(data)
+    }
+
+    public static func policyDigest(_ policy: AgentReadPolicy) -> String {
+        let normalized = LocalAgentPrivacySpec(from: policy)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(normalized) else {
+            return ""
+        }
+        return sha256Hex(data)
+    }
+
+    private static func sha256Hex(_ data: Data) -> String {
+        #if canImport(CryptoKit)
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+        #else
+        return data.base64EncodedString()
+        #endif
+    }
+}

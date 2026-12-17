@@ -291,6 +291,50 @@ final class UserNotedRecoveryTests: XCTestCase {
         worker.stop { stopped.fulfill() }
         wait(for: [stopped], timeout: 3)
     }
+
+    func testSilentDatabaseRecoveryOptOutPreventsUserNotedReadsEvenWhenOSFDAGranted() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notifdex-worker-fda-optout-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var initialSettings = CaptureSettings(sourceID: "mac-fda-optout")
+        initialSettings.silentDatabaseRecoveryEnabled = false
+        initialSettings.automaticRecovery = true
+        try AppSettingsStore(url: dir.appendingPathComponent("settings.json")).save(initialSettings)
+
+        var silentReadCalls = 0
+        let session = StubRecoverySession()
+        let worker = CaptureWorker(
+            directory: dir,
+            isTrusted: { true },
+            isFullDiskAccessGranted: { true },
+            readSnapshot: { _, _ in Snapshot() },
+            readSilentRecovery: { _, _ in
+                silentReadCalls += 1
+                return Snapshot()
+            },
+            makeRecovery: { session }
+        )
+
+        let observedVisualMode = expectation(description: "worker stays in visualAccessibility mode when opt-out is set")
+        var fulfilled = false
+        worker.start { state in
+            if !fulfilled, state.ready, state.fullDiskAccessGranted {
+                fulfilled = true
+                XCTAssertEqual(state.recoveryMode, .visualAccessibility)
+                XCTAssertEqual(silentReadCalls, 0, "Must never read usernoted when silentDatabaseRecoveryEnabled == false.")
+                observedVisualMode.fulfill()
+            }
+        }
+
+        wait(for: [observedVisualMode], timeout: 6)
+        XCTAssertEqual(silentReadCalls, 0)
+
+        let stopped = expectation(description: "worker stopped")
+        worker.stop { stopped.fulfill() }
+        wait(for: [stopped], timeout: 3)
+    }
 }
 
 private final class StubRecoverySession: RecoverySession {

@@ -317,7 +317,7 @@ struct SettingsModalView: View {
                             }
                             Spacer(minLength: 8)
                             Button("Full Disk Access") {
-                                model.openFullDiskAccessSettings()
+                                model.requestOpenFullDiskAccessSettings()
                             }
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                             .fixedSize()
@@ -327,6 +327,29 @@ struct SettingsModalView: View {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(tokens.subtleFill)
                         )
+                    }
+
+                    if model.privacyRuntimeStatus.fullDiskAccessGranted == true || model.state.recoveryMode == .silentDatabase {
+                        Rectangle().fill(tokens.hairline).frame(height: 0.5).padding(.top, 4)
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Silent database recovery (usernoted)")
+                                    .font(.callout)
+                                Text("Pause reading macOS usernoted/db2/db without revoking Full Disk Access.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            Toggle("Silent database recovery", isOn: Binding(
+                                get: { model.state.settings?.silentDatabaseRecoveryEnabled ?? true },
+                                set: { enabled in model.requestSilentDatabaseRecoveryChange(enabled) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .disabled(!model.state.ready || model.saving)
+                        }
+                        .padding(.top, 4)
                     }
                 }
                 .padding(14)
@@ -430,7 +453,7 @@ struct SettingsModalView: View {
                     Spacer(minLength: 12)
                     if !model.syncPaired {
                         Button("Enable & Pair") {
-                            model.enableCloudKitSync()
+                            model.requestEnableCloudKitSync()
                         }
                         .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                     } else {
@@ -447,7 +470,7 @@ struct SettingsModalView: View {
                     Rectangle().fill(tokens.hairline).frame(height: 0.5)
                     Toggle("Automatic iCloud Sync", isOn: Binding(
                         get: { model.autoSyncEnabled },
-                        set: { enabled in model.setAutoSyncEnabled(enabled) }
+                        set: { enabled in model.requestAutoSyncChange(enabled) }
                     ))
                     .toggleStyle(.switch)
                     .padding(14)

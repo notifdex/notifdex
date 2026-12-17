@@ -182,14 +182,14 @@ private func run() throws -> Int32 {
         let scope: AgentReadScope = flaggedOnly
             ? .flagged(app: appFilter)
             : (savedOnly ? .saved(app: appFilter) : .inbox(app: appFilter))
-        let items = try service.query(AgentReadQuery(
+        let paged = try service.queryEvaluated(AgentReadQuery(
             scope: scope,
             readFilter: readFilter,
             workspaceID: resolvedWorkspaceID,
             since: sinceArg,
             limit: limit
         ))
-        let dtos = items.map(AgentNotificationDTO.init(from:))
+        let dtos = paged.allowed.map(AgentNotificationDTO.make(from:))
         if jsonOutput {
             try printJSON(dtos)
         } else {
@@ -207,14 +207,14 @@ private func run() throws -> Int32 {
         guard !term.isEmpty else {
             throw StoreError(description: "Usage: notifdex search <query>")
         }
-        let items = try service.query(AgentReadQuery(
+        let paged = try service.queryEvaluated(AgentReadQuery(
             scope: .inbox(app: appFilter),
             search: term,
             workspaceID: resolvedWorkspaceID,
             since: sinceArg,
             limit: limit
         ))
-        let dtos = items.map(AgentNotificationDTO.init(from:))
+        let dtos = paged.allowed.map(AgentNotificationDTO.make(from:))
         if jsonOutput {
             try printJSON(dtos)
         } else {
@@ -228,8 +228,10 @@ private func run() throws -> Int32 {
         return 0
 
     case "today":
-        let items = try service.followUps(limit: limit)
-        let dtos = items.map(AgentNotificationDTO.init(from:))
+        let paged = try service.queryEvaluated(
+            AgentReadQuery(scope: .followUps, order: .oldestFirst, limit: limit)
+        )
+        let dtos = paged.allowed.map(AgentNotificationDTO.make(from:))
         if jsonOutput {
             try printJSON(dtos)
         } else {
@@ -245,9 +247,10 @@ private func run() throws -> Int32 {
         let people = try service.people(in: resolvedWorkspaceID)
         let filterText = (queryArg ?? positionals.joined(separator: " ")).trimmingCharacters(in: .whitespacesAndNewlines)
         let matched = filterText.isEmpty ? people : people.filter { $0.name.localizedCaseInsensitiveContains(filterText) }
+        let redactHandles = policy.protections.redactContacts
         let dtos: [AgentPersonDTO] = try matched.prefix(limit).map { person in
             let ws = Array(try store.workspaceIDs(for: person.id)).sorted()
-            let ids = try store.identities(for: person.id)
+            let ids = redactHandles ? [] : try store.identities(for: person.id)
             return AgentPersonDTO(id: person.id, name: person.name, workspaceIDs: ws, identities: ids)
         }
         if jsonOutput {

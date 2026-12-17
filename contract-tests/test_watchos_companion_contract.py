@@ -43,10 +43,12 @@ class WatchOSCompanionContractTests(unittest.TestCase):
         widget_ent = plistlib.loads((widget_dir / "NotifdexWatchWidgets.entitlements").read_bytes())
         self.assertIn("group.com.notifdex.watch", widget_ent.get("com.apple.security.application-groups", []))
 
-        # PrivacyInfo.xcprivacy present with no tracking.
-        privacy = plistlib.loads((watch_dir / "PrivacyInfo.xcprivacy").read_bytes())
-        self.assertFalse(privacy.get("NSPrivacyTracking", True))
-        self.assertEqual(privacy.get("NSPrivacyCollectedDataTypes"), [])
+        # PrivacyInfo.xcprivacy present with no tracking on both Watch app and Watch widget extension (#354).
+        for manifest_path in (watch_dir / "PrivacyInfo.xcprivacy", widget_dir / "PrivacyInfo.xcprivacy"):
+            self.assertTrue(manifest_path.is_file(), f"Missing {manifest_path}")
+            privacy = plistlib.loads(manifest_path.read_bytes())
+            self.assertFalse(privacy.get("NSPrivacyTracking", True))
+            self.assertEqual(privacy.get("NSPrivacyCollectedDataTypes"), [])
 
         # Views must apply .privacySensitive() for wrist-down AOD redaction and avoid random app icon maps.
         views = (watch_dir / "WatchPulseViews.swift").read_text(encoding="utf-8")

@@ -96,15 +96,19 @@
       sets no tracking cookies and never touches your device.
     </p>
 
-    <h2>The macOS &amp; iOS apps</h2>
+    <h2>The macOS, iOS &amp; watchOS apps</h2>
     <ul>
       <li>
         <strong>Local-first storage:</strong> On macOS, everything you capture—alerts, people,
         notes, and follow-ups—lives in
-        <code>~/Library/Application Support/Notifdex/capture.db</code> with private file
-        permissions (protected at rest by macOS FileVault). On iOS, captured notifications and notes
-        stay in an app-private SQLite database protected by iOS Data Protection
-        (<code>CompleteUntilFirstUserAuthentication</code>).
+        <code>~/Library/Application Support/Notifdex/capture.db</code> with private user-only file
+        permissions (<code>0600</code> inside a <code>0700</code> directory, encrypted at rest by
+        macOS FileVault when enabled on your Mac). On iOS, captured notifications and notes stay in
+        an app-private SQLite database protected by iOS Data Protection
+        (<code>CompleteUntilFirstUserAuthentication</code>). On Apple Watch, the companion app
+        caches recent non-hidden summaries in its local App Group
+        (<code>group.com.notifdex.watch</code>) for complications and redacts sensitive text when
+        your wrist is down.
       </li>
       <li>
         <strong>No account logins:</strong> On macOS, Notifdex reads the notification previews macOS
@@ -113,27 +117,35 @@
         never asks for your email or messaging passwords.
       </li>
       <li>
-        <strong>Optional Full Disk Access (Silent Recovery):</strong> Off by default and never
-        required. If you explicitly grant Full Disk Access under
-        <strong>Settings &rarr; Recovery</strong>, Notifdex uses it solely for read-only Silent
-        Recovery from macOS’s local Notification Center store (<code>usernoted</code>) for your
-        enabled apps—never reading Messages, Mail, or other app databases, and never sending data
-        off your Mac.
+        <strong>Optional Full Disk Access (Silent Recovery on macOS):</strong> Off by default and
+        never required. If you grant macOS Full Disk Access under
+        <strong>Settings &rarr; Recovery</strong> (or <strong>Privacy</strong>), macOS grants broad
+        disk-read access to the process, and Notifdex restricts itself to read-only queries
+        (<code>SQLITE_OPEN_READONLY</code>, <code>PRAGMA query_only = ON</code>) on macOS&rsquo;s
+        local Notification Center store (<code>group.com.apple.usernoted/db2/db</code>) for your
+        enabled apps—never writing to it, never reading Messages, Mail, or other app databases, and
+        never sending data off your Mac.
       </li>
       <li>
         <strong>Straight about what it misses:</strong> Locked-screen redactions, Focus modes, and
-        Mac sleep can leave gaps. Notifdex records when it wasn’t watching rather than claiming it
-        caught everything.
+        Mac sleep can leave gaps. Notifdex records when it wasn&rsquo;t watching rather than claiming
+        it caught everything.
       </li>
       <li>
-        <strong>No tracking or third-party SDKs:</strong> Neither app includes analytics, crash
-        telemetry SDKs, ad networks, or third-party trackers.
+        <strong>Notifdex App Telemetry: None</strong>—none of the macOS, iOS, or watchOS apps
+        include analytics SDKs, crash-reporting SDKs, ad networks, third-party trackers, or
+        Notifdex backend servers (<code>NSPrivacyTracking = false</code>; no user data collected by
+        Notifdex).
       </li>
       <li>
-        <strong>Optional AI later:</strong> Any future summarization or chat features
-        (<a href="https://github.com/notifdex/notifdex/issues/5" rel="noopener">#5</a>,
-        <a href="https://github.com/notifdex/notifdex/issues/48" rel="noopener">#48</a>) will be
-        strictly opt-in. Local indexing and notes will always work offline.
+        <strong>Apple OS Crash &amp; Hang Diagnostics (device-controlled):</strong> Independently of
+        Notifdex, Developer ID macOS builds (Homebrew / DMG) write crash reports only locally under
+        <code>~/Library/Logs/DiagnosticReports/</code> unless you manually share them. For App
+        Store iOS and watchOS builds, crash sharing is opt-in under
+        <em>Settings &rarr; Privacy &amp; Security &rarr; Analytics &amp; Improvements &rarr; Share
+        With App Developers</em> (and automatic for TestFlight beta builds). Apple delivers
+        scrubbed stack traces—not notification contents or database files—and Notifdex never
+        interpolates dynamic text into crash traps or system logs.
       </li>
     </ul>
 
@@ -144,19 +156,59 @@
         you explicitly enable and pair iCloud Sync.
       </li>
       <li>
-        <strong>Your Apple iCloud Private Database only:</strong> When paired, Notifdex syncs your
-        Inbox triage, flags, follow-ups, People, and Notes through Apple CloudKit’s Private Database
-        (container <code>iCloud.com.notifdex.shared</code>) inside your own Apple Account. Notifdex
-        does not operate a backend server and cannot see or access your iCloud data.
+        <strong>Your Apple iCloud Private Database only:</strong> When paired, Notifdex syncs
+        through Apple CloudKit&rsquo;s Private Database (container
+        <code>iCloud.com.notifdex.shared</code>) inside your own Apple Account. Notifdex does not
+        operate a backend server and cannot see or access your iCloud data. Storage and encryption
+        are governed by your Apple Account security settings (including Apple Advanced Data
+        Protection if you have enabled it).
       </li>
       <li>
-        <strong>Hidden &amp; muted alerts stay local:</strong> Notifications you hide or filter out
-        on your Mac are excluded from iCloud sync and never leave your Mac.
+        <strong>What syncs vs. what stays local:</strong> Non-hidden alerts, read/flag/save and
+        follow-up triage, People and handles, Notes, Workspaces, relationship templates,
+        <strong>Hide Rules</strong> (your filter match rules so they stay consistent across
+        devices), and opaque hide markers (hashes with zero alert text) sync across paired devices.
+        <strong>Hidden &amp; muted alert text stays local:</strong> individually hidden alerts and
+        notifications matched by Hide Rules are excluded from iCloud sync payloads and never leave
+        your Mac. Per-device capture toggles, local AI policies (<code>agent-access.json</code>),
+        and local MCP query logs (<code>mcp-audit.db</code>) also stay local.
       </li>
       <li>
-        <strong>One-tap revocation:</strong> You can revoke any paired Mac or iPhone at any time
-        from <strong>Settings &rarr; Sync</strong> on macOS or
-        <strong>Setup &rarr; Sync &amp; Status</strong> on iOS.
+        <strong>One-tap revocation &amp; remote snapshot retention:</strong> You can revoke any
+        paired Mac or iPhone at any time from <strong>Settings &rarr; Sync</strong> on macOS or
+        <strong>Setup &rarr; Sync &amp; Status</strong> on iOS while keeping your local database
+        intact. Note that revoking a device or pruning local storage stops future sync and removes
+        local rows, but does not yet remotely purge previously uploaded device snapshot records in
+        your iCloud Private Database
+        (<a href="https://github.com/notifdex/notifdex/issues/231" rel="noopener">#231</a>);
+        existing iCloud snapshots remain in your private container until overwritten by a later sync
+        or cleared via Apple iCloud storage settings.
+      </li>
+    </ul>
+
+    <h2>Optional local AI &amp; MCP access (macOS only)</h2>
+    <ul>
+      <li>
+        <strong>Opt-in, default-deny &amp; strictly read-only:</strong> Local MCP
+        (<code>notifdex-mcp</code>) and CLI (<code>notifdex</code>) access exist only on macOS, are
+        disabled by default (<code>agent-access.json</code>, mode <code>0600</code>), start with
+        zero apps allowed, and open <code>capture.db</code> strictly read-only. Query history is
+        recorded locally in <code>mcp-audit.db</code> (7-day retention, excluded from iCloud).
+      </li>
+      <li>
+        <strong>Downstream LLM trust boundary:</strong> <code>notifdex-mcp</code> communicates only
+        over local <code>stdio</code> on your Mac. Once allowed notification text is returned to an
+        MCP host, Notifdex cannot detect whether that client uses a local model (such as Ollama or
+        MLX) or transmits tool results to a third-party cloud LLM provider (such as Anthropic,
+        OpenAI, Google, or Cursor). Transmission to an external client is irreversible once sent.
+      </li>
+      <li>
+        <strong>Best-effort redaction &amp; third-party sender data:</strong> Built-in 2FA/banking
+        filtering, regex redaction, and <code>untrustedNotificationContent: true</code> framing are
+        defense-in-depth, not guarantees against PII leakage or prompt injection. Notifications
+        often contain other people&rsquo;s personal details who have not consented to cloud AI
+        processing, and workplace NDA or DLP policies may restrict sharing work alerts with external
+        AI services. <em>This overview is informational only and is not legal advice.</em>
       </li>
     </ul>
 

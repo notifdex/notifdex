@@ -122,6 +122,31 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
         return status == .available
     }
 
+    /// Non-throwing live CloudKit account status probe for the Privacy Control Plane.
+    public func accountStatus() async -> PrivacyCloudKitAccountStatus {
+        guard hasCloudKitEntitlement() else { return .unentitled }
+        let container = CKContainer(identifier: containerIdentifier)
+        do {
+            let status = try await container.accountStatus()
+            switch status {
+            case .available:
+                return .available
+            case .noAccount:
+                return .noAccount
+            case .restricted:
+                return .restricted
+            case .temporarilyUnavailable:
+                return .temporarilyUnavailable
+            case .couldNotDetermine:
+                return .couldNotDetermine
+            @unknown default:
+                return .couldNotDetermine
+            }
+        } catch {
+            return .couldNotDetermine
+        }
+    }
+
     /// Registers an idempotent silent-push subscription on the private CloudKit database
     /// so paired devices can be nudged when remote changes arrive.
     public func ensureDatabaseSubscription() async throws {

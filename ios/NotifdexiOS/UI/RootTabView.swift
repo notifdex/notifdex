@@ -16,6 +16,7 @@ struct TabSelectionCoordinator: Equatable {
 
 enum SetupHubSection: String, CaseIterable, Identifiable {
     case capture = "Capture"
+    case privacy = "Privacy"
     case sync = "Sync & Status"
     var id: String { rawValue }
 }
@@ -171,6 +172,13 @@ struct RootTabView: View {
             InAppSafariSheet(url: item.url)
                 .ignoresSafeArea()
         }
+        .sheet(item: $viewModel.pendingPrivacyPlan) { presentation in
+            IOSPrivacyChangePlanSheet(
+                presentation: presentation,
+                onConfirm: { viewModel.confirmPendingPrivacyPlan() },
+                onCancel: { viewModel.cancelPendingPrivacyPlan() }
+            )
+        }
     }
 }
 
@@ -201,13 +209,26 @@ private struct SetupHubView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
 
-                if section == .capture {
+                switch section {
+                case .capture:
                     CaptureSetupView(viewModel: viewModel, embedded: true)
-                } else {
-                    SettingsView(viewModel: viewModel, embedded: true, onShowWelcome: onShowWelcome)
+                case .privacy:
+                    PrivacyControlView(
+                        viewModel: viewModel,
+                        embedded: true,
+                        onOpenCapture: { section = .capture },
+                        onOpenSync: { section = .sync }
+                    )
+                case .sync:
+                    SettingsView(
+                        viewModel: viewModel,
+                        embedded: true,
+                        onShowWelcome: onShowWelcome,
+                        onOpenPrivacy: { section = .privacy }
+                    )
                 }
             }
-            .navigationTitle(section == .capture ? "Capture" : "Sync & Status")
+            .navigationTitle(section.rawValue)
             .navigationBarTitleDisplayMode(.inline)
         }
     }

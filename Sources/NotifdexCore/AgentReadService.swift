@@ -520,6 +520,9 @@ public final class NotifdexReadService {
 
     public func people(in workspaceID: String? = nil) throws -> [PersonRecord] {
         guard policy.enabled else { return [] }
+        if let canonicalAllowed = policy.canonicalAllowedApps, canonicalAllowed.isEmpty {
+            return []
+        }
         if let workspaceID {
             if let allowedWorkspaces = policy.allowedWorkspaceIDs, !allowedWorkspaces.contains(workspaceID) {
                 return []

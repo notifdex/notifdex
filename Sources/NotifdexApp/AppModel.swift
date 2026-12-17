@@ -15,6 +15,70 @@ enum MenuBarDeepLink: Equatable {
     case alert(Int64)
     case appearanceStudio
     case settings
+    case privacy
+}
+
+struct PrivacyAgentPreviewCounts: Equatable, Sendable {
+    let allowed: Int
+    let redacted: Int
+    let blocked: Int
+    let evaluatedTotal: Int
+}
+
+private struct PrivacyProbeSnapshot: Sendable {
+    let now: Double
+    let axGranted: Bool
+    let fdaGranted: Bool
+    let fileSecurity: [PrivacyFileSecurityStatus]
+    let mcpInstalled: Bool
+    let onDiskDigest: String?
+    let auditSummary: PrivacyAuditSummary
+    let localDeviceID: String?
+    let localPaired: Bool
+    let autoSync: Bool
+    let devices: [SyncDeviceRecord]
+    let prunedBefore: Double?
+    let obsCount: Int
+    let dbBytes: Int64
+    let storageReport: StorageUsageReport?
+    let previewCounts: PrivacyAgentPreviewCounts?
+    let ckEntitled: Bool
+    let ckAccountStatus: PrivacyCloudKitAccountStatus
+}
+
+struct PrivacyChangePlanPresentation: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String?
+    let plan: PrivacyChangePlan
+    let dryRunDeltaSummary: String?
+    let postApplyAction: (() -> Void)?
+
+    var requiresExplicitAcknowledgment: Bool {
+        if plan.disclosures.contains(.safeguardDisabledWarning) {
+            return true
+        }
+        if plan.disclosures.contains(.legacyUnrestrictedMigration) && plan.overallDirection == .widening {
+            return true
+        }
+        if plan.wideningChanges.count >= 2 {
+            return true
+        }
+        return false
+    }
+
+    var isElevatedRisk: Bool {
+        requiresExplicitAcknowledgment
+            || plan.irreversibility == .downstreamIrreversible
+    }
+}
+
+struct PrivacySyncTightenPrompt: Identifiable {
+    let id = UUID()
+    let targetPreset: PrivacyPosturePreset?
+    let hasPreviouslySynced: Bool
+    let title: String
+    let message: String
 }
 
 @MainActor
@@ -67,6 +131,18 @@ final class AppModel: ObservableObject {
     @Published var agentAccessStatusMessage: String?
     @Published var agentAccessError: String?
     @Published var pendingAgentsWorkspaceRequestID = 0
+    @Published var pendingPrivacyWorkspaceRequestID = 0
+    @Published var privacyRuntimeStatus: PrivacyRuntimeStatus = PrivacyRuntimeStatus(platform: .macOS)
+    @Published var privacyDriftReport: PrivacyDriftReport = PrivacyDriftReport()
+    @Published var privacyProbing = false
+    @Published var privacyStatusMessage: String?
+    @Published var privacyError: String?
+    @Published var privacyPreviewCounts: PrivacyAgentPreviewCounts?
+    @Published var localPrunedBefore: Double?
+    @Published var localSyncDeviceID: String?
+    @Published var pendingPrivacyPlan: PrivacyChangePlanPresentation?
+    @Published var pendingPrivacyPlanAcknowledged = false
+    @Published var pendingSyncTightenPrompt: PrivacySyncTightenPrompt?
     @Published var pendingDeepLink: MenuBarDeepLink?
     @Published var menuBarCounts = MenuBarCounts()
     @Published var menuBarSnapshot = MenuBarSnapshot()
@@ -149,10 +225,13 @@ final class AppModel: ObservableObject {
                 }
                 self.worker.refreshFullDiskAccess()
                 self.triggerAutoSync(.foreground)
+                self.refreshPrivacyStatus()
             }
         }
         setupAutoSyncEngine()
+        refreshAgentAccess()
         refreshSyncState()
+        refreshPrivacyStatus()
     }
 
     func start() {
@@ -168,6 +247,11 @@ final class AppModel: ObservableObject {
                 self.refreshMenuBarData()
             } else if becameReady || totalChanged {
                 self.refreshMenuBarData()
+            }
+            if becameReady {
+                self.refreshPrivacyStatus()
+            } else {
+                self.recomputePrivacyDriftLocally()
             }
         }
     }
@@ -319,6 +403,18 @@ final class AppModel: ObservableObject {
 
     func openFullDiskAccessSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openSystemAnalyticsSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Analytics") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openAppleAccountSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -494,6 +590,7 @@ final class AppModel: ObservableObject {
                     self?.forwardingHealth = health
                     self?.configureAutoSync(paired: paired, autoEnabled: autoEnabled)
                     self?.pushIOSSyncFreshnessToWorker()
+                    self?.recomputePrivacyDriftLocally()
                 }
             } catch {
                 onAppMainLoop { self?.syncError = error.localizedDescription }
@@ -512,6 +609,7 @@ final class AppModel: ObservableObject {
                 onAppMainLoop {
                     self?.autoSyncEnabled = enabled
                     self?.configureAutoSync(paired: paired, autoEnabled: enabled)
+                    self?.recomputePrivacyDriftLocally()
                 }
             } catch {
                 onAppMainLoop { self?.syncError = error.localizedDescription }
@@ -536,6 +634,8 @@ final class AppModel: ObservableObject {
                     self?.syncError = nil
                     self?.syncMessage = "Mac paired for opt-in iCloud Sync."
                     self?.configureAutoSync(paired: true, autoEnabled: autoEnabled)
+                    self?.recomputePrivacyDriftLocally()
+                    self?.refreshPrivacyStatus()
                 }
             } catch {
                 onAppMainLoop { self?.syncError = error.localizedDescription }
@@ -559,6 +659,8 @@ final class AppModel: ObservableObject {
                     self?.syncError = nil
                     self?.syncMessage = "Device revoked. Local observations remain intact."
                     self?.configureAutoSync(paired: paired, autoEnabled: autoEnabled)
+                    self?.recomputePrivacyDriftLocally()
+                    self?.refreshPrivacyStatus()
                 }
             } catch {
                 onAppMainLoop { self?.syncError = error.localizedDescription }
@@ -646,6 +748,581 @@ final class AppModel: ObservableObject {
         pendingAgentsWorkspaceRequestID += 1
     }
 
+    func openPrivacyWorkspace() {
+        dismissUtilityModal()
+        pendingPrivacyWorkspaceRequestID += 1
+    }
+
+    // MARK: - Privacy Control Plane (Issue #356)
+
+    var currentPrivacySpec: PrivacyPolicySpec {
+        PrivacyPolicyProjection.projectMacOS(
+            captureSettings: state.settings,
+            syncPaired: syncPaired,
+            autoSyncEnabled: autoSyncEnabled,
+            localPrunedBefore: localPrunedBefore,
+            agentPolicy: agentAccessPolicy
+        )
+    }
+
+    var currentPrivacyPreset: PrivacyPosturePreset {
+        PrivacyPolicyProjection.classifiedPreset(for: currentPrivacySpec)
+    }
+
+    func recomputePrivacyDriftLocally() {
+        var status = privacyRuntimeStatus
+        status.captureReady = state.ready
+        status.capturePaused = state.settings?.paused ?? false
+        status.accessibilityGranted = state.permissionGranted
+        status.silentDatabaseRecoveryActive = (state.recoveryMode == .silentDatabase)
+        status.captureError = state.error
+        status.observationCount = state.total
+        status.localDevicePaired = syncPaired
+        status.autoSyncActive = syncPaired && autoSyncEnabled && status.cloudKitEntitled
+        status.syncDevices = syncDevices
+        status.lastSyncError = syncError
+        status.localPrunedBefore = localPrunedBefore
+        status.agentPolicyInMemoryDigest = PrivacyPolicyCodec.policyDigest(agentAccessPolicy)
+        privacyRuntimeStatus = status
+        privacyDriftReport = PrivacyDriftEvaluator.evaluate(spec: currentPrivacySpec, status: status)
+    }
+
+    func refreshPrivacyStatus() {
+        guard !CommandLine.arguments.contains("--smoke-test") else { return }
+        guard !privacyProbing else { return }
+        privacyProbing = true
+        privacyError = nil
+
+        let dir = worker.directory
+        let dbURL = databaseURL
+        let settingsURL = dir.appendingPathComponent("settings.json")
+        let agentURL = agentAccessSettingsURL
+        let auditURL = agentAuditDatabaseURL
+        let mediaURLs = storageMediaURLs
+        let inMemoryPolicy = agentAccessPolicy
+        let inMemoryDigest = PrivacyPolicyCodec.policyDigest(inMemoryPolicy)
+        let captureReady = state.ready
+        let capturePaused = state.settings?.paused ?? false
+        let captureError = state.error
+        let lastSyncError = syncError
+        let bundledHelperPath = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/notifdex-mcp").path
+
+        Task { [weak self] in
+            let snap = await Task.detached(priority: .utility) { () -> PrivacyProbeSnapshot in
+                let now = Date().timeIntervalSince1970
+                let axGranted = AXIsProcessTrusted()
+                let fdaGranted = UserNotedRecoveryReader.isReadable()
+
+                let fileTargets: [(String, URL)] = [
+                    ("capture.db", dbURL),
+                    ("settings.json", settingsURL),
+                    ("agent-access.json", agentURL),
+                    ("mcp-audit.db", auditURL)
+                ]
+                let fileSecurity: [PrivacyFileSecurityStatus] = fileTargets.map { name, url in
+                    Self.probeFileSecurity(fileName: name, url: url)
+                }
+
+                let mcpInstalled = FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/notifdex-mcp")
+                    || FileManager.default.isExecutableFile(atPath: "/usr/local/bin/notifdex-mcp")
+                    || FileManager.default.isExecutableFile(atPath: bundledHelperPath)
+
+                let onDiskDigest: String?
+                if FileManager.default.fileExists(atPath: agentURL.path),
+                   let onDiskPolicy = try? AgentAccessSettingsStore(url: agentURL).load() {
+                    onDiskDigest = PrivacyPolicyCodec.policyDigest(onDiskPolicy)
+                } else {
+                    onDiskDigest = inMemoryDigest
+                }
+
+                // Audit 7-day summary
+                var auditSummary = PrivacyAuditSummary(auditDatabasePresent: FileManager.default.fileExists(atPath: auditURL.path))
+                if FileManager.default.fileExists(atPath: auditURL.path),
+                   let auditStore = try? MCPAuditStore(path: auditURL.path),
+                   let queries = try? auditStore.recentQueries(limit: 200) {
+                    let cutoff = now - (7 * 86_400)
+                    let recent = queries.filter { $0.occurredAt >= cutoff }
+                    var clientsSeen: Set<String> = []
+                    var clientNames: [String] = []
+                    for q in recent {
+                        let trimmed = q.clientName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty, clientsSeen.insert(trimmed).inserted {
+                            clientNames.append(trimmed)
+                        }
+                    }
+                    auditSummary = PrivacyAuditSummary(
+                        auditDatabasePresent: true,
+                        queryCountLast7Days: recent.count,
+                        lastQueryAt: recent.map(\.occurredAt).max(),
+                        recentClientNames: Array(clientNames.prefix(5))
+                    )
+                }
+
+                // Store probes (sync, storage, localPrunedBefore, live agent preview counts)
+                var localDeviceID: String?
+                var localPaired = false
+                var autoSync = true
+                var devices: [SyncDeviceRecord] = []
+                var prunedBefore: Double?
+                var obsCount = 0
+                var dbBytes: Int64 = 0
+                var storageReportResult: StorageUsageReport?
+                var previewCounts: PrivacyAgentPreviewCounts?
+
+                if let store = try? CaptureStore(path: dbURL.path) {
+                    localDeviceID = try? store.localSyncDeviceID()
+                    if let devID = localDeviceID {
+                        localPaired = (try? store.canDeviceSync(devID)) ?? false
+                    }
+                    autoSync = (try? store.isAutoSyncEnabled()) ?? true
+                    devices = (try? store.syncDevices()) ?? []
+                    prunedBefore = try? store.localPrunedBeforeTimestamp()
+                    obsCount = (try? store.observationCount()) ?? 0
+                    if let report = try? store.storageUsageReport(databaseURL: dbURL, mediaFileURLs: mediaURLs) {
+                        storageReportResult = report
+                        dbBytes = report.totalBytes
+                    }
+                    let readService = NotifdexReadService(store: store, policy: inMemoryPolicy)
+                    if let evaluated = try? readService.previewRecent(limit: 150) {
+                        var allowed = 0
+                        var redacted = 0
+                        var blocked = 0
+                        for item in evaluated {
+                            switch item.decision {
+                            case .allowed(let payload):
+                                if !payload.redactions.isEmpty || !payload.hiddenFields.isEmpty {
+                                    redacted += 1
+                                } else {
+                                    allowed += 1
+                                }
+                            case .blocked:
+                                blocked += 1
+                            }
+                        }
+                        previewCounts = PrivacyAgentPreviewCounts(
+                            allowed: allowed,
+                            redacted: redacted,
+                            blocked: blocked,
+                            evaluatedTotal: evaluated.count
+                        )
+                    }
+                }
+
+                // CloudKit entitlement + account status probe
+                let transport = CloudKitSyncTransport()
+                let ckEntitled = transport.hasCloudKitEntitlement()
+                let ckAccountStatus: PrivacyCloudKitAccountStatus
+                if ckEntitled {
+                    ckAccountStatus = await transport.accountStatus()
+                } else {
+                    ckAccountStatus = .unentitled
+                }
+
+                return PrivacyProbeSnapshot(
+                    now: now,
+                    axGranted: axGranted,
+                    fdaGranted: fdaGranted,
+                    fileSecurity: fileSecurity,
+                    mcpInstalled: mcpInstalled,
+                    onDiskDigest: onDiskDigest,
+                    auditSummary: auditSummary,
+                    localDeviceID: localDeviceID,
+                    localPaired: localPaired,
+                    autoSync: autoSync,
+                    devices: devices,
+                    prunedBefore: prunedBefore,
+                    obsCount: obsCount,
+                    dbBytes: dbBytes,
+                    storageReport: storageReportResult,
+                    previewCounts: previewCounts,
+                    ckEntitled: ckEntitled,
+                    ckAccountStatus: ckAccountStatus
+                )
+            }.value
+
+            guard let self else { return }
+            self.privacyProbing = false
+            self.localSyncDeviceID = snap.localDeviceID
+            self.localPrunedBefore = snap.prunedBefore
+            self.syncPaired = snap.localPaired
+            self.autoSyncEnabled = snap.autoSync
+            self.syncDevices = snap.devices
+            if let storageReportResult = snap.storageReport {
+                self.storageReport = storageReportResult
+            }
+            self.privacyPreviewCounts = snap.previewCounts
+            self.state.permissionGranted = snap.axGranted
+
+            let localRecord = snap.localDeviceID.flatMap { id in snap.devices.first(where: { $0.deviceID == id }) }
+            let silentActive = snap.fdaGranted && (self.state.settings?.silentDatabaseRecoveryEnabled ?? true)
+            let status = PrivacyRuntimeStatus(
+                probedAt: snap.now,
+                platform: .macOS,
+                captureReady: captureReady,
+                capturePaused: capturePaused,
+                accessibilityGranted: snap.axGranted,
+                fullDiskAccessGranted: snap.fdaGranted,
+                silentDatabaseRecoveryActive: silentActive,
+                verifiedShortcutsAppCount: nil,
+                captureError: captureError,
+                databaseBytes: snap.dbBytes,
+                observationCount: snap.obsCount,
+                localPrunedBefore: snap.prunedBefore,
+                fileSecurity: snap.fileSecurity,
+                watchAppGroupSnapshotPresent: nil,
+                cloudKitEntitled: snap.ckEntitled,
+                cloudKitAccountStatus: snap.ckAccountStatus,
+                localDeviceID: snap.localDeviceID,
+                localDevicePaired: snap.localPaired,
+                localDeviceRevokedAt: localRecord?.revokedAt,
+                localDeviceLastSyncedAt: localRecord?.lastSyncedAt ?? self.lastSyncedAt?.timeIntervalSince1970,
+                autoSyncActive: snap.localPaired && snap.autoSync && snap.ckEntitled,
+                syncDevices: snap.devices,
+                lastSyncError: lastSyncError,
+                mcpBinaryInstalled: snap.mcpInstalled,
+                agentPolicyOnDiskDigest: snap.onDiskDigest,
+                agentPolicyInMemoryDigest: inMemoryDigest,
+                agentAuditSummary: snap.auditSummary
+            )
+            self.privacyRuntimeStatus = status
+            self.privacyDriftReport = PrivacyDriftEvaluator.evaluate(
+                spec: self.currentPrivacySpec,
+                status: status,
+                now: snap.now
+            )
+        }
+    }
+
+    private nonisolated static func probeFileSecurity(fileName: String, url: URL) -> PrivacyFileSecurityStatus {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else {
+            return PrivacyFileSecurityStatus(fileName: fileName, exists: false, posixPermissions: nil)
+        }
+        let attrs = try? fm.attributesOfItem(atPath: url.path)
+        let mode = (attrs?[.posixPermissions] as? NSNumber)?.uint16Value
+        return PrivacyFileSecurityStatus(fileName: fileName, exists: true, posixPermissions: mode)
+    }
+
+    func requestPrivacyChange(
+        to proposed: PrivacyPolicySpec,
+        title: String,
+        subtitle: String? = nil,
+        forcePreview: Bool = false,
+        onApplied: (() -> Void)? = nil
+    ) {
+        let current = currentPrivacySpec
+        let plan = PrivacyPolicyPlanner.plan(
+            current: current,
+            proposed: proposed,
+            hasPreviouslySynced: privacyRuntimeStatus.hasPreviouslySynced
+        )
+        if plan.isEmpty {
+            privacyStatusMessage = "No privacy boundary changes to apply."
+            onApplied?()
+            return
+        }
+
+        if plan.requiresConfirmation || forcePreview {
+            let deltaSummary = computeDryRunDeltaSummary(current: current, proposed: proposed)
+            pendingPrivacyPlanAcknowledged = false
+            pendingPrivacyPlan = PrivacyChangePlanPresentation(
+                title: title,
+                subtitle: subtitle,
+                plan: plan,
+                dryRunDeltaSummary: deltaSummary,
+                postApplyAction: onApplied
+            )
+        } else {
+            applyPrivacySpec(proposed)
+            onApplied?()
+        }
+    }
+
+    private func computeDryRunDeltaSummary(
+        current: PrivacyPolicySpec,
+        proposed: PrivacyPolicySpec
+    ) -> String? {
+        guard current.localAgent != proposed.localAgent,
+              let currentAgent = current.localAgent?.toAgentReadPolicy(),
+              let proposedAgent = proposed.localAgent?.toAgentReadPolicy(),
+              let store = try? CaptureStore(path: databaseURL.path) else {
+            return nil
+        }
+        let beforeItems = (try? NotifdexReadService(store: store, policy: currentAgent).previewRecent(limit: 150)) ?? []
+        let afterItems = (try? NotifdexReadService(store: store, policy: proposedAgent).previewRecent(limit: 150)) ?? []
+        let beforeVisible = currentAgent.enabled ? beforeItems.filter(\.decision.isAllowed).count : 0
+        let afterVisible = proposedAgent.enabled ? afterItems.filter(\.decision.isAllowed).count : 0
+        if beforeVisible == afterVisible {
+            return nil
+        }
+        return "Recent alerts readable by local AI (last 150): \(beforeVisible) → \(afterVisible)"
+    }
+
+    func requestAgentAccessChange(
+        _ updated: AgentReadPolicy,
+        title: String = "Review Local AI Access Change",
+        onApplied: (() -> Void)? = nil
+    ) {
+        var proposed = currentPrivacySpec
+        proposed.localAgent = LocalAgentPrivacySpec(from: updated)
+        requestPrivacyChange(to: proposed, title: title, onApplied: onApplied)
+    }
+
+    func requestEnableCloudKitSync() {
+        var proposed = currentPrivacySpec
+        proposed.cloudKitSync.enabled = true
+        proposed.cloudKitSync.autoSyncEnabled = true
+        requestPrivacyChange(
+            to: proposed,
+            title: "Enable Private Apple iCloud Sync?",
+            subtitle: "Syncs selected Notifdex data across your paired Apple devices via your private iCloud container."
+        )
+    }
+
+    func requestAutoSyncChange(_ enabled: Bool) {
+        var proposed = currentPrivacySpec
+        proposed.cloudKitSync.autoSyncEnabled = enabled
+        requestPrivacyChange(
+            to: proposed,
+            title: enabled ? "Enable Automatic iCloud Sync?" : "Switch iCloud Sync to Manual Only"
+        )
+    }
+
+    func requestSilentDatabaseRecoveryChange(_ enabled: Bool) {
+        var proposed = currentPrivacySpec
+        proposed.capture.silentDatabaseRecoveryEnabled = enabled
+        requestPrivacyChange(
+            to: proposed,
+            title: enabled ? "Enable Silent Background Recovery?" : "Pause Silent Background Recovery"
+        )
+    }
+
+    func requestOpenFullDiskAccessSettings() {
+        let current = currentPrivacySpec
+        var proposed = current
+        proposed.capture.silentDatabaseRecoveryEnabled = true
+        let change = PrivacyPolicyChange(
+            id: "capture.fullDiskAccess.osGrant",
+            gate: .capture,
+            field: "macos.fullDiskAccess",
+            title: "Grant macOS Full Disk Access",
+            beforeSummary: privacyRuntimeStatus.fullDiskAccessGranted == true ? "Granted" : "Not granted",
+            afterSummary: "Open System Settings → Full Disk Access",
+            direction: .widening,
+            irreversibility: .reversible,
+            requiresExplicitConsent: true,
+            disclosures: [.fullDiskAccessScope]
+        )
+        let plan = PrivacyChangePlan(
+            currentSpec: current,
+            proposedSpec: proposed,
+            changes: [change]
+        )
+        pendingPrivacyPlanAcknowledged = false
+        pendingPrivacyPlan = PrivacyChangePlanPresentation(
+            title: "Review Full Disk Access Scope",
+            subtitle: "macOS Full Disk Access is an optional OS privilege for silent missed-alert recovery.",
+            plan: plan,
+            dryRunDeltaSummary: nil,
+            postApplyAction: { [weak self] in
+                self?.openFullDiskAccessSettings()
+            }
+        )
+    }
+
+    func requestPreset(_ preset: PrivacyPosturePreset) {
+        guard preset != .custom else { return }
+        let current = currentPrivacySpec
+        let proposed = PrivacyPolicyProjection.applyingPreset(preset, to: current)
+
+        // If switching away from active CloudKit Sync, let the user choose Pause Auto-Sync vs Revoke This Mac.
+        if current.cloudKitSync.enabled && !proposed.cloudKitSync.enabled {
+            pendingSyncTightenPrompt = PrivacySyncTightenPrompt(
+                targetPreset: preset,
+                hasPreviouslySynced: privacyRuntimeStatus.hasPreviouslySynced,
+                title: "Turn off Private Apple iCloud Sync?",
+                message: "Choose whether to pause automatic background sync (keeping this Mac paired for manual sync) or revoke this Mac from iCloud Sync. Your local archive stays intact."
+            )
+            return
+        }
+
+        requestPrivacyChange(
+            to: proposed,
+            title: "Switch Privacy Posture to \(preset.displayTitle)?",
+            subtitle: preset.shortSubtitle
+        )
+    }
+
+    func requestTurnOffSyncPrompt() {
+        guard syncPaired else { return }
+        pendingSyncTightenPrompt = PrivacySyncTightenPrompt(
+            targetPreset: nil,
+            hasPreviouslySynced: privacyRuntimeStatus.hasPreviouslySynced,
+            title: "Pause or Revoke iCloud Sync?",
+            message: "Pausing stops background sync while keeping this Mac paired. Revoking stops all sync on this Mac while keeping your local archive intact."
+        )
+    }
+
+    func resolveSyncTightenChoice(revokeDevice: Bool) {
+        guard let prompt = pendingSyncTightenPrompt else { return }
+        pendingSyncTightenPrompt = nil
+
+        var proposed = currentPrivacySpec
+        if let preset = prompt.targetPreset {
+            proposed = PrivacyPolicyProjection.applyingPreset(preset, to: proposed)
+        } else {
+            proposed.cloudKitSync.enabled = false
+        }
+
+        if !revokeDevice {
+            proposed.cloudKitSync.enabled = true
+            proposed.cloudKitSync.autoSyncEnabled = false
+        }
+
+        requestPrivacyChange(
+            to: proposed,
+            title: prompt.targetPreset.map { "Switch Privacy Posture to \($0.displayTitle)?" } ?? "Update iCloud Sync"
+        )
+    }
+
+    func confirmPendingPrivacyPlan() {
+        guard let presentation = pendingPrivacyPlan else { return }
+        let proposed = presentation.plan.proposedSpec
+        let postApply = presentation.postApplyAction
+        pendingPrivacyPlan = nil
+        pendingPrivacyPlanAcknowledged = false
+        applyPrivacySpec(proposed)
+        postApply?()
+    }
+
+    func cancelPendingPrivacyPlan() {
+        pendingPrivacyPlan = nil
+        pendingPrivacyPlanAcknowledged = false
+    }
+
+    func applyPrivacySpec(_ proposed: PrivacyPolicySpec) {
+        let current = currentPrivacySpec
+        privacyError = nil
+
+        if current.capture != proposed.capture {
+            change { settings in
+                settings = PrivacyPolicyProjection.apply(proposed, to: settings)
+            } onSuccess: { [weak self] in
+                self?.refreshPrivacyStatus()
+            }
+        }
+
+        if current.cloudKitSync.enabled != proposed.cloudKitSync.enabled {
+            if proposed.cloudKitSync.enabled {
+                enableCloudKitSync()
+                if !proposed.cloudKitSync.autoSyncEnabled {
+                    setAutoSyncEnabled(false)
+                }
+            } else if let devID = localSyncDeviceID {
+                revokeSyncDevice(devID)
+            } else {
+                // Fetch local device ID and revoke
+                let path = databaseURL.path
+                loginQueue.async { [weak self] in
+                    if let store = try? CaptureStore(path: path),
+                       let devID = try? store.localSyncDeviceID() {
+                        onAppMainLoop {
+                            self?.revokeSyncDevice(devID)
+                        }
+                    }
+                }
+            }
+        } else if current.cloudKitSync.enabled && current.cloudKitSync.autoSyncEnabled != proposed.cloudKitSync.autoSyncEnabled {
+            setAutoSyncEnabled(proposed.cloudKitSync.autoSyncEnabled)
+        }
+
+        if let proposedAgent = proposed.localAgent, current.localAgent != proposedAgent {
+            updateAgentAccess(proposedAgent.toAgentReadPolicy())
+        }
+
+        privacyStatusMessage = "Privacy posture updated."
+        recomputePrivacyDriftLocally()
+        refreshPrivacyStatus()
+    }
+
+    func reconcilePrivacyDrift(_ action: PrivacyReconciliationAction) {
+        privacyError = nil
+        switch action {
+        case .none:
+            break
+        case .openAccessibilitySettings:
+            permission()
+        case .openFullDiskAccessSettings:
+            openFullDiskAccessSettings()
+        case .openAppsSettings:
+            openUtilityModal(.apps)
+        case .disableSync:
+            var proposed = currentPrivacySpec
+            proposed.cloudKitSync.enabled = false
+            applyPrivacySpec(proposed)
+        case .retryCloudKitProbe:
+            refreshPrivacyStatus()
+        case .openSystemSettings:
+            openAppleAccountSettings()
+        case .syncNow:
+            syncNowWithCloudKit()
+        case .revokePeer(let deviceID):
+            revokeSyncDevice(deviceID)
+            privacyStatusMessage = "Revoked stale peer device."
+            refreshPrivacyStatus()
+        case .hardenFilePermissions(let fileName):
+            hardenFilePermissions(fileName: fileName)
+        case .reloadAgentPolicyFromDisk:
+            refreshAgentAccess()
+            privacyStatusMessage = "Reloaded agent-access.json from disk."
+            refreshPrivacyStatus()
+        case .rewriteAgentPolicyToDisk:
+            updateAgentAccess(agentAccessPolicy)
+            privacyStatusMessage = "Rewrote in-app Local AI policy to agent-access.json (0600)."
+            refreshPrivacyStatus()
+        case .migrateAgentPolicyToV2Allowlist:
+            var updated = agentAccessPolicy
+            updated.schemaVersion = AgentReadPolicy.currentSchemaVersion
+            updated.allowedApps = []
+            updateAgentAccess(updated)
+            privacyStatusMessage = "Migrated to v2 default-deny allowlist (0 apps allowed)."
+            refreshPrivacyStatus()
+        case .disableLocalAgentAccess:
+            var updated = agentAccessPolicy
+            updated.enabled = false
+            updateAgentAccess(updated)
+            privacyStatusMessage = "Disabled Local AI / MCP access (rules preserved)."
+            refreshPrivacyStatus()
+        case .openAgentsWorkspace:
+            openAgentsWorkspace()
+        }
+    }
+
+    private func hardenFilePermissions(fileName: String) {
+        let dir = worker.directory
+        let targets: [URL]
+        if fileName == "capture.db" {
+            targets = [
+                dir.appendingPathComponent("capture.db"),
+                dir.appendingPathComponent("capture.db-wal"),
+                dir.appendingPathComponent("capture.db-shm")
+            ]
+        } else {
+            targets = [dir.appendingPathComponent(fileName)]
+        }
+
+        do {
+            for url in targets where FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: url.path)
+            }
+            privacyStatusMessage = "Hardened \(fileName) permissions to owner-only (0600)."
+            refreshPrivacyStatus()
+        } catch {
+            privacyError = "Could not update permissions on \(fileName): \(error.localizedDescription)"
+        }
+    }
+
     func refreshAgentAccess() {
         let store = AgentAccessSettingsStore(url: agentAccessSettingsURL)
         do {
@@ -672,6 +1349,8 @@ final class AppModel: ObservableObject {
             agentAccessStatusMessage = policy.enabled
                 ? "Read-only agent access enabled (saved to agent-access.json)."
                 : "Local agent access disabled."
+            recomputePrivacyDriftLocally()
+            refreshPrivacyStatus()
         } catch {
             agentAccessError = "Could not save agent-access.json: \(error.localizedDescription)"
         }

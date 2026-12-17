@@ -6,7 +6,7 @@ struct StorageManagementView: View {
     @State private var pendingConfirmation: StorageCleanupPreview?
     @State private var pendingAppCleanup: AppStorageCleanupPreview?
     @State private var confirmClearSamples = false
-    @State private var confirmClearTelemetry = false
+    @State private var confirmClearExecutionLog = false
     @State private var pendingUserDataCategory: UserDataCleanupCategory?
     @State private var showBreakdown = false
     @State private var showProtectionOptions: Bool
@@ -83,7 +83,7 @@ struct StorageManagementView: View {
                         LabeledContent("Indexes & Database Overhead", value: report.formattedIndexesAndOverhead)
                         LabeledContent("SQLite WAL / SHM Sidecars", value: StorageUsageReport.formatBytes(report.walBytes + report.shmBytes))
                         if report.auxiliaryDatabaseBytes > 0 {
-                            LabeledContent("Shortcuts Telemetry Store", value: StorageUsageReport.formatBytes(report.auxiliaryDatabaseBytes))
+                            LabeledContent("Shortcuts Execution Log Store", value: StorageUsageReport.formatBytes(report.auxiliaryDatabaseBytes))
                         }
                     }
 
@@ -111,10 +111,10 @@ struct StorageManagementView: View {
                 .disabled(viewModel.storageBusy || sampleAlertsCount == 0)
 
                 Button(role: .destructive) {
-                    confirmClearTelemetry = true
+                    confirmClearExecutionLog = true
                 } label: {
                     HStack {
-                        Label("Clear Shortcuts Telemetry Log", systemImage: "list.bullet.rectangle")
+                        Label("Clear Shortcuts Execution Log", systemImage: "list.bullet.rectangle")
                         Spacer()
                         Text(viewModel.executionLogs.count.formatted())
                             .font(.subheadline.monospacedDigit())
@@ -390,8 +390,8 @@ struct StorageManagementView: View {
             Text("This device only: removes \(sampleAlertsCount) onboarding sample and simulated test alert(s). Real notifications captured via Shortcuts or iCloud Sync stay untouched.")
         }
         .confirmationDialog(
-            "Clear Shortcuts telemetry log?",
-            isPresented: $confirmClearTelemetry,
+            "Clear Shortcuts execution log?",
+            isPresented: $confirmClearExecutionLog,
             titleVisibility: .visible
         ) {
             Button("Clear \(viewModel.executionLogs.count) Log Entr\(viewModel.executionLogs.count == 1 ? "y" : "ies")", role: .destructive) {

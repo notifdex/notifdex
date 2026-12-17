@@ -139,3 +139,26 @@ class ContactUXContractTests(unittest.TestCase):
             self.assertIn(".lineLimit(1)", source)
             self.assertIn(".truncationMode(.tail)", source)
             self.assertIn('.accessibilityLabel("Linked to \\(linkedPerson)")', source)
+
+    def test_people_page_uses_contact_book_directory_and_onboarding_state(self):
+        workflow = _read_workflow()
+        directory_core = (ROOT / "Sources" / "NotifdexCore" / "PeopleDirectory.swift").read_text(encoding="utf-8")
+
+        self.assertIn("enum PeopleDirectory", directory_core)
+        self.assertIn("enum PeopleDirectoryOrder", directory_core)
+        self.assertIn("struct FrequentUnlinkedSender", directory_core)
+        self.assertNotIn("CaptureStore", directory_core)
+
+        self.assertIn("peopleDirectoryPane", workflow)
+        self.assertIn("peopleEmptyOnboardingView", workflow)
+        self.assertIn("peopleEmptyDetailState", workflow)
+        self.assertIn("model.peopleDirectorySections", workflow)
+        self.assertIn("model.quickAddFrequentSender(", workflow)
+        self.assertIn("Frequent people from your notifications", workflow)
+        self.assertIn("personRecentNotificationsCard(", workflow)
+
+        ios_people = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
+        self.assertIn("viewModel.peopleDirectorySections", ios_people)
+        self.assertIn("peopleEmptyOnboardingSection", ios_people)
+        self.assertIn("profileHeroSection", ios_people)
+        self.assertIn("viewModel.quickAddFrequentSender(", ios_people)

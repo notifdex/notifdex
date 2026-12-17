@@ -95,6 +95,7 @@ final class AppViewModel: ObservableObject {
     @Published var workspaceIDsByPerson: [String: Set<String>] = [:]
     @Published var identitiesByPerson: [String: [PersonIdentity]] = [:]
     @Published var relationshipSnapshot: RelationshipNetworkSnapshot? = nil
+    @Published var frequentUnlinkedSenders: [FrequentUnlinkedSender] = []
     @Published var personalNotes: [PersonalNote] = []
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
@@ -166,6 +167,13 @@ final class AppViewModel: ObservableObject {
         }
     }
     @Published var peopleDisplayMode: IOSPeopleDisplayMode = .list
+    @Published var peopleDirectoryOrder: PeopleDirectoryOrder = .alphabetical {
+        didSet {
+            if peopleDirectoryOrder != oldValue, let defaults {
+                peopleDirectoryOrder.save(to: defaults)
+            }
+        }
+    }
     @Published var mapActivityWindow: RelationshipActivityWindow = .thirtyDays {
         didSet {
             if mapActivityWindow != oldValue {
@@ -244,6 +252,7 @@ final class AppViewModel: ObservableObject {
             let todayPrefs = AlertListSortPreferences.loadToday(from: resolvedDefaults)
             self._todayPresentation = Published(initialValue: InboxPresentation(order: todayPrefs.groupOrder))
             self._todaySortOrder = Published(initialValue: todayPrefs.sortOrder)
+            self._peopleDirectoryOrder = Published(initialValue: PeopleDirectoryOrder.load(from: resolvedDefaults))
         }
         if !isScreenshotDemo {
             setupAutoSyncEngine()
@@ -454,6 +463,71 @@ final class AppViewModel: ObservableObject {
             workspaceIDsByPerson: workspaceIDsByPerson,
             query: peopleSearchText
         )
+    }
+
+    var peopleDirectorySections: [PeopleDirectorySection] {
+        let workspaceScoped: [PersonRecord]
+        if let selectedWorkspaceID {
+            workspaceScoped = people.filter { workspaceIDsByPerson[$0.id]?.contains(selectedWorkspaceID) == true }
+        } else {
+            workspaceScoped = people
+        }
+        let nodesByID = Dictionary(
+            uniqueKeysWithValues: (relationshipSnapshot?.nodes ?? []).map { ($0.personID, $0) }
+        )
+        let workspacesByID = Dictionary(
+            uniqueKeysWithValues: workspaces.map { ($0.id, $0) }
+        )
+        return PeopleDirectory.sections(
+            people: workspaceScoped,
+            nodesByPersonID: nodesByID,
+            identitiesByPersonID: identitiesByPerson,
+            workspacesByID: workspacesByID,
+            query: peopleSearchText,
+            order: peopleDirectoryOrder
+        )
+    }
+
+    func togglePinPerson(_ personID: String) {
+        let existing = relationshipNode(for: personID)
+        let nextPinned = !(existing?.pinned ?? false)
+        do {
+            try service.setRelationshipProfile(
+                for: personID,
+                pinned: nextPinned,
+                manualRing: existing?.manualRing,
+                category: existing?.category ?? "",
+                excludedFromNetwork: existing?.excludedFromNetwork ?? false
+            )
+            reload()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func quickAddFrequentSender(_ sender: FrequentUnlinkedSender) -> String? {
+        let trimmedTitle = sender.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return nil }
+        let platform = ContactSuggestions.defaultPlatform(for: sender.app)
+        let identity: (platform: String, identifier: String)? =
+            ContactSuggestions.looksLikeIdentifier(trimmedTitle) ? (platform, trimmedTitle) : nil
+        do {
+            let id = try service.createPerson(
+                name: trimmedTitle,
+                linking: sender.sampleObservationID,
+                workspace: selectedWorkspaceID,
+                identity: identity,
+                rememberMatch: true,
+                matchRule: (app: platform, title: trimmedTitle, matchMode: .exact)
+            )
+            showToast("Added \(trimmedTitle)")
+            reload()
+            return id
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
     }
 
     var activeWorkspace: WorkspaceRecord? {
@@ -1058,6 +1132,7 @@ final class AppViewModel: ObservableObject {
         workspaces = snapshot.workspaces
         identitiesByPerson = snapshot.identitiesByPerson
         workspaceIDsByPerson = snapshot.workspaceIDsByPerson
+        frequentUnlinkedSenders = snapshot.frequentUnlinkedSenders
 
         if let selectedWS = selectedWorkspaceID, !workspaces.contains(where: { $0.id == selectedWS }) {
             selectedWorkspaceID = nil

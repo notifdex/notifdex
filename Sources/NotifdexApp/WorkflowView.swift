@@ -127,10 +127,18 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                                     model.mode = .agents
                                 })
                             } else if model.mode == .people {
-                                if compact {
+                                if model.peopleDisplayMode == .list && model.people.isEmpty {
+                                    peopleEmptyOnboardingView
+                                } else if compact {
                                     compactContent
                                 } else if model.inspectorPane.isDismissed {
                                     feed.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                } else if model.peopleDisplayMode == .list {
+                                    HSplitView {
+                                        feed.frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
+                                        inspector(compact: false)
+                                            .frame(minWidth: 340, idealWidth: 600)
+                                    }
                                 } else {
                                     HSplitView {
                                         feed.frame(minWidth: 250, idealWidth: 550)
@@ -654,16 +662,24 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
     }
 
     func searchField(tokens: ThemeTokens) -> some View {
-        HStack(spacing: 7) {
+        let isPeople = model.mode == .people
+        let textBinding = isPeople ? $model.peopleDirectorySearch : $model.search
+        let currentQuery = isPeople ? model.peopleDirectorySearch : model.search
+        let placeholder = isPeople ? "Search people, handles, tags" : "Search captured alerts"
+        return HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11.5, weight: .light))
                 .foregroundStyle(.secondary)
-            TextField("Search captured alerts", text: $model.search)
+            TextField(placeholder, text: textBinding)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
-            if !model.search.isEmpty {
+            if !currentQuery.isEmpty {
                 Button {
-                    model.search = ""
+                    if isPeople {
+                        model.peopleDirectorySearch = ""
+                    } else {
+                        model.search = ""
+                    }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .medium))
@@ -677,7 +693,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         .frame(minWidth: 130, maxWidth: 230)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(model.search.isEmpty ? tokens.hairline : tokens.hairlineStrong)
+                .fill(currentQuery.isEmpty ? tokens.hairline : tokens.hairlineStrong)
                 .frame(height: 0.5)
         }
     }

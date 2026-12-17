@@ -53,18 +53,32 @@ extension WorkflowView {
                 }
                 .fixedSize()
             }
-            if model.mode == .today && !model.workspaces.isEmpty {
-                Picker("Workspace", selection: $model.todayWorkspaceID) {
-                    Text("All Workspaces").tag(nil as String?)
-                    ForEach(model.workspaces) { workspace in
-                        Text(workspace.name).tag(Optional(workspace.id))
+            if model.mode == .today {
+                Menu("Sort & group") {
+                    Picker("Group by", selection: $model.todayPresentation.order) {
+                        Text("None").tag(InboxPresentation.Order.recent)
+                        Text("App").tag(InboxPresentation.Order.byApp)
+                    }
+                    Picker("Sort", selection: $model.todayOrder) {
+                        Text("Soonest due first").tag(InboxQuery.Order.oldestFirst)
+                        Text("Latest due first").tag(InboxQuery.Order.newestFirst)
                     }
                 }
-                .labelsHidden()
-                .frame(maxWidth: 165)
-                .help("Filter Today follow-ups by workspace")
-                .onChange(of: model.todayWorkspaceID) { _, _ in
-                    model.selected = nil
+                .fixedSize()
+
+                if !model.workspaces.isEmpty {
+                    Picker("Workspace", selection: $model.todayWorkspaceID) {
+                        Text("All Workspaces").tag(nil as String?)
+                        ForEach(model.workspaces) { workspace in
+                            Text(workspace.name).tag(Optional(workspace.id))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 165)
+                    .help("Filter Today follow-ups by workspace")
+                    .onChange(of: model.todayWorkspaceID) { _, _ in
+                        model.selected = nil
+                    }
                 }
             }
             if model.mode == .people {
@@ -156,11 +170,7 @@ extension WorkflowView {
 
     var entryList: some View {
         let rows = Array(model.visibleEntries.prefix(model.limit))
-        let presentation = switch model.mode {
-        case .inbox, .flagged: model.inboxPresentation
-        case .saved, .hidden: InboxPresentation(order: .byApp)
-        case .people, .today, .notes, .docs, .agents, .privacy: InboxPresentation()
-        }
+        let presentation = model.activePresentation
         // SwiftUI may clear a selection when its row leaves the list. Keep the
         // single-alert detail open in Inbox and Flagged until the user chooses
         // another item or presses Escape.
@@ -185,7 +195,7 @@ extension WorkflowView {
                     Section {
                         if section.expanded { listedRows(section.rows) }
                     } header: {
-                        if model.mode.hasTriageControls {
+                        if model.mode.hasTriageControls || model.mode == .today {
                             appSectionHeader(app: app, section: section)
                         } else {
                             Text(app)
@@ -671,9 +681,11 @@ extension WorkflowView {
                             }
                             .disabled(visibleRows.allSatisfy { !$0.isFlagged })
                         }
-                        if model.mode.hasTriageControls, model.inboxPresentation.order == .byApp, !visibleRows.isEmpty {
+                        if (model.mode.hasTriageControls || model.mode == .today),
+                           model.activePresentation.order == .byApp,
+                           !visibleRows.isEmpty {
                             Divider()
-                            if model.inboxPresentation.hasCollapsedApps {
+                            if model.activePresentation.hasCollapsedApps {
                                 Button("Expand all app groups") {
                                     model.expandAllAppSections()
                                 }

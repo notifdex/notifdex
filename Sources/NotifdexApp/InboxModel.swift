@@ -249,9 +249,19 @@ final class WorkflowModel: ObservableObject {
     @Published var mode: WorkflowMode = .inbox
     @Published var app: String?
     @Published var search = ""
-    @Published var inboxPresentation = InboxPresentation()
+    @Published var inboxPresentation: InboxPresentation {
+        didSet { persistInboxSortPreferences() }
+    }
     @Published var readFilter: InboxQuery.ReadFilter = .all
-    @Published var captureOrder: InboxQuery.Order = .newestFirst
+    @Published var captureOrder: InboxQuery.Order {
+        didSet { persistInboxSortPreferences() }
+    }
+    @Published var todayPresentation: InboxPresentation {
+        didSet { persistTodaySortPreferences() }
+    }
+    @Published var todayOrder: InboxQuery.Order {
+        didSet { persistTodaySortPreferences() }
+    }
     @Published var person: String?
     @Published var workspaceID: String?
     @Published var todayWorkspaceID: String?
@@ -367,13 +377,40 @@ final class WorkflowModel: ObservableObject {
     @Published var relationshipCategoryDraft = ""
 
     private let worker: CaptureWorker
+    private let defaults: UserDefaults
     private let onLocalChange: (() -> Void)?
     private var generation = 0
     private var hasLoadedMetadata = false
 
-    init(worker: CaptureWorker, onLocalChange: (() -> Void)? = nil) {
+    init(worker: CaptureWorker, defaults: UserDefaults = .standard, onLocalChange: (() -> Void)? = nil) {
         self.worker = worker
+        self.defaults = defaults
         self.onLocalChange = onLocalChange
+        let inboxPrefs = AlertListSortPreferences.loadInbox(from: defaults)
+        self.inboxPresentation = InboxPresentation(order: inboxPrefs.groupOrder)
+        self.captureOrder = inboxPrefs.sortOrder
+        let todayPrefs = AlertListSortPreferences.loadToday(from: defaults)
+        self.todayPresentation = InboxPresentation(order: todayPrefs.groupOrder)
+        self.todayOrder = todayPrefs.sortOrder
+    }
+
+    private func persistInboxSortPreferences() {
+        AlertListSortPreferences(groupOrder: inboxPresentation.order, sortOrder: captureOrder)
+            .saveInbox(to: defaults)
+    }
+
+    private func persistTodaySortPreferences() {
+        AlertListSortPreferences(groupOrder: todayPresentation.order, sortOrder: todayOrder)
+            .saveToday(to: defaults)
+    }
+
+    var activePresentation: InboxPresentation {
+        switch mode {
+        case .inbox, .flagged: inboxPresentation
+        case .today: todayPresentation
+        case .saved, .hidden: InboxPresentation(order: .byApp)
+        case .people, .notes, .docs, .agents, .privacy: InboxPresentation()
+        }
     }
 
     var supportsScopedMarkAllRead: Bool {
@@ -445,9 +482,14 @@ final class WorkflowModel: ObservableObject {
         case .today: todayWorkspaceID
         default: nil
         }
+        let activeOrder: InboxQuery.Order = switch mode {
+        case .inbox, .flagged: captureOrder
+        case .today: todayOrder
+        default: .newestFirst
+        }
         return InboxQuery(scope: scope, search: search, limit: limit + 1,
                           readFilter: mode.hasTriageControls ? readFilter : .all,
-                          order: mode.hasTriageControls ? captureOrder : .newestFirst,
+                          order: activeOrder,
                           workspaceID: activeWorkspaceID)
     }
 
@@ -535,12 +577,20 @@ final class WorkflowModel: ObservableObject {
     }
 
     func expandAllAppSections() {
-        inboxPresentation.expandAll()
+        if mode == .today {
+            todayPresentation.expandAll()
+        } else {
+            inboxPresentation.expandAll()
+        }
     }
 
     func collapseAllAppSections() {
         let visibleApps = Array(Set(visibleEntries.prefix(limit).map(\.app)))
-        inboxPresentation.collapseAll(apps: visibleApps)
+        if mode == .today {
+            todayPresentation.collapseAll(apps: visibleApps)
+        } else {
+            inboxPresentation.collapseAll(apps: visibleApps)
+        }
         clearSelectionIfCollapsed()
     }
 
@@ -718,20 +768,25 @@ final class WorkflowModel: ObservableObject {
     }
 
     func toggleAppSection(_ app: String) {
-        inboxPresentation.toggle(app)
+        if mode == .today {
+            todayPresentation.toggle(app)
+        } else {
+            inboxPresentation.toggle(app)
+        }
         clearSelectionIfCollapsed()
     }
 
     func clearSelectionIfCollapsed() {
-        guard mode.hasTriageControls else { return }
-        if let app = alert?.app, !inboxPresentation.isExpanded(app) {
+        guard mode.hasTriageControls || mode == .today else { return }
+        let presentation = activePresentation
+        if let app = alert?.app, !presentation.isExpanded(app) {
             selected = nil
             return
         }
         let pruned = InboxSelectionState.pruningCollapsed(
             selection: selectedIDs,
             entries: entries,
-            presentation: inboxPresentation
+            presentation: presentation
         )
         if pruned != selectedIDs { selectedIDs = pruned }
     }
@@ -1070,6 +1125,14 @@ final class WorkflowModel: ObservableObject {
     }
 
     func markAppSectionRead(_ appName: String) {
+        if mode == .today {
+            let unreadIDs = visibleEntries.prefix(limit)
+                .filter { $0.app == appName && !$0.isRead }
+                .map(\.id)
+            guard !unreadIDs.isEmpty else { return }
+            setRead(unreadIDs, read: true)
+            return
+        }
         guard mode.hasTriageControls, !busy else { return }
         busy = true
         error = nil

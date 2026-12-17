@@ -307,6 +307,9 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         .onChange(of: model.inboxPresentation.order) { _, _ in
             model.clearSelectionIfCollapsed()
         }
+        .onChange(of: model.todayPresentation.order) { _, _ in
+            model.clearSelectionIfCollapsed()
+        }
         .onChange(of: model.notebookPersonID) { _, _ in
             if ready, model.mode == .notes { model.load(query: model.query) }
         }

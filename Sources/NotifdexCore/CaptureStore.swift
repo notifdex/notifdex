@@ -1094,7 +1094,8 @@ public extension CaptureStore {
         case .inbox(_, false), .flagged:
             let direction = query.order == .newestFirst ? "DESC" : "ASC"
             order = "o.captured_at \(direction), o.id \(direction)"
-        case .followUps: order = "w.due_at, o.id DESC"
+        case .followUps:
+            order = query.order == .newestFirst ? "w.due_at DESC, o.id ASC" : "w.due_at ASC, o.id DESC"
         default: order = "o.id DESC"
         }
         let ruleJoin: String

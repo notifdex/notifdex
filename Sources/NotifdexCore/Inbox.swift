@@ -13,7 +13,7 @@ public struct InboxQuery: Equatable {
         case all, unread, read
     }
 
-    public enum Order: Hashable, Sendable {
+    public enum Order: String, Hashable, Sendable {
         case newestFirst, oldestFirst
     }
 
@@ -26,12 +26,18 @@ public struct InboxQuery: Equatable {
     public var workspaceID: String?
 
     public init(scope: Scope = .inbox(app: nil, saved: false), search: String = "", limit: Int = 50,
-                readFilter: ReadFilter = .all, order: Order = .newestFirst, workspaceID: String? = nil) {
+                readFilter: ReadFilter = .all, order: Order? = nil, workspaceID: String? = nil) {
         self.scope = scope
         self.search = search
         self.limit = limit
         self.readFilter = readFilter
-        self.order = order
+        if let order {
+            self.order = order
+        } else if case .followUps = scope {
+            self.order = .oldestFirst
+        } else {
+            self.order = .newestFirst
+        }
         self.workspaceID = workspaceID
     }
 }

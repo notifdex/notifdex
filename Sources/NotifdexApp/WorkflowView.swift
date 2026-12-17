@@ -304,7 +304,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                 model.draggingDivider = false
             }
         }
-        .onChange(of: model.inboxPresentation.order) { _, _ in
+        .onChange(of: model.activePresentation.order) { _, _ in
             model.clearSelectionIfCollapsed()
         }
         .onChange(of: model.notebookPersonID) { _, _ in

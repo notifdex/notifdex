@@ -161,4 +161,89 @@ final class InboxPresentationTests: XCTestCase {
         let blankName = makeEntry(title: "Alex Chen", personID: "p-1", personName: "   ")
         XCTAssertNil(blankName.linkedPersonDisplayName)
     }
+
+    func testFollowUpsOrderReversesDueDatesAndComposesWithAppGrouping() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let run = try store.startRun(at: 1)
+
+        try store.record(Observation(
+            sourceID: "fixture", sourceEventID: "fu-1", capturedAt: 10,
+            description: "WhatsApp, Alice, Early due, from iPhone",
+            title: "Alice", body: "Early due"
+        ), runID: run)
+        try store.record(Observation(
+            sourceID: "fixture", sourceEventID: "fu-2", capturedAt: 20,
+            description: "Gmail, Bob, Tied 1, from iPhone",
+            title: "Bob", body: "Tied 1"
+        ), runID: run)
+        try store.record(Observation(
+            sourceID: "fixture", sourceEventID: "fu-3", capturedAt: 30,
+            description: "Messages, Carol, Tied 2, from iPhone",
+            title: "Carol", body: "Tied 2"
+        ), runID: run)
+        try store.record(Observation(
+            sourceID: "fixture", sourceEventID: "fu-4", capturedAt: 40,
+            description: "WhatsApp, Dana, Late due, from iPhone",
+            title: "Dana", body: "Late due"
+        ), runID: run)
+
+        let all = try store.inbox(InboxQuery(order: .oldestFirst))
+        let earlyWhatsApp = try XCTUnwrap(all.first(where: { $0.title == "Alice" })?.id)
+        let tiedFirstGmail = try XCTUnwrap(all.first(where: { $0.title == "Bob" })?.id)
+        let tiedSecondMessages = try XCTUnwrap(all.first(where: { $0.title == "Carol" })?.id)
+        let lateWhatsApp = try XCTUnwrap(all.first(where: { $0.title == "Dana" })?.id)
+
+        try store.schedule(earlyWhatsApp, dueAt: 1000)
+        try store.schedule(tiedFirstGmail, dueAt: 2000)
+        try store.schedule(tiedSecondMessages, dueAt: 2000)
+        try store.schedule(lateWhatsApp, dueAt: 3000)
+
+        // Default follow-up query orders earliest due first (with higher ID first on ties).
+        let defaultRows = try store.inbox(InboxQuery(scope: .followUps))
+        XCTAssertEqual(defaultRows.map(\.id), [earlyWhatsApp, tiedSecondMessages, tiedFirstGmail, lateWhatsApp])
+
+        // Explicit oldestFirst matches default ascending due_at order.
+        let ascRows = try store.inbox(InboxQuery(scope: .followUps, order: .oldestFirst))
+        XCTAssertEqual(ascRows.map(\.id), [earlyWhatsApp, tiedSecondMessages, tiedFirstGmail, lateWhatsApp])
+
+        // Explicit newestFirst reverses the order (latest due first, exact reverse on ties).
+        let descRows = try store.inbox(InboxQuery(scope: .followUps, order: .newestFirst))
+        XCTAssertEqual(descRows.map(\.id), [lateWhatsApp, tiedFirstGmail, tiedSecondMessages, earlyWhatsApp])
+
+        // Grouping by app preserves the chosen sort direction within each app section.
+        let byApp = InboxPresentation(order: .byApp)
+        let ascSections = byApp.sections(for: ascRows)
+        XCTAssertEqual(ascSections.compactMap(\.app), ["Gmail", "Messages", "WhatsApp"])
+        XCTAssertEqual(ascSections.first(where: { $0.app == "WhatsApp" })?.rows.map(\.id), [earlyWhatsApp, lateWhatsApp])
+
+        let descSections = byApp.sections(for: descRows)
+        XCTAssertEqual(descSections.compactMap(\.app), ["Gmail", "Messages", "WhatsApp"])
+        XCTAssertEqual(descSections.first(where: { $0.app == "WhatsApp" })?.rows.map(\.id), [lateWhatsApp, earlyWhatsApp])
+    }
+
+    func testAlertListSortPreferencesPersistAndFallbackSafely() throws {
+        let suiteName = "notifdex.tests.sortprefs.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Empty defaults return canonical fallbacks.
+        XCTAssertEqual(AlertListSortPreferences.loadInbox(from: defaults), .inboxDefault)
+        XCTAssertEqual(AlertListSortPreferences.loadToday(from: defaults), .todayDefault)
+
+        // Saving Today preferences does not affect Inbox preferences, and vice versa.
+        let customToday = AlertListSortPreferences(groupOrder: .byApp, sortOrder: .newestFirst)
+        customToday.saveToday(to: defaults)
+        XCTAssertEqual(AlertListSortPreferences.loadToday(from: defaults), customToday)
+        XCTAssertEqual(AlertListSortPreferences.loadInbox(from: defaults), .inboxDefault)
+
+        let customInbox = AlertListSortPreferences(groupOrder: .byApp, sortOrder: .oldestFirst)
+        customInbox.saveInbox(to: defaults)
+        XCTAssertEqual(AlertListSortPreferences.loadInbox(from: defaults), customInbox)
+        XCTAssertEqual(AlertListSortPreferences.loadToday(from: defaults), customToday)
+
+        // Corrupted/unknown stored values fall back cleanly instead of failing.
+        defaults.set("unknown_group", forKey: AlertListSortPreferences.todayGroupKey)
+        defaults.set("unknown_sort", forKey: AlertListSortPreferences.todaySortKey)
+        XCTAssertEqual(AlertListSortPreferences.loadToday(from: defaults), .todayDefault)
+    }
 }

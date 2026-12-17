@@ -1939,6 +1939,69 @@ final class NotifdexCaptureTests: XCTestCase {
     }
 
     @MainActor
+    func testTodaySortOrderGroupByAppAndPersistence() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let baseTime: Double = 1_766_035_000
+        let suiteName = "notifdex.ios.tests.todaysort.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let (earlyWhatsApp, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "WhatsApp", title: "Early", subtitle: "", body: "1",
+            capturedAt: baseTime, origin: .iphone, channel: .iosShortcuts
+        )
+        let (midGmail, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "Gmail", title: "Middle", subtitle: "", body: "2",
+            capturedAt: baseTime + 60, origin: .iphone, channel: .iosShortcuts
+        )
+        let (lateWhatsApp, _, _) = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-source-1", originDeviceID: "iphone-1",
+            appLabel: "WhatsApp", title: "Late", subtitle: "", body: "3",
+            capturedAt: baseTime + 120, origin: .iphone, channel: .iosShortcuts
+        )
+
+        try service.coreStore.schedule(earlyWhatsApp, dueAt: baseTime + 3600)
+        try service.coreStore.schedule(midGmail, dueAt: baseTime + 7200)
+        try service.coreStore.schedule(lateWhatsApp, dueAt: baseTime + 10_800)
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true, defaults: defaults)
+        // Default: soonest due first, ungrouped
+        XCTAssertEqual(viewModel.todaySortOrder, .oldestFirst)
+        XCTAssertEqual(viewModel.todayPresentation.order, .recent)
+        XCTAssertEqual(viewModel.followUps.map(\.id), [earlyWhatsApp, midGmail, lateWhatsApp])
+        XCTAssertEqual(viewModel.todaySections.count, 1)
+        XCTAssertNil(viewModel.todaySections.first?.app)
+
+        // Reverse sort: latest due first
+        viewModel.todaySortOrder = .newestFirst
+        XCTAssertEqual(viewModel.followUps.map(\.id), [lateWhatsApp, midGmail, earlyWhatsApp])
+
+        // Group by App preserves reversed due-date sort within each app section
+        viewModel.todayPresentation.order = .byApp
+        XCTAssertEqual(viewModel.todaySections.map(\.app), ["Gmail", "WhatsApp"])
+        XCTAssertEqual(viewModel.todaySections.first(where: { $0.app == "WhatsApp" })?.items.map(\.id), [lateWhatsApp, earlyWhatsApp])
+
+        // Collapse / Expand Today app sections
+        viewModel.collapseAllTodayAppSections()
+        XCTAssertTrue(viewModel.todaySections.allSatisfy { !$0.expanded })
+        viewModel.toggleTodayAppSection("Gmail")
+        XCTAssertEqual(viewModel.todaySections.first(where: { $0.app == "Gmail" })?.expanded, true)
+        XCTAssertEqual(viewModel.todaySections.first(where: { $0.app == "WhatsApp" })?.expanded, false)
+        viewModel.expandAllTodayAppSections()
+        XCTAssertTrue(viewModel.todaySections.allSatisfy { $0.expanded })
+
+        // Persistence: a fresh AppViewModel restores the saved Today sort & group preferences
+        let relaunched = AppViewModel(service: service, isScreenshotDemo: true, defaults: defaults)
+        XCTAssertEqual(relaunched.todaySortOrder, .newestFirst)
+        XCTAssertEqual(relaunched.todayPresentation.order, .byApp)
+        XCTAssertEqual(relaunched.followUps.map(\.id), [lateWhatsApp, midGmail, earlyWhatsApp])
+        XCTAssertEqual(relaunched.todaySections.map(\.app), ["Gmail", "WhatsApp"])
+    }
+
+    @MainActor
     func testAsyncInboxScopeSwitchingCancelsStaleQueriesAndSettlesOnLatestScope() async throws {
         let store = try NotificationStore(databaseURL: dbURL)
         let service = CaptureService(store: store)

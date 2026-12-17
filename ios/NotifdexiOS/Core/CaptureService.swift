@@ -280,12 +280,15 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    public func fetchTodayFollowUps(workspaceID: String? = nil) async throws -> [HybridInboxItem] {
+    public func fetchTodayFollowUps(
+        workspaceID: String? = nil,
+        order: InboxQuery.Order = .oldestFirst
+    ) async throws -> [HybridInboxItem] {
         try await withCheckedThrowingContinuation { continuation in
             ingestQueue.async { [coreStore] in
                 do {
                     let items = try coreStore.collapsedInbox(
-                        InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: workspaceID)
+                        InboxQuery(scope: .followUps, limit: 400, order: order, workspaceID: workspaceID)
                     )
                     continuation.resume(returning: items)
                 } catch {
@@ -318,6 +321,7 @@ public final class CaptureService: @unchecked Sendable {
     public func loadFullSnapshot(
         mapActivityWindow: RelationshipActivityWindow,
         selectedTodayWorkspaceID: String?,
+        todayOrder: InboxQuery.Order = .oldestFirst,
         inboxScope: InboxQuery.Scope,
         inboxReadFilter: InboxQuery.ReadFilter,
         inboxSearch: String,
@@ -328,6 +332,7 @@ public final class CaptureService: @unchecked Sendable {
             try loadFullSnapshotLocked(
                 mapActivityWindow: mapActivityWindow,
                 selectedTodayWorkspaceID: selectedTodayWorkspaceID,
+                todayOrder: todayOrder,
                 inboxScope: inboxScope,
                 inboxReadFilter: inboxReadFilter,
                 inboxSearch: inboxSearch,
@@ -342,6 +347,7 @@ public final class CaptureService: @unchecked Sendable {
     public func fetchFullSnapshot(
         mapActivityWindow: RelationshipActivityWindow,
         selectedTodayWorkspaceID: String?,
+        todayOrder: InboxQuery.Order = .oldestFirst,
         inboxScope: InboxQuery.Scope,
         inboxReadFilter: InboxQuery.ReadFilter,
         inboxSearch: String,
@@ -354,6 +360,7 @@ public final class CaptureService: @unchecked Sendable {
                     let snapshot = try self.loadFullSnapshotLocked(
                         mapActivityWindow: mapActivityWindow,
                         selectedTodayWorkspaceID: selectedTodayWorkspaceID,
+                        todayOrder: todayOrder,
                         inboxScope: inboxScope,
                         inboxReadFilter: inboxReadFilter,
                         inboxSearch: inboxSearch,
@@ -372,6 +379,7 @@ public final class CaptureService: @unchecked Sendable {
     private func loadFullSnapshotLocked(
         mapActivityWindow: RelationshipActivityWindow,
         selectedTodayWorkspaceID: String?,
+        todayOrder: InboxQuery.Order,
         inboxScope: InboxQuery.Scope,
         inboxReadFilter: InboxQuery.ReadFilter,
         inboxSearch: String,
@@ -425,7 +433,7 @@ public final class CaptureService: @unchecked Sendable {
         }
 
         let allFollowUps = try coreStore.collapsedInbox(
-            InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: nil)
+            InboxQuery(scope: .followUps, limit: 400, order: todayOrder, workspaceID: nil)
         )
         var followUpCounts: [String: Int] = [:]
         for item in allFollowUps {
@@ -438,7 +446,7 @@ public final class CaptureService: @unchecked Sendable {
         let followUps: [HybridInboxItem]
         if let activeTodayWS = resolvedTodayWS {
             followUps = try coreStore.collapsedInbox(
-                InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: activeTodayWS)
+                InboxQuery(scope: .followUps, limit: 400, order: todayOrder, workspaceID: activeTodayWS)
             )
         } else {
             followUps = allFollowUps
@@ -513,10 +521,13 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    public func hybridFollowUps(workspaceID: String? = nil) throws -> [HybridInboxItem] {
+    public func hybridFollowUps(
+        workspaceID: String? = nil,
+        order: InboxQuery.Order = .oldestFirst
+    ) throws -> [HybridInboxItem] {
         try ingestQueue.sync {
             try coreStore.collapsedInbox(
-                InboxQuery(scope: .followUps, limit: 400, order: .oldestFirst, workspaceID: workspaceID)
+                InboxQuery(scope: .followUps, limit: 400, order: order, workspaceID: workspaceID)
             )
         }
     }

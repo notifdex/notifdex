@@ -104,11 +104,33 @@ final class AppViewModel: ObservableObject {
     @Published var inboxCaptureOrder: InboxQuery.Order = .newestFirst {
         didSet {
             if inboxCaptureOrder != oldValue {
+                persistInboxSortPreferences()
                 reloadInboxOnly()
             }
         }
     }
-    @Published var inboxPresentation: InboxPresentation = InboxPresentation(order: .recent)
+    @Published var inboxPresentation: InboxPresentation = InboxPresentation(order: .recent) {
+        didSet {
+            if inboxPresentation.order != oldValue.order {
+                persistInboxSortPreferences()
+            }
+        }
+    }
+    @Published var todaySortOrder: InboxQuery.Order = .oldestFirst {
+        didSet {
+            if todaySortOrder != oldValue {
+                persistTodaySortPreferences()
+                reloadTodayOnly()
+            }
+        }
+    }
+    @Published var todayPresentation: InboxPresentation = InboxPresentation(order: .recent) {
+        didSet {
+            if todayPresentation.order != oldValue.order {
+                persistTodaySortPreferences()
+            }
+        }
+    }
 
     @Published var settings: CaptureSettingsState = CaptureSettingsState(deviceID: "initializing")
     @Published var stats: CaptureStats = CaptureStats()
@@ -202,15 +224,27 @@ final class AppViewModel: ObservableObject {
     private var privacyProbeTask: Task<Void, Never>?
     private var autoSyncEngine: AutoSyncEngine?
     private var isSceneActive: Bool = false
+    private let defaults: UserDefaults?
 
     init(
         service: CaptureService = .shared,
         isScreenshotDemo: Bool = false,
-        synchronousReloads: Bool? = nil
+        synchronousReloads: Bool? = nil,
+        defaults: UserDefaults? = nil
     ) {
         self.service = service
         self.isScreenshotDemo = isScreenshotDemo
         self.synchronousReloads = synchronousReloads ?? isScreenshotDemo
+        let resolvedDefaults = defaults ?? (isScreenshotDemo ? nil : .standard)
+        self.defaults = resolvedDefaults
+        if let resolvedDefaults {
+            let inboxPrefs = AlertListSortPreferences.loadInbox(from: resolvedDefaults)
+            self._inboxPresentation = Published(initialValue: InboxPresentation(order: inboxPrefs.groupOrder))
+            self._inboxCaptureOrder = Published(initialValue: inboxPrefs.sortOrder)
+            let todayPrefs = AlertListSortPreferences.loadToday(from: resolvedDefaults)
+            self._todayPresentation = Published(initialValue: InboxPresentation(order: todayPrefs.groupOrder))
+            self._todaySortOrder = Published(initialValue: todayPrefs.sortOrder)
+        }
         if !isScreenshotDemo {
             setupAutoSyncEngine()
         }
@@ -549,6 +583,42 @@ final class AppViewModel: ObservableObject {
             app: selectedAppFilter,
             search: searchText
         )
+    }
+
+    private func persistInboxSortPreferences() {
+        guard let defaults else { return }
+        AlertListSortPreferences(groupOrder: inboxPresentation.order, sortOrder: inboxCaptureOrder)
+            .saveInbox(to: defaults)
+    }
+
+    private func persistTodaySortPreferences() {
+        guard let defaults else { return }
+        AlertListSortPreferences(groupOrder: todayPresentation.order, sortOrder: todaySortOrder)
+            .saveToday(to: defaults)
+    }
+
+    var todaySections: [HybridInboxSection] {
+        guard !followUps.isEmpty else { return [] }
+        if todayPresentation.order == .recent {
+            return [HybridInboxSection(app: nil, items: followUps, expanded: true)]
+        }
+        let grouped = Dictionary(grouping: followUps, by: { $0.primary.app })
+        return grouped.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.compactMap { app in
+            grouped[app].map { HybridInboxSection(app: app, items: $0, expanded: todayPresentation.isExpanded(app)) }
+        }
+    }
+
+    func toggleTodayAppSection(_ app: String) {
+        todayPresentation.toggle(app)
+    }
+
+    func expandAllTodayAppSections() {
+        todayPresentation.expandAll()
+    }
+
+    func collapseAllTodayAppSections() {
+        let apps = Array(Set(followUps.map { $0.primary.app }))
+        todayPresentation.collapseAll(apps: apps)
     }
 
     func toggleAppSection(_ app: String) {
@@ -915,6 +985,7 @@ final class AppViewModel: ObservableObject {
         let includeUnreadCount = supportsScopedMarkAllRead
         let window = mapActivityWindow
         let todayWorkspaceID = selectedTodayWorkspaceID
+        let todayOrder = todaySortOrder
 
         fullReloadGeneration &+= 1
         let fullGen = fullReloadGeneration
@@ -928,6 +999,7 @@ final class AppViewModel: ObservableObject {
                 let snapshot = try service.loadFullSnapshot(
                     mapActivityWindow: window,
                     selectedTodayWorkspaceID: todayWorkspaceID,
+                    todayOrder: todayOrder,
                     inboxScope: scope,
                     inboxReadFilter: readFilter,
                     inboxSearch: search,
@@ -952,6 +1024,7 @@ final class AppViewModel: ObservableObject {
                 let snapshot = try await service.fetchFullSnapshot(
                     mapActivityWindow: window,
                     selectedTodayWorkspaceID: todayWorkspaceID,
+                    todayOrder: todayOrder,
                     inboxScope: scope,
                     inboxReadFilter: readFilter,
                     inboxSearch: search,
@@ -1028,13 +1101,14 @@ final class AppViewModel: ObservableObject {
 
     private func reloadTodayOnly() {
         let workspaceID = selectedTodayWorkspaceID
+        let order = todaySortOrder
         todayReloadGeneration &+= 1
         let generation = todayReloadGeneration
         todayReloadTask?.cancel()
 
         if synchronousReloads {
             do {
-                followUps = try service.hybridFollowUps(workspaceID: workspaceID)
+                followUps = try service.hybridFollowUps(workspaceID: workspaceID, order: order)
                 errorMessage = nil
             } catch {
                 errorMessage = error.localizedDescription
@@ -1045,7 +1119,7 @@ final class AppViewModel: ObservableObject {
         let service = self.service
         todayReloadTask = Task { @MainActor [weak self] in
             do {
-                let items = try await service.fetchTodayFollowUps(workspaceID: workspaceID)
+                let items = try await service.fetchTodayFollowUps(workspaceID: workspaceID, order: order)
                 guard let self, !Task.isCancelled, self.todayReloadGeneration == generation else { return }
                 self.followUps = items
                 self.errorMessage = nil

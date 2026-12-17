@@ -13,7 +13,7 @@ public extension InboxEntry {
 }
 
 public struct InboxPresentation {
-    public enum Order: Hashable {
+    public enum Order: String, Hashable, Sendable {
         case recent
         case byApp
     }
@@ -72,6 +72,59 @@ public struct InboxPresentation {
         return groups.keys.sorted().compactMap { app in
             groups[app].map { Section(app: app, rows: $0, expanded: isExpanded(app)) }
         }
+    }
+}
+
+/// Persisted group-by and sort-direction preferences for alert lists (Inbox and Today).
+public struct AlertListSortPreferences: Equatable, Sendable {
+    public static let inboxGroupKey = "notifdex.inbox.groupOrder"
+    public static let inboxSortKey = "notifdex.inbox.sortOrder"
+    public static let todayGroupKey = "notifdex.today.groupOrder"
+    public static let todaySortKey = "notifdex.today.sortOrder"
+
+    public static let inboxDefault = AlertListSortPreferences(groupOrder: .recent, sortOrder: .newestFirst)
+    public static let todayDefault = AlertListSortPreferences(groupOrder: .recent, sortOrder: .oldestFirst)
+
+    public var groupOrder: InboxPresentation.Order
+    public var sortOrder: InboxQuery.Order
+
+    public init(groupOrder: InboxPresentation.Order, sortOrder: InboxQuery.Order) {
+        self.groupOrder = groupOrder
+        self.sortOrder = sortOrder
+    }
+
+    public static func load(
+        from defaults: UserDefaults,
+        groupKey: String,
+        sortKey: String,
+        fallback: AlertListSortPreferences
+    ) -> AlertListSortPreferences {
+        let groupOrder = defaults.string(forKey: groupKey)
+            .flatMap(InboxPresentation.Order.init(rawValue:)) ?? fallback.groupOrder
+        let sortOrder = defaults.string(forKey: sortKey)
+            .flatMap(InboxQuery.Order.init(rawValue:)) ?? fallback.sortOrder
+        return AlertListSortPreferences(groupOrder: groupOrder, sortOrder: sortOrder)
+    }
+
+    public func save(to defaults: UserDefaults, groupKey: String, sortKey: String) {
+        defaults.set(groupOrder.rawValue, forKey: groupKey)
+        defaults.set(sortOrder.rawValue, forKey: sortKey)
+    }
+
+    public static func loadInbox(from defaults: UserDefaults) -> AlertListSortPreferences {
+        load(from: defaults, groupKey: inboxGroupKey, sortKey: inboxSortKey, fallback: inboxDefault)
+    }
+
+    public func saveInbox(to defaults: UserDefaults) {
+        save(to: defaults, groupKey: Self.inboxGroupKey, sortKey: Self.inboxSortKey)
+    }
+
+    public static func loadToday(from defaults: UserDefaults) -> AlertListSortPreferences {
+        load(from: defaults, groupKey: todayGroupKey, sortKey: todaySortKey, fallback: todayDefault)
+    }
+
+    public func saveToday(to defaults: UserDefaults) {
+        save(to: defaults, groupKey: Self.todayGroupKey, sortKey: Self.todaySortKey)
     }
 }
 

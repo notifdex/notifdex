@@ -58,6 +58,24 @@ public struct AgentNotificationDTO: Codable, Equatable, Sendable {
         self.channels = item.channels.map(\.rawValue)
         self.untrustedNotificationContent = true
     }
+
+    public static func make(from evaluated: AgentEvaluatedItem) -> AgentNotificationDTO {
+        switch evaluated.decision {
+        case .allowed(let payload):
+            return AgentNotificationDTO(from: evaluated.item, redacted: payload)
+        case .blocked:
+            return AgentNotificationDTO(
+                from: evaluated.item,
+                redacted: AgentRedactedPayload(
+                    title: nil,
+                    subtitle: nil,
+                    body: nil,
+                    hiddenFields: ["title", "subtitle", "body"],
+                    redactions: []
+                )
+            )
+        }
+    }
 }
 
 /// Paginated wrapper returned by `list_notifications` and `search_notifications` when cursor pagination is used.
@@ -233,7 +251,7 @@ public final class AgentMCPHandler {
                 )
             }
 
-            if let allowed = policy.canonicalAllowedApps, allowed.isEmpty, name != "search_people" {
+            if let allowed = policy.canonicalAllowedApps, allowed.isEmpty {
                 logAudit(
                     now: now, toolName: name, argsSummary: summarizeArgs(arguments),
                     events: [MCPAuditEventRecord(appLabel: "System", decision: .blocked, ruleID: "policy:empty_allowlist", detail: "No apps allowed")]
@@ -375,12 +393,7 @@ public final class AgentMCPHandler {
     }
 
     private static func makeDTO(from evaluated: AgentEvaluatedItem) -> AgentNotificationDTO {
-        switch evaluated.decision {
-        case .allowed(let payload):
-            return AgentNotificationDTO(from: evaluated.item, redacted: payload)
-        case .blocked:
-            return AgentNotificationDTO(from: evaluated.item, redacted: AgentRedactedPayload(title: nil, subtitle: nil, body: nil, hiddenFields: ["title", "subtitle", "body"], redactions: []))
-        }
+        AgentNotificationDTO.make(from: evaluated)
     }
 
     private func recordPagedAudit(

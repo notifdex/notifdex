@@ -94,9 +94,10 @@
         <p class="agents-section-kicker">Local MCP &amp; CLI &middot; Default-Deny &middot; Strictly Read-Only</p>
         <h1>A local privacy firewall between your notifications and your AI assistant.</h1>
         <p class="setup-page-lead">
-          Connect Claude, Codex, Cursor, Antigravity, OpenClaw, or Hermes Agent to your macOS and
-          synced iPhone notifications—without exposing 2FA codes, banking alerts, or private
-          messages. Every rule runs locally on your Mac before a single byte is returned.
+          Connect local models or desktop agents—Claude, Codex, Cursor, Antigravity, OpenClaw, or
+          Hermes Agent—to your macOS and synced iPhone notifications with default-deny app
+          allowlists, per-app field controls, and best-effort local 2FA/banking filtering. Every
+          rule runs locally on your Mac before a single byte leaves <code>notifdex-mcp</code>.
         </p>
 
         <div class="agents-status-grid" aria-label="Current platform availability">
@@ -161,11 +162,13 @@
           </article>
 
           <article class="agents-firewall-card">
-            <span class="agents-firewall-step">02 &middot; Fail-Closed Local Redaction</span>
-            <h3>2FA &amp; banking blocked automatically</h3>
+            <span class="agents-firewall-step">02 &middot; Best-Effort Local Filtering</span>
+            <h3>2FA &amp; banking filtered before egress</h3>
             <p>
-              Deterministic local rules drop 2FA codes and banking alerts, redact login links,
-              card numbers, SSNs, emails, and phones, and support global or per-app blocked words.
+              Deterministic local rules block common 2FA codes and banking alerts, redact standard
+              login links, card numbers, SSNs, emails, and phones, and enforce global or per-app
+              blocked words as defense-in-depth (not a guarantee against all PII or prompt
+              injection).
             </p>
           </article>
 
@@ -199,8 +202,10 @@
               </div>
               <h3>Local MCP &amp; CLI</h3>
               <p class="agents-tier-summary">
-                Connect desktop agents and local models straight to your Mac&rsquo;s read-only
-                SQLite database over local <code>stdio</code>. Nothing leaves your machine.
+                Connect local models or desktop MCP hosts straight to your Mac&rsquo;s read-only
+                SQLite database over local <code>stdio</code>. Notifdex itself never sends data to
+                the cloud—if you connect a cloud-backed AI client, that client transmits allowed
+                text to its model provider (irreversible once sent).
               </p>
               <ul class="agents-tier-list is-live">
                 <li>Claude Code, Codex, Claude Desktop, Cursor, Antigravity, OpenClaw &amp; Hermes</li>
@@ -290,12 +295,13 @@
 
           <div class="agents-detail-card">
             <div>
-              <h3>Privacy guardrails</h3>
+              <h3>Privacy guardrails &amp; trust boundary</h3>
               <ul class="agents-guardrails-list">
                 <li><strong>Default-deny:</strong> Off by default with 0 apps allowed until you explicitly enable them.</li>
                 <li><strong>Strictly read-only:</strong> Opens <code>capture.db</code> with <code>SQLITE_OPEN_READONLY</code> and <code>PRAGMA query_only = ON</code>.</li>
                 <li><strong>Hidden stays hidden:</strong> Individually hidden alerts and Notifdex Hide Rules are never exposed.</li>
-                <li><strong>Prompt-injection framing:</strong> Every returned item sets <code>untrustedNotificationContent: true</code>.</li>
+                <li><strong>Local vs. cloud LLM boundary:</strong> Notifdex serves local <code>stdio</code> only and cannot detect whether your MCP host runs locally (e.g., Ollama/MLX) or forwards tool results to a cloud API. Review third-party sender privacy and workplace policies before enabling cloud-backed clients.</li>
+                <li><strong>Prompt-injection framing:</strong> Every returned item sets <code>untrustedNotificationContent: true</code> as an advisory signal to compliant hosts.</li>
               </ul>
             </div>
             <p class="agents-detail-note">

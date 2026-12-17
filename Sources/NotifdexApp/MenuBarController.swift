@@ -239,6 +239,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         menu.addItem(.separator())
 
+        let privacyWorkspaceItem = NSMenuItem(title: "Privacy Control Plane", action: #selector(openPrivacyWorkspaceAction), keyEquivalent: "")
+        privacyWorkspaceItem.target = self
+        menu.addItem(privacyWorkspaceItem)
+
         let appSettingsItem = NSMenuItem(title: "Settings…", action: #selector(openAppSettingsAction), keyEquivalent: ",")
         appSettingsItem.target = self
         menu.addItem(appSettingsItem)
@@ -284,6 +288,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     @objc private func togglePrivacyAction() {
         appearance.menuBarHidePreviews.toggle()
+    }
+
+    @objc private func openPrivacyWorkspaceAction() {
+        model.openFromMenuBar(.privacy)
     }
 
     @objc private func openAppSettingsAction() {

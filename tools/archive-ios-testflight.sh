@@ -145,6 +145,16 @@ if [[ -n "${APP_STORE_CONNECT_API_KEY_PATH:-}" ]]; then
     )
 fi
 
+for manifest in \
+    ios/NotifdexiOS/PrivacyInfo.xcprivacy \
+    ios/NotifdexWatch/PrivacyInfo.xcprivacy \
+    ios/NotifdexWatchWidgets/PrivacyInfo.xcprivacy; do
+    if [[ ! -f "$manifest" ]]; then
+        echo "Required Privacy Manifest missing: $manifest" >&2
+        exit 1
+    fi
+done
+
 echo "Archiving NotifdexiOS ${version} (${build_number}) -> ${archive_path}"
 xcodebuild \
     -project ios/NotifdexiOS.xcodeproj \
@@ -190,6 +200,17 @@ privacy_file = app / "PrivacyInfo.xcprivacy"
 assert privacy_file.is_file(), "PrivacyInfo.xcprivacy missing from archived app bundle"
 privacy = plistlib.loads(privacy_file.read_bytes())
 assert privacy.get("NSPrivacyTracking") is False, "NSPrivacyTracking must be false"
+assert privacy.get("NSPrivacyCollectedDataTypes") == [], "iOS NSPrivacyCollectedDataTypes must be empty"
+ios_api_reasons = {
+    entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons") or [])
+    for entry in (privacy.get("NSPrivacyAccessedAPITypes") or [])
+}
+assert "C617.1" in ios_api_reasons.get("NSPrivacyAccessedAPICategoryFileTimestamp", set()), (
+    "iOS PrivacyInfo.xcprivacy missing FileTimestamp reason C617.1"
+)
+assert {"CA92.1", "1C8F.1"}.issubset(ios_api_reasons.get("NSPrivacyAccessedAPICategoryUserDefaults", set())), (
+    "iOS PrivacyInfo.xcprivacy missing UserDefaults reasons CA92.1 / 1C8F.1"
+)
 
 assert (app / "Assets.car").is_file(), "Compiled Assets.car (AppIcon) missing from archived app bundle"
 
@@ -221,6 +242,17 @@ watch_privacy_file = watch_app / "PrivacyInfo.xcprivacy"
 assert watch_privacy_file.is_file(), "PrivacyInfo.xcprivacy missing from embedded Watch app"
 watch_privacy = plistlib.loads(watch_privacy_file.read_bytes())
 assert watch_privacy.get("NSPrivacyTracking") is False, "Watch NSPrivacyTracking must be false"
+assert watch_privacy.get("NSPrivacyCollectedDataTypes") == [], "Watch NSPrivacyCollectedDataTypes must be empty"
+watch_api_reasons = {
+    entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons") or [])
+    for entry in (watch_privacy.get("NSPrivacyAccessedAPITypes") or [])
+}
+assert "C617.1" in watch_api_reasons.get("NSPrivacyAccessedAPICategoryFileTimestamp", set()), (
+    "Watch PrivacyInfo.xcprivacy missing FileTimestamp reason C617.1"
+)
+assert {"CA92.1", "1C8F.1"}.issubset(watch_api_reasons.get("NSPrivacyAccessedAPICategoryUserDefaults", set())), (
+    "Watch PrivacyInfo.xcprivacy missing UserDefaults reasons CA92.1 / 1C8F.1"
+)
 assert (watch_app / "Assets.car").is_file(), "Compiled Assets.car missing from embedded Watch app"
 watch_ent = subprocess.check_output(
     ["codesign", "-d", "--entitlements", ":-", str(watch_app)],
@@ -245,6 +277,18 @@ assert widget_info.get("CFBundleVersion") == expected_build, (
 )
 assert (widget_info.get("NSExtension") or {}).get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension", (
     "Watch widget extension missing com.apple.widgetkit-extension"
+)
+widget_privacy_file = widget_appex / "PrivacyInfo.xcprivacy"
+assert widget_privacy_file.is_file(), "PrivacyInfo.xcprivacy missing from embedded Watch widget extension"
+widget_privacy = plistlib.loads(widget_privacy_file.read_bytes())
+assert widget_privacy.get("NSPrivacyTracking") is False, "Watch widget NSPrivacyTracking must be false"
+assert widget_privacy.get("NSPrivacyCollectedDataTypes") == [], "Watch widget NSPrivacyCollectedDataTypes must be empty"
+widget_api_reasons = {
+    entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons") or [])
+    for entry in (widget_privacy.get("NSPrivacyAccessedAPITypes") or [])
+}
+assert "1C8F.1" in widget_api_reasons.get("NSPrivacyAccessedAPICategoryUserDefaults", set()), (
+    "Watch widget PrivacyInfo.xcprivacy missing UserDefaults reason 1C8F.1"
 )
 widget_ent = subprocess.check_output(
     ["codesign", "-d", "--entitlements", ":-", str(widget_appex)],

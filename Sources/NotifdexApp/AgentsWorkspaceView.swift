@@ -361,6 +361,24 @@ struct AgentsWorkspaceView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 8) {
+                if !appModel.privacyDriftReport.items(for: .localAgent).filter({ $0.severity >= .warning }).isEmpty {
+                    Button {
+                        appModel.openPrivacyWorkspace()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.shield.fill")
+                                .font(.system(size: 10.5))
+                            Text("Drift")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(Color(red: 0.84, green: 0.28, blue: 0.24))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color(red: 0.84, green: 0.28, blue: 0.24).opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open Privacy Control Plane to reconcile drift")
+                }
                 Toggle("Enable read-only local agent access", isOn: Binding(
                     get: { policy.enabled },
                     set: { enabled in
@@ -369,7 +387,10 @@ struct AgentsWorkspaceView: View {
                         if enabled, updated.allowedApps == nil {
                             updated.allowedApps = []
                         }
-                        appModel.updateAgentAccess(updated)
+                        appModel.requestAgentAccessChange(
+                            updated,
+                            title: enabled ? "Enable Local AI / MCP Access?" : "Disable Local AI / MCP Access"
+                        )
                     }
                 ))
                 .toggleStyle(.switch)
@@ -511,7 +532,10 @@ struct AgentsWorkspaceView: View {
                         if !enabled, vm.expandedAppName == appName {
                             vm.expandedAppName = nil
                         }
-                        appModel.updateAgentAccess(updated)
+                        appModel.requestAgentAccessChange(
+                            updated,
+                            title: enabled ? "Allow \(appName) for Local AI?" : "Turn Off \(appName)"
+                        )
                     }
                 ))
                 .labelsHidden()
@@ -713,7 +737,7 @@ struct AgentsWorkspaceView: View {
         var ov = updated.appOverride(forApp: appName) ?? AgentAppPolicyOverride()
         mutate(&ov)
         updated.setAppOverride(ov, forApp: appName)
-        appModel.updateAgentAccess(updated)
+        appModel.requestAgentAccessChange(updated, title: "Update \(appName) AI Access Rules")
     }
 
     private func commitAppBlockedWord(_ appName: String) {
@@ -863,7 +887,7 @@ struct AgentsWorkspaceView: View {
                         var updated = policy
                         updated.enabled = true
                         if updated.allowedApps == nil { updated.allowedApps = [] }
-                        appModel.updateAgentAccess(updated)
+                        appModel.requestAgentAccessChange(updated, title: "Enable Local AI / MCP Access?")
                     }
                     .buttonStyle(.link)
                     .font(.system(size: 12, weight: .medium))
@@ -1279,7 +1303,7 @@ struct AgentsWorkspaceView: View {
                             Button("Turn on \(entry.app)") {
                                 var updated = policy
                                 updated.setAppAllowed(entry.app, allowed: true)
-                                appModel.updateAgentAccess(updated)
+                                appModel.requestAgentAccessChange(updated, title: "Allow \(entry.app) for Local AI?")
                             }
                         }
                         if entry.individuallyHidden {
@@ -1429,6 +1453,11 @@ struct AgentsWorkspaceView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button("Privacy Control Plane →") {
+                    vm.showingPrivacyRules = false
+                    appModel.openPrivacyWorkspace()
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                 Button("Done") { vm.showingPrivacyRules = false }
                     .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
             }
@@ -1450,7 +1479,7 @@ struct AgentsWorkspaceView: View {
                                     set: { hours in
                                         var updated = policy
                                         updated.maxLookbackHours = hours > 0 ? hours : nil
-                                        appModel.updateAgentAccess(updated)
+                                        appModel.requestAgentAccessChange(updated, title: "Change AI History Window")
                                     }
                                 )) {
                                     Text("Last 24 hours").tag(24)
@@ -1470,7 +1499,7 @@ struct AgentsWorkspaceView: View {
                                     set: { limit in
                                         var updated = policy
                                         updated.maxLimit = limit
-                                        appModel.updateAgentAccess(updated)
+                                        appModel.requestAgentAccessChange(updated, title: "Change AI Max Results Per Request")
                                     }
                                 )) {
                                     ForEach([10, 25, 50, 100], id: \.self) { count in
@@ -1515,7 +1544,7 @@ struct AgentsWorkspaceView: View {
                                         Button {
                                             var updated = policy
                                             updated.blockedWords.removeAll { $0.caseInsensitiveCompare(word) == .orderedSame }
-                                            appModel.updateAgentAccess(updated)
+                                            appModel.requestAgentAccessChange(updated, title: "Remove Global Blocked Word")
                                         } label: {
                                             Image(systemName: "xmark")
                                                 .font(.system(size: 9, weight: .semibold))
@@ -1574,7 +1603,7 @@ struct AgentsWorkspaceView: View {
                                 set: { val in
                                     var updated = policy
                                     updated.protections.blockOTPCodes = val
-                                    appModel.updateAgentAccess(updated)
+                                    appModel.requestAgentAccessChange(updated, title: val ? "Enable 2FA Blocking" : "Disable 2FA & Login Code Blocking?")
                                 }
                             )
                         )
@@ -1589,7 +1618,7 @@ struct AgentsWorkspaceView: View {
                                 set: { val in
                                     var updated = policy
                                     updated.protections.blockFinancialAlerts = val
-                                    appModel.updateAgentAccess(updated)
+                                    appModel.requestAgentAccessChange(updated, title: val ? "Enable Banking Protection" : "Disable Banking & Payment Protection?")
                                 }
                             )
                         )
@@ -1604,7 +1633,7 @@ struct AgentsWorkspaceView: View {
                                 set: { val in
                                     var updated = policy
                                     updated.protections.redactSensitiveDetails = val
-                                    appModel.updateAgentAccess(updated)
+                                    appModel.requestAgentAccessChange(updated, title: val ? "Enable Sensitive Detail Redaction" : "Disable Sensitive Detail Redaction?")
                                 }
                             )
                         )
@@ -1619,10 +1648,15 @@ struct AgentsWorkspaceView: View {
                                 set: { val in
                                     var updated = policy
                                     updated.protections.redactContacts = val
-                                    appModel.updateAgentAccess(updated)
+                                    appModel.requestAgentAccessChange(updated, title: val ? "Enable Contact Redaction" : "Disable Phone & Email Redaction?")
                                 }
                             )
                         )
+
+                        Text("Note: Local redaction is defense-in-depth, not a guarantee against PII leakage or prompt injection. Notifdex cannot detect whether your AI client runs locally or sends text to a cloud LLM API.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -1711,6 +1745,19 @@ struct AgentsWorkspaceView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(red: 0.86, green: 0.54, blue: 0.22))
+                            .padding(.top, 1)
+                        Text("Local stdio boundary: notifdex-mcp runs locally on your Mac, but Notifdex cannot detect whether a connected AI client uses a local model or sends returned notification text to a cloud LLM provider. Once sent to a cloud API, text cannot be recalled.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .background(tokens.subtleFill, in: RoundedRectangle(cornerRadius: 8))
+
                     LabeledContent("Client") {
                         Picker("Client", selection: $vm.selectedConnectClient) {
                             ForEach(AgentsConnectClient.allCases) { client in

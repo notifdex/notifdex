@@ -25,6 +25,7 @@ public struct AppReloadSnapshot: @unchecked Sendable {
     public let isSyncPaired: Bool
     public let autoSyncEnabled: Bool
     public let syncDevices: [SyncDeviceRecord]
+    public let localPrunedBefore: Double?
     public let hybridItems: [HybridInboxItem]
     public let scopedUnreadCount: Int
 }
@@ -40,7 +41,7 @@ public final class CaptureService: @unchecked Sendable {
             let coreStore = try CaptureStore(path: coreURL.path)
             return CaptureService(store: legacyStore, coreStore: coreStore)
         } catch {
-            fatalError("Failed to initialize Notifdex iOS CaptureService: \(error)")
+            fatalError("Failed to initialize Notifdex iOS CaptureService")
         }
     }()
 
@@ -61,7 +62,7 @@ public final class CaptureService: @unchecked Sendable {
             do {
                 self.coreStore = try CaptureStore(path: resolvedCoreURL.path)
             } catch {
-                fatalError("Failed to initialize shared CaptureStore: \(error)")
+                fatalError("Failed to initialize shared CaptureStore")
             }
         }
         migratePhase1ObservationsIfNeeded()
@@ -449,6 +450,7 @@ public final class CaptureService: @unchecked Sendable {
         let isSyncPaired = try coreStore.canDeviceSync(settings.deviceID)
         let autoSyncEnabled = try coreStore.isAutoSyncEnabled()
         let syncDevices = try coreStore.syncDevices()
+        let localPrunedBefore = try coreStore.localPrunedBeforeTimestamp()
 
         let inboxQuery = InboxQuery(
             scope: inboxScope,
@@ -486,6 +488,7 @@ public final class CaptureService: @unchecked Sendable {
             isSyncPaired: isSyncPaired,
             autoSyncEnabled: autoSyncEnabled,
             syncDevices: syncDevices,
+            localPrunedBefore: localPrunedBefore,
             hybridItems: hybridItems,
             scopedUnreadCount: scopedUnreadCount
         )
@@ -951,6 +954,32 @@ public final class CaptureService: @unchecked Sendable {
 
     public func syncDevices() throws -> [SyncDeviceRecord] {
         try coreStore.syncDevices()
+    }
+
+    public func localPrunedBeforeTimestamp() throws -> Double? {
+        try ingestQueue.sync {
+            try coreStore.localPrunedBeforeTimestamp()
+        }
+    }
+
+    public func databaseFileSizeBytes() -> Int64 {
+        let fm = FileManager.default
+        let paths = [
+            coreDatabaseURL.path,
+            coreDatabaseURL.path + "-wal",
+            coreDatabaseURL.path + "-shm",
+            store.databaseURL.path,
+            store.databaseURL.path + "-wal",
+            store.databaseURL.path + "-shm"
+        ]
+        var total: Int64 = 0
+        for path in paths {
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let size = attrs[.size] as? Int64 {
+                total += size
+            }
+        }
+        return total
     }
 
     public func enableAndPairLocalSync(displayName: String) throws {

@@ -26,7 +26,10 @@ struct LocalAgentAccessView: View {
                         if enabled, updated.allowedApps == nil {
                             updated.allowedApps = []
                         }
-                        model.updateAgentAccess(updated)
+                        model.requestAgentAccessChange(
+                            updated,
+                            title: enabled ? "Enable Local AI / MCP Access?" : "Disable Local AI / MCP Access"
+                        )
                     }
                 ))
                 .toggleStyle(.switch)
@@ -39,6 +42,11 @@ struct LocalAgentAccessView: View {
                     model.openAgentsWorkspace()
                 }
                 .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+
+                Button("Open Privacy") {
+                    model.openPrivacyWorkspace()
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
 
                 Button("Copy MCP Config") {
                     model.copyAgentMCPConfig()

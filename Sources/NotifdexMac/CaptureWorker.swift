@@ -34,7 +34,8 @@ public struct AppCaptureState {
         if screenLocked { return "Recovery will run automatically when this Mac unlocks." }
         if settings?.paused != false { return "Resume capture to recover alerts." }
         if settings?.allowedLabels.isEmpty != false { return "Enable an app in Apps to recover its alerts." }
-        if !permissionGranted && !fullDiskAccessGranted {
+        let canUseSilentDatabase = fullDiskAccessGranted && (settings?.silentDatabaseRecoveryEnabled ?? true)
+        if !permissionGranted && !canUseSilentDatabase {
             return "Grant Accessibility access to Notifdex in System Settings."
         }
         if recovering { return "A recovery scan is already running." }
@@ -207,6 +208,9 @@ public final class CaptureWorker {
                 try self.settingsStore.save(settings)
                 self.endRecovery(reason: "Recovery stopped after a settings change")
                 self.state.settings = settings
+                self.state.recoveryMode = (self.state.fullDiskAccessGranted && settings.silentDatabaseRecoveryEnabled)
+                    ? .silentDatabase
+                    : .visualAccessibility
                 self.state.error = nil
                 let addedApps = !settings.allowedLabels.subtracting(previousLabels).isEmpty
                 let enabledAuto = settings.automaticRecovery && !previousAuto
@@ -223,9 +227,11 @@ public final class CaptureWorker {
     public func refreshFullDiskAccess() {
         queue.async {
             let fda = self.isFullDiskAccessGranted()
-            let changed = fda != self.state.fullDiskAccessGranted
+            let silentAllowed = self.state.settings?.silentDatabaseRecoveryEnabled ?? true
+            let nextMode: RecoveryExecutionMode = (fda && silentAllowed) ? .silentDatabase : .visualAccessibility
+            let changed = fda != self.state.fullDiskAccessGranted || nextMode != self.state.recoveryMode
             self.state.fullDiskAccessGranted = fda
-            self.state.recoveryMode = fda ? .silentDatabase : .visualAccessibility
+            self.state.recoveryMode = nextMode
             if changed {
                 self.emit()
             }
@@ -366,7 +372,9 @@ public final class CaptureWorker {
         lastPoll = now
         state.permissionGranted = isTrusted()
         state.fullDiskAccessGranted = isFullDiskAccessGranted()
-        state.recoveryMode = state.fullDiskAccessGranted ? .silentDatabase : .visualAccessibility
+        state.recoveryMode = (state.fullDiskAccessGranted && settings.silentDatabaseRecoveryEnabled)
+            ? .silentDatabase
+            : .visualAccessibility
         state.iosSyncFresh = iosSyncFreshness.isFresh(at: now)
         if state.permissionGranted && !lastPermission { needsRecovery = settings.automaticRecovery || manualRecovery }
         lastPermission = state.permissionGranted

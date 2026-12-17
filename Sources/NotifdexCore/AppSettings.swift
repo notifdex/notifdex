@@ -19,7 +19,16 @@ public struct CaptureSettings: Codable, Equatable {
     public var sourceID: String
     public var paused = false
     public var automaticRecovery = true
+    public var silentDatabaseRecoveryEnabled = true
     public var apps: [CaptureApp]
+
+    enum CodingKeys: String, CodingKey {
+        case sourceID
+        case paused
+        case automaticRecovery
+        case silentDatabaseRecoveryEnabled
+        case apps
+    }
 
     public init(sourceID: String) {
         self.sourceID = sourceID
@@ -34,6 +43,15 @@ public struct CaptureSettings: Codable, Equatable {
             CaptureApp(id: "whatsapp", name: "WhatsApp", labels: ["WhatsApp"]),
             messages
         ]
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sourceID = try c.decode(String.self, forKey: .sourceID)
+        paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
+        automaticRecovery = try c.decodeIfPresent(Bool.self, forKey: .automaticRecovery) ?? true
+        silentDatabaseRecoveryEnabled = try c.decodeIfPresent(Bool.self, forKey: .silentDatabaseRecoveryEnabled) ?? true
+        apps = try c.decode([CaptureApp].self, forKey: .apps)
     }
 
     public var allowedLabels: Set<String> {

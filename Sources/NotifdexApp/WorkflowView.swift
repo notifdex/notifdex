@@ -81,6 +81,8 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             appModel.openSettings(tab: .appearance)
         case .settings:
             appModel.openUtilityModal(.settings)
+        case .privacy:
+            model.mode = .privacy
         }
     }
 
@@ -119,6 +121,10 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                             } else if model.mode == .agents {
                                 AgentsWorkspaceView(appModel: appModel, worker: worker, onOpenHidden: {
                                     model.mode = .hidden
+                                })
+                            } else if model.mode == .privacy {
+                                PrivacyWorkspaceView(appModel: appModel, onOpenAgents: {
+                                    model.mode = .agents
                                 })
                             } else if model.mode == .people {
                                 if compact {
@@ -178,9 +184,29 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                     .zIndex(11)
                 }
+
+                if let planPresentation = appModel.pendingPrivacyPlan {
+                    PrivacyChangePlanSheet(
+                        appModel: appModel,
+                        presentation: planPresentation
+                    )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                    .zIndex(12)
+                }
+
+                if let syncTightenPrompt = appModel.pendingSyncTightenPrompt {
+                    PrivacySyncTightenSheet(
+                        appModel: appModel,
+                        prompt: syncTightenPrompt
+                    )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                    .zIndex(13)
+                }
             }
             .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: appModel.activeUtilityModal)
             .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88), value: appModel.showingKeyboardShortcuts)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.90), value: appModel.pendingPrivacyPlan?.id)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.90), value: appModel.pendingSyncTightenPrompt?.id)
         }
         .sheet(item: $model.matchPreview) { preview in
             matchReview(preview)
@@ -314,6 +340,9 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         }
         .onChange(of: appModel.pendingAgentsWorkspaceRequestID) { _, _ in
             model.mode = .agents
+        }
+        .onChange(of: appModel.pendingPrivacyWorkspaceRequestID) { _, _ in
+            model.mode = .privacy
         }
         .onChange(of: appModel.toggleReadRequestID) { _, _ in
             model.toggleSelectedReadState()
@@ -541,6 +570,14 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                     .font(.system(size: CGFloat(WindowChromeState.sidebarLabelFontSize), weight: selected ? .medium : .regular))
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
                 Spacer(minLength: 4)
+                if mode == .privacy && appModel.privacyDriftReport.hasIssues {
+                    Circle()
+                        .fill(appModel.privacyDriftReport.hasCritical
+                              ? Color(red: 0.84, green: 0.28, blue: 0.24)
+                              : Color(red: 0.86, green: 0.54, blue: 0.22))
+                        .frame(width: 6, height: 6)
+                        .accessibilityLabel(appModel.privacyDriftReport.hasCritical ? "Critical privacy drift" : "Privacy drift warning")
+                }
             }
             .padding(.leading, 10)
             .padding(.trailing, 14)

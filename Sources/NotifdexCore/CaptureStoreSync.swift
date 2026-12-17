@@ -203,7 +203,7 @@ public extension CaptureStore {
         return true
     }
 
-    internal func localPrunedBeforeTimestamp() throws -> Double? {
+    func localPrunedBeforeTimestamp() throws -> Double? {
         guard let raw = try syncStateValue(for: Self.localPrunedBeforeKey),
               let ts = Double(raw), ts.isFinite, ts > 0 else {
             return nil

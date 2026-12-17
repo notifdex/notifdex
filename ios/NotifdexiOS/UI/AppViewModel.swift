@@ -38,6 +38,25 @@ struct SafariSheetURL: Identifiable, Equatable {
     var id: String { url.absoluteString }
 }
 
+struct IOSPrivacyChangePlanPresentation: Identifiable, Equatable {
+    let id: UUID
+    let title: String
+    let subtitle: String
+    let plan: PrivacyChangePlan
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        subtitle: String,
+        plan: PrivacyChangePlan
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.plan = plan
+    }
+}
+
 enum IOSPeopleDisplayMode: String, CaseIterable, Identifiable {
     case list = "List"
     case map = "Map"
@@ -142,6 +161,14 @@ final class AppViewModel: ObservableObject {
     @Published var isSyncing: Bool = false
     @Published var lastSyncSummary: String? = nil
     @Published var lastSyncedAt: Date? = nil
+    @Published var lastSyncError: String? = nil
+    @Published var localPrunedBefore: Double? = nil
+
+    @Published var cloudKitEntitled: Bool = false
+    @Published var cloudKitAccountStatus: PrivacyCloudKitAccountStatus = .notProbed
+    @Published var privacyProbedAt: Date? = nil
+    @Published var isProbingPrivacyStatus: Bool = false
+    @Published var pendingPrivacyPlan: IOSPrivacyChangePlanPresentation? = nil
 
     @Published var errorMessage: String? = nil
     @Published var toastMessage: String? = nil
@@ -171,6 +198,7 @@ final class AppViewModel: ObservableObject {
     private var relationshipReloadTask: Task<Void, Never>?
     private var relationshipReloadGeneration: UInt64 = 0
     private var toastDismissTask: Task<Void, Never>?
+    private var privacyProbeTask: Task<Void, Never>?
     private var autoSyncEngine: AutoSyncEngine?
     private var isSceneActive: Bool = false
 
@@ -191,8 +219,12 @@ final class AppViewModel: ObservableObject {
             if isScreenshotDemo {
                 lastSyncSummary = "Up to date with iCloud"
                 lastSyncedAt = Date().addingTimeInterval(-120)
+                cloudKitEntitled = true
+                cloudKitAccountStatus = .available
+                privacyProbedAt = Date()
             } else {
                 reconfigureAutoSync()
+                refreshPrivacyRuntimeStatus()
             }
         }
         observer = NotificationCenter.default.addObserver(
@@ -214,6 +246,7 @@ final class AppViewModel: ObservableObject {
         todayReloadTask?.cancel()
         relationshipReloadTask?.cancel()
         toastDismissTask?.cancel()
+        privacyProbeTask?.cancel()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
         }
@@ -246,6 +279,7 @@ final class AppViewModel: ObservableObject {
                     guard let self else { return }
                     self.lastSyncedAt = Date(timeIntervalSince1970: result.syncedAt)
                     self.errorMessage = nil
+                    self.lastSyncError = nil
                     if result.pushedObservations > 0 || result.pushedHideRules > 0 || result.applied.hasChanges {
                         self.lastSyncSummary = "Pushed \(result.pushedObservations) alerts (\(result.pushedHideRules) rules) · Pulled \(result.applied.insertedObservations) new & \(result.applied.appliedHideRules) rules"
                     } else {
@@ -259,6 +293,7 @@ final class AppViewModel: ObservableObject {
             onSyncFailed: { [weak self] error in
                 Task { @MainActor in
                     self?.errorMessage = "CloudKit sync: \(error.localizedDescription)"
+                    self?.lastSyncError = error.localizedDescription
                 }
             },
             onPhaseChanged: { [weak self] phase in
@@ -277,6 +312,7 @@ final class AppViewModel: ObservableObject {
             reload()
             reconfigureAutoSync()
             triggerAutoSync(.foreground)
+            refreshPrivacyRuntimeStatus()
         case .inactive, .background:
             isSceneActive = false
             if let engine = autoSyncEngine {
@@ -977,6 +1013,7 @@ final class AppViewModel: ObservableObject {
         isSyncPaired = snapshot.isSyncPaired
         autoSyncEnabled = snapshot.autoSyncEnabled
         syncDevices = snapshot.syncDevices
+        localPrunedBefore = snapshot.localPrunedBefore
 
         if applyInbox {
             hybridItems = snapshot.hybridItems
@@ -1584,7 +1621,231 @@ final class AppViewModel: ObservableObject {
         performAction(toast: "Device revoked from sync. Local data preserved.", triggersSync: false) {
             try service.revokeSyncDevice(deviceID)
         }
+        if deviceID == settings.deviceID {
+            lastSyncError = nil
+        }
         reconfigureAutoSync()
+    }
+
+    // MARK: - Privacy Control Center (Issue #356)
+
+    var privacyPolicySpec: PrivacyPolicySpec {
+        PrivacyPolicyProjection.projectIOS(
+            paused: settings.paused,
+            enabledAppLabels: settings.apps.filter(\.enabled).map(\.name),
+            syncPaired: isSyncPaired,
+            autoSyncEnabled: autoSyncEnabled,
+            localPrunedBefore: localPrunedBefore,
+            platform: .iOS
+        )
+    }
+
+    var activePrivacyPreset: PrivacyPosturePreset {
+        PrivacyPolicyProjection.classifiedPreset(for: privacyPolicySpec)
+    }
+
+    var localSyncDeviceRecord: SyncDeviceRecord? {
+        syncDevices.first(where: { $0.deviceID == settings.deviceID })
+    }
+
+    var pairedWatchDevices: [SyncDeviceRecord] {
+        syncDevices.filter { $0.platform == .watch && $0.status == .paired }
+    }
+
+    var privacyPolicyDigest: String {
+        PrivacyPolicyCodec.contentDigest(privacyPolicySpec)
+    }
+
+    var deviceFamilyName: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    }
+
+    var appleWatchSyncSummary: String {
+        guard isSyncPaired else {
+            return "Apple Watch stays separate until Private iCloud Sync is turned on."
+        }
+        let watchCount = pairedWatchDevices.count
+        if watchCount > 0 {
+            let label = watchCount == 1 ? "1 paired Apple Watch" : "\(watchCount) paired Apple Watches"
+            return "Includes \(label). Apple Watch syncs directly through your Private iCloud account (Watch widgets cache only non-hidden summaries on your Watch)."
+        }
+        return "Apple Watch syncs directly through your Private iCloud account (Watch widgets cache only non-hidden summaries on your Watch)."
+    }
+
+    var privacyRuntimeStatus: PrivacyRuntimeStatus {
+        let localDevice = localSyncDeviceRecord
+        return PrivacyRuntimeStatus(
+            probedAt: privacyProbedAt?.timeIntervalSince1970 ?? Date().timeIntervalSince1970,
+            platform: .iOS,
+            captureReady: !settings.paused,
+            capturePaused: settings.paused,
+            verifiedShortcutsAppCount: settings.verifiedAppLabels.count,
+            databaseBytes: storageReport?.totalBytes ?? service.databaseFileSizeBytes(),
+            observationCount: storageReport?.observationCount ?? stats.totalCount,
+            localPrunedBefore: localPrunedBefore,
+            watchAppGroupSnapshotPresent: nil,
+            cloudKitEntitled: cloudKitEntitled,
+            cloudKitAccountStatus: cloudKitAccountStatus,
+            localDeviceID: settings.deviceID,
+            localDevicePaired: isSyncPaired,
+            localDeviceRevokedAt: localDevice?.revokedAt,
+            localDeviceLastSyncedAt: localDevice?.lastSyncedAt ?? lastSyncedAt?.timeIntervalSince1970,
+            autoSyncActive: isSyncPaired && autoSyncEnabled && cloudKitEntitled,
+            syncDevices: syncDevices,
+            lastSyncError: lastSyncError
+        )
+    }
+
+    var privacyDriftReport: PrivacyDriftReport {
+        PrivacyDriftEvaluator.evaluate(spec: privacyPolicySpec, status: privacyRuntimeStatus)
+    }
+
+    func refreshPrivacyRuntimeStatus() {
+        if isScreenshotDemo {
+            cloudKitEntitled = true
+            cloudKitAccountStatus = .available
+            privacyProbedAt = Date()
+            return
+        }
+
+        privacyProbeTask?.cancel()
+        isProbingPrivacyStatus = true
+        let service = self.service
+        privacyProbeTask = Task { @MainActor [weak self] in
+            defer { self?.isProbingPrivacyStatus = false }
+            let prunedBefore = try? service.localPrunedBeforeTimestamp()
+            #if canImport(CloudKit)
+            let transport = CloudKitSyncTransport()
+            let entitled = transport.hasCloudKitEntitlement()
+            let accountStatus: PrivacyCloudKitAccountStatus
+            if entitled {
+                accountStatus = await transport.accountStatus()
+            } else {
+                accountStatus = .unentitled
+            }
+            #else
+            let entitled = false
+            let accountStatus: PrivacyCloudKitAccountStatus = .unentitled
+            #endif
+
+            guard let self, !Task.isCancelled else { return }
+            self.localPrunedBefore = prunedBefore
+            self.cloudKitEntitled = entitled
+            self.cloudKitAccountStatus = accountStatus
+            self.privacyProbedAt = Date()
+        }
+    }
+
+    func requestPrivacyPreset(_ preset: PrivacyPosturePreset) {
+        let proposed = PrivacyPolicyProjection.applyingPreset(preset, to: privacyPolicySpec)
+        requestPrivacySpecChange(
+            proposed,
+            title: "Switch to \(preset.displayTitle)",
+            subtitle: preset.shortSubtitle
+        )
+    }
+
+    func requestEnableCloudKitSync() {
+        var proposed = privacyPolicySpec
+        proposed.cloudKitSync.enabled = true
+        proposed.cloudKitSync.autoSyncEnabled = true
+        requestPrivacySpecChange(
+            proposed,
+            title: "Enable Private Apple iCloud Sync",
+            subtitle: "Review what syncs to your private iCloud container before pairing."
+        )
+    }
+
+    func requestSetAutoSyncEnabled(_ enabled: Bool) {
+        var proposed = privacyPolicySpec
+        proposed.cloudKitSync.autoSyncEnabled = enabled
+        requestPrivacySpecChange(
+            proposed,
+            title: enabled ? "Enable Automatic iCloud Sync" : "Switch iCloud Sync to Manual",
+            subtitle: enabled
+                ? "Automatic background sync will keep paired devices up to date."
+                : "Automatic background sync pauses; you can still sync manually."
+        )
+    }
+
+    func requestPrivacySpecChange(
+        _ proposed: PrivacyPolicySpec,
+        title: String? = nil,
+        subtitle: String? = nil
+    ) {
+        let plan = PrivacyPolicyPlanner.plan(
+            current: privacyPolicySpec,
+            proposed: proposed,
+            hasPreviouslySynced: privacyRuntimeStatus.hasPreviouslySynced
+        )
+        guard !plan.isEmpty else { return }
+        if plan.requiresConfirmation {
+            pendingPrivacyPlan = IOSPrivacyChangePlanPresentation(
+                title: title ?? "Confirm Privacy Change",
+                subtitle: subtitle ?? "Review how this change expands your data boundary.",
+                plan: plan
+            )
+        } else {
+            applyPrivacySpec(proposed)
+        }
+    }
+
+    func confirmPendingPrivacyPlan() {
+        guard let presentation = pendingPrivacyPlan else { return }
+        pendingPrivacyPlan = nil
+        applyPrivacySpec(presentation.plan.proposedSpec)
+    }
+
+    func cancelPendingPrivacyPlan() {
+        pendingPrivacyPlan = nil
+    }
+
+    func applyPrivacySpec(_ target: PrivacyPolicySpec) {
+        if settings.paused != target.capture.paused {
+            setPaused(target.capture.paused)
+        }
+
+        if !isSyncPaired && target.cloudKitSync.enabled {
+            performAction(toast: "iPhone paired for Private Apple iCloud Sync.", triggersSync: false) {
+                try service.enableAndPairLocalSync(displayName: UIDevice.current.name)
+                try service.setAutoSyncEnabled(target.cloudKitSync.autoSyncEnabled)
+            }
+            reconfigureAutoSync()
+        } else if isSyncPaired && !target.cloudKitSync.enabled {
+            revokeSyncDevice(settings.deviceID)
+        } else if isSyncPaired && autoSyncEnabled != target.cloudKitSync.autoSyncEnabled {
+            setAutoSyncEnabled(target.cloudKitSync.autoSyncEnabled)
+        }
+
+        refreshPrivacyRuntimeStatus()
+    }
+
+    func exportIOSPrivacyPolicyJSON() throws -> String {
+        try PrivacyPolicyCodec.encodeCanonicalJSONString(privacyPolicySpec, prettyPrinted: true)
+    }
+
+    func performPrivacyReconciliation(
+        _ action: PrivacyReconciliationAction,
+        onOpenCapture: (() -> Void)? = nil
+    ) {
+        switch action {
+        case .openAppsSettings:
+            onOpenCapture?()
+        case .disableSync:
+            revokeSyncDevice(settings.deviceID)
+        case .retryCloudKitProbe:
+            refreshPrivacyRuntimeStatus()
+        case .openSystemSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        case .syncNow:
+            syncNowWithCloudKit()
+        case .revokePeer(let deviceID):
+            revokeSyncDevice(deviceID)
+        default:
+            break
+        }
     }
 
     func syncNowWithCloudKit() {
@@ -1604,12 +1865,14 @@ final class AppViewModel: ObservableObject {
                 let transport = CloudKitSyncTransport()
                 let result = try await service.runSync(using: transport)
                 lastSyncedAt = Date(timeIntervalSince1970: result.syncedAt)
+                lastSyncError = nil
                 let summary = "Pushed \(result.pushedObservations) alerts · Pulled \(result.applied.insertedObservations) new"
                 lastSyncSummary = summary
                 showToast(summary)
                 reload()
             } catch {
                 errorMessage = "CloudKit sync: \(error.localizedDescription)"
+                lastSyncError = error.localizedDescription
             }
         }
         #else
@@ -1664,7 +1927,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func clearExecutionLogs() {
-        performAction(toast: "Cleared Shortcuts telemetry log.", triggersSync: false) {
+        performAction(toast: "Cleared Shortcuts execution log.", triggersSync: false) {
             try service.clearExecutionLogs()
         }
         if storageReport != nil {

@@ -21,8 +21,10 @@
 		A10000110000000000000001 /* CaptureSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* CaptureSetupView.swift */; };
 		A10000120000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* SettingsView.swift */; };
 		A10000200000000000000001 /* StorageManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000220000000000000001 /* StorageManagementView.swift */; };
+		A10000230000000000000001 /* PrivacyControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000250000000000000001 /* PrivacyControlView.swift */; };
 		A10000130000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* Assets.xcassets */; };
 		A10000140000000000000001 /* NotifdexCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000140000000000000001 /* NotifdexCaptureTests.swift */; };
+		A10000240000000000000001 /* NotifdexPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000260000000000000001 /* NotifdexPrivacyTests.swift */; };
 		A10000150000000000000001 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000180000000000000001 /* TodayView.swift */; };
 		A10000160000000000000001 /* PeopleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* PeopleView.swift */; };
 		A10000210000000000000001 /* PeopleMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000230000000000000001 /* PeopleMapView.swift */; };
@@ -39,6 +41,7 @@
 		B10000080000000000000001 /* NotifdexCore in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000020000000000000001 /* NotifdexCore */; };
 		B10000090000000000000001 /* NotifdexWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B20000100000000000000001 /* NotifdexWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B10000100000000000000001 /* NotifdexWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = B20000070000000000000001 /* NotifdexWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B10000110000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B20000110000000000000001 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -105,8 +108,10 @@
 		A20000110000000000000001 /* CaptureSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSetupView.swift; sourceTree = "<group>"; };
 		A20000120000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A20000220000000000000001 /* StorageManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageManagementView.swift; sourceTree = "<group>"; };
+		A20000250000000000000001 /* PrivacyControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyControlView.swift; sourceTree = "<group>"; };
 		A20000130000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000140000000000000001 /* NotifdexCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexCaptureTests.swift; sourceTree = "<group>"; };
+		A20000260000000000000001 /* NotifdexPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexPrivacyTests.swift; sourceTree = "<group>"; };
 		A20000150000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000160000000000000001 /* NotifdexiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NotifdexiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000170000000000000001 /* NotifdexiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NotifdexiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -125,6 +130,7 @@
 		B20000080000000000000001 /* NotifdexWatchWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexWatchWidgets.swift; sourceTree = "<group>"; };
 		B20000090000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B20000100000000000000001 /* NotifdexWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotifdexWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000110000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -221,6 +227,7 @@
 				A20000110000000000000001 /* CaptureSetupView.swift */,
 				A20000120000000000000001 /* SettingsView.swift */,
 				A20000220000000000000001 /* StorageManagementView.swift */,
+				A20000250000000000000001 /* PrivacyControlView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -229,6 +236,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000140000000000000001 /* NotifdexCaptureTests.swift */,
+				A20000260000000000000001 /* NotifdexPrivacyTests.swift */,
 			);
 			path = NotifdexiOSTests;
 			sourceTree = "<group>";
@@ -262,6 +270,7 @@
 			children = (
 				B20000080000000000000001 /* NotifdexWatchWidgets.swift */,
 				B20000090000000000000001 /* Info.plist */,
+				B20000110000000000000001 /* PrivacyInfo.xcprivacy */,
 			);
 			path = NotifdexWatchWidgets;
 			sourceTree = "<group>";
@@ -336,6 +345,7 @@
 			buildPhases = (
 				B70000030000000000000001 /* Sources */,
 				B40000020000000000000001 /* Frameworks */,
+				B70000040000000000000001 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -417,6 +427,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B70000040000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000110000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -442,6 +460,7 @@
 				A10000110000000000000001 /* CaptureSetupView.swift in Sources */,
 				A10000120000000000000001 /* SettingsView.swift in Sources */,
 				A10000200000000000000001 /* StorageManagementView.swift in Sources */,
+				A10000230000000000000001 /* PrivacyControlView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -450,6 +469,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000140000000000000001 /* NotifdexCaptureTests.swift in Sources */,
+				A10000240000000000000001 /* NotifdexPrivacyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

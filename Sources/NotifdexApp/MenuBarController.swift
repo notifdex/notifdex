@@ -217,10 +217,27 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     private func buildQuickMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
 
         let openItem = NSMenuItem(title: "Open App Center…", action: #selector(openAppCenterAction), keyEquivalent: "o")
         openItem.target = self
         menu.addItem(openItem)
+
+        let unreadCount = model.menuBarCounts.unread
+        let markAllReadTitle: String
+        if unreadCount > 0 && !appearance.menuBarHidePreviews {
+            markAllReadTitle = "Mark All Read (\(MenuBarReadout.formattedCount(unreadCount)))"
+        } else {
+            markAllReadTitle = "Mark All Read"
+        }
+        let markAllReadItem = NSMenuItem(
+            title: markAllReadTitle,
+            action: #selector(markAllReadAction),
+            keyEquivalent: ""
+        )
+        markAllReadItem.target = self
+        markAllReadItem.isEnabled = model.state.ready && unreadCount > 0 && !model.menuBarBusy
+        menu.addItem(markAllReadItem)
 
         let paused = model.state.settings?.paused == true
         let pauseItem = NSMenuItem(
@@ -280,6 +297,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     @objc private func openAppCenterAction() {
         model.openFromMenuBar(.inbox(unreadOnly: false, app: nil))
+    }
+
+    @objc private func markAllReadAction() {
+        model.markAllMenuBarRead()
     }
 
     @objc private func togglePauseAction() {

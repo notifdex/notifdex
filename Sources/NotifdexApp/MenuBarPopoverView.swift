@@ -38,6 +38,18 @@ struct MenuBarPopoverView: View {
     private var tokens: ThemeTokens { ThemeTokens(theme: appearance.colorTheme, dark: dark) }
     private var maskPreviews: Bool { appearance.menuBarHidePreviews }
     private var visibility: MenuBarHealthVisibility { model.menuBarHealthVisibility }
+    private var canMarkAllRead: Bool {
+        model.state.ready && model.menuBarCounts.unread > 0 && !model.menuBarBusy
+    }
+    private var markAllReadHelpText: String {
+        guard model.menuBarCounts.unread > 0 else {
+            return "No unread notifications"
+        }
+        if maskPreviews {
+            return "Mark All Read"
+        }
+        return "Mark All Read (\(model.menuBarCounts.unread) unread)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -105,25 +117,44 @@ struct MenuBarPopoverView: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                model.openFromMenuBar(.inbox(unreadOnly: false, app: nil))
-            } label: {
-                HStack(spacing: 3) {
-                    Text("Open")
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 9.5, weight: .semibold))
+            HStack(spacing: 6) {
+                Button {
+                    model.markAllMenuBarRead()
+                } label: {
+                    Image(systemName: "envelope.open")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(canMarkAllRead ? tokens.accent : Color.secondary.opacity(0.45))
+                        .frame(width: 24, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.055))
+                        )
                 }
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(tokens.accent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(tokens.accent.opacity(0.16))
-                )
+                .buttonStyle(.plain)
+                .disabled(!canMarkAllRead)
+                .accessibilityLabel("Mark All Read")
+                .help(markAllReadHelpText)
+
+                Button {
+                    model.openFromMenuBar(.inbox(unreadOnly: false, app: nil))
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Open")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(tokens.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(tokens.accent.opacity(0.16))
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Open App Center (⌘O)")
             }
-            .buttonStyle(.plain)
-            .help("Open App Center (⌘O)")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

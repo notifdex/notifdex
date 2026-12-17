@@ -107,8 +107,75 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="watchos" aria-pressed="false">watchOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 23 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 24 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios watchos">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.6.0" rel="noopener">v0.6.0</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span class="platform-pill platform-watchos">watchOS</span>
+        <span>December 17, 2026</span>
+      </div>
+      <h2>Privacy Control Plane, custom hide rules, People contact book, and Today sorting</h2>
+      <div class="release-platform-group" data-platform="macos ios">
+        <h3>macOS &amp; iOS</h3>
+        <ul>
+          <li>
+            <strong>Privacy Control Plane:</strong> Added a dedicated <strong>Privacy</strong>
+            workspace on macOS and <strong>Privacy</strong> section in iOS Setup with live runtime
+            drift detection, explicit change-plan review before widening access, and portable
+            policy JSON export/import.
+          </li>
+          <li>
+            <strong>Custom hide rules with CloudKit sync:</strong> Create flexible hide filters
+            scoped by app and field (title, body, subtitle, or any field) using all-words,
+            any-word, exact phrase, or validated regular-expression matching—complete with live
+            match previews and private CloudKit sync across devices.
+          </li>
+          <li>
+            <strong>People contact-book redesign:</strong> Replaced the flat People view with a
+            grouped contact directory supporting <strong>Pinned</strong>, <strong>A–Z</strong>, and
+            <strong>Recent activity</strong> sorting, live search across names/handles/workspaces,
+            structured contact detail cards, and 1-click onboarding suggestions from frequent
+            unlinked senders.
+          </li>
+          <li>
+            <strong>Today sort &amp; group controls:</strong> Group follow-ups by <strong>App</strong>
+            with collapsible section headers, sort by <strong>Soonest due first</strong> or
+            <strong>Latest due first</strong>, and persist preferences across app launches.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            <strong>Menu bar Mark All Read:</strong> Mark all visible unread notifications as
+            read directly from the menu bar popover or right-click quick menu without opening App
+            Center, respecting hidden alerts and syncing changes across devices.
+          </li>
+          <li>
+            <strong>Local AI &amp; CLI egress hardening:</strong> Tightened empty-allowlist guards
+            in local MCP people search, aligned CLI redaction parity with the privacy firewall, and
+            added POSIX <code>0600</code> file-permission checks and one-click repair in Privacy
+            Runtime Audit.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios watchos">
+        <h3>iOS &amp; watchOS</h3>
+        <ul>
+          <li>
+            <strong>Apple Privacy Manifests &amp; Watch sync transparency:</strong> Bundled
+            complete <code>PrivacyInfo.xcprivacy</code> manifests across iOS, Apple Watch, and
+            Watch widgets, and clarified direct Private iCloud sync status for paired Apple Watch
+            devices in iOS Privacy settings.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="ios watchos">
       <div class="release-meta">

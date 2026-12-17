@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE_MENUBAR = ROOT / "Sources" / "NotifdexCore" / "MenuBarSummary.swift"
+APP_MODEL = ROOT / "Sources" / "NotifdexApp" / "AppModel.swift"
 APP_CONTROLLER = ROOT / "Sources" / "NotifdexApp" / "MenuBarController.swift"
 APP_POPOVER = ROOT / "Sources" / "NotifdexApp" / "MenuBarPopoverView.swift"
 APP_APPEARANCE_VIEW = ROOT / "Sources" / "NotifdexApp" / "AppearanceStudioView.swift"
@@ -56,6 +57,24 @@ class MenuBarPopoverContractTests(unittest.TestCase):
         self.assertIn("button.attributedTitle = NSAttributedString()", controller)
         self.assertIn("button.invalidateIntrinsicContentSize()", controller)
         self.assertNotIn("button.sizeToFit()", controller)
+
+    def test_menu_bar_mark_all_read_contract(self):
+        core = CORE_MENUBAR.read_text(encoding="utf-8")
+        self.assertIn("func markAllMenuBarUnreadRead()", core)
+        self.assertIn("markAllRead(", core)
+
+        app_model = APP_MODEL.read_text(encoding="utf-8")
+        self.assertIn("func markAllMenuBarRead()", app_model)
+        self.assertIn("store.markAllMenuBarUnreadRead()", app_model)
+
+        popover = APP_POPOVER.read_text(encoding="utf-8")
+        self.assertIn("model.markAllMenuBarRead()", popover)
+        self.assertIn("Mark All Read", popover)
+
+        controller = APP_CONTROLLER.read_text(encoding="utf-8")
+        self.assertIn("menu.autoenablesItems = false", controller)
+        self.assertIn("Mark All Read", controller)
+        self.assertIn("model.markAllMenuBarRead()", controller)
 
 
 if __name__ == "__main__":

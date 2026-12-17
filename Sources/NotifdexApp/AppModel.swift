@@ -147,6 +147,7 @@ final class AppModel: ObservableObject {
     @Published var menuBarCounts = MenuBarCounts()
     @Published var menuBarSnapshot = MenuBarSnapshot()
     @Published var menuBarPopoverOpen = false
+    @Published var menuBarBusy = false
     private let loginQueue = DispatchQueue(label: "com.notifdex.login", qos: .utility)
     let worker: CaptureWorker
     let appearance: AppearanceSettings
@@ -1645,6 +1646,27 @@ final class AppModel: ObservableObject {
                 self.menuBarSnapshot = snapshot
                 self.syncDataRevision += 1
                 self.triggerAutoSync(.localEdit)
+            }
+        })
+    }
+
+    func markAllMenuBarRead() {
+        guard state.ready, menuBarCounts.unread > 0, !menuBarBusy else { return }
+        menuBarBusy = true
+        worker.withStore({ store in
+            let transitioned = try store.markAllMenuBarUnreadRead()
+            let snapshot = try store.menuBarSnapshot(recentLimit: 8, topAppLimit: 4)
+            return (transitioned, snapshot)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.menuBarBusy = false
+            if case .success(let (transitioned, snapshot)) = result {
+                self.menuBarCounts = snapshot.counts
+                self.menuBarSnapshot = snapshot
+                if !transitioned.isEmpty {
+                    self.syncDataRevision += 1
+                    self.triggerAutoSync(.localEdit)
+                }
             }
         })
     }

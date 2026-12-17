@@ -233,4 +233,103 @@ final class MenuBarSummaryTests: XCTestCase {
         XCTAssertEqual(readout, .count(105, degraded: nil))
         XCTAssertEqual(readout.formattedCount, "99+")
     }
+
+    func testMarkAllMenuBarUnreadReadMarksVisibleUnreadExcludesHiddenAndSyncsCounts() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let nowTs = now.timeIntervalSince1970
+        let run = try store.startRun(at: nowTs - 600)
+
+        // 1. Visible unread alert
+        _ = try store.record(
+            Observation(
+                sourceID: "mac",
+                sourceEventID: "m1",
+                capturedAt: nowTs - 120,
+                description: "Messages, Alex Chen, Ping",
+                title: "Alex Chen",
+                body: "Ping"
+            ),
+            runID: run
+        )
+        // 2. Visible unread alert
+        _ = try store.record(
+            Observation(
+                sourceID: "mac",
+                sourceEventID: "s1",
+                capturedAt: nowTs - 90,
+                description: "Slack, #eng, Deploy ready",
+                title: "#eng",
+                body: "Deploy ready"
+            ),
+            runID: run
+        )
+        // 3. Visible already-read alert
+        _ = try store.record(
+            Observation(
+                sourceID: "mac",
+                sourceEventID: "m2",
+                capturedAt: nowTs - 60,
+                description: "Messages, Sam Lee, Already read",
+                title: "Sam Lee",
+                body: "Already read"
+            ),
+            runID: run
+        )
+        // 4. Individually hidden unread alert
+        _ = try store.record(
+            Observation(
+                sourceID: "mac",
+                sourceEventID: "h1",
+                capturedAt: nowTs - 45,
+                description: "Messages, Promo Bot, Discount",
+                title: "Promo Bot",
+                body: "Discount"
+            ),
+            runID: run
+        )
+        // 5. Rule-hidden unread alert
+        _ = try store.record(
+            Observation(
+                sourceID: "mac",
+                sourceEventID: "r1",
+                capturedAt: nowTs - 30,
+                description: "Slack, noisy-bot, Heartbeat",
+                title: "noisy-bot",
+                body: "Heartbeat"
+            ),
+            runID: run
+        )
+
+        let all = try store.inbox(InboxQuery(limit: 20))
+        let byTitle = Dictionary(uniqueKeysWithValues: all.map { ($0.title, $0) })
+        let sam = try XCTUnwrap(byTitle["Sam Lee"])
+        let promo = try XCTUnwrap(byTitle["Promo Bot"])
+
+        try store.setRead(sam.id, read: true)
+        try store.hideAlert(promo.id)
+        _ = try store.addHideRule(InboxRuleMatch(app: "Slack", field: .title, text: "noisy-bot"))
+
+        let before = try store.menuBarCounts(now: now)
+        XCTAssertEqual(before.unread, 2)
+
+        let transitioned = try store.markAllMenuBarUnreadRead()
+        XCTAssertEqual(transitioned.count, 2)
+
+        let afterSnapshot = try store.menuBarSnapshot(now: now, recentLimit: 8)
+        XCTAssertEqual(afterSnapshot.counts.unread, 0)
+        XCTAssertEqual(afterSnapshot.recentAlerts.count, 3)
+        XCTAssertTrue(afterSnapshot.recentAlerts.allSatisfy(\.isRead))
+
+        // Hidden alerts should remain unread
+        let hiddenEntries = try store.inbox(InboxQuery(scope: .hidden(app: nil), limit: 20))
+        XCTAssertEqual(hiddenEntries.count, 2)
+        XCTAssertTrue(hiddenEntries.allSatisfy { !$0.isRead })
+
+        // Calling again when unread count is 0 is a clean no-op
+        let secondPass = try store.markAllMenuBarUnreadRead()
+        XCTAssertTrue(secondPass.isEmpty)
+    }
 }

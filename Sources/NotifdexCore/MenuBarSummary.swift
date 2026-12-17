@@ -367,6 +367,14 @@ public extension CaptureStore {
         )
     }
 
+    @discardableResult
+    func markAllMenuBarUnreadRead() throws -> [Int64] {
+        try markAllRead(
+            matching: InboxQuery(scope: .inbox(app: nil, saved: false), readFilter: .unread),
+            excludeHidden: true
+        )
+    }
+
     private static func endOfDayTimestamp(for date: Date, calendar: Calendar) -> Double {
         let start = calendar.startOfDay(for: date)
         let nextDay = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)

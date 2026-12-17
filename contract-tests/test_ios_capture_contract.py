@@ -246,7 +246,7 @@ class IOSCaptureContractTests(unittest.TestCase):
     def test_ios_people_search_inbox_scroll_to_top_and_setup_button_layout_contract(self):
         people_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
         self.assertIn(".searchable(text: $viewModel.peopleSearchText", people_view)
-        self.assertIn("viewModel.filteredPeople", people_view)
+        self.assertIn("viewModel.peopleDirectorySections", people_view)
         self.assertIn("No Matching People", people_view)
 
         root_tab_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "RootTabView.swift").read_text(encoding="utf-8")

@@ -1717,6 +1717,56 @@ public extension CaptureStore {
         return grouped
     }
 
+    /// Returns frequent unlinked notification senders for People onboarding/empty states.
+    /// Strictly read-only: deduplicates banner revisions and excludes titles matching existing people or handles.
+    func frequentUnlinkedSenders(limit: Int = 8) throws -> [FrequentUnlinkedSender] {
+        guard limit > 0 else { return [] }
+        return try readRows("""
+            WITH unlinked AS (
+                SELECT
+                    o.id,
+                    o.source_id,
+                    o.source_event_id,
+                    o.captured_at,
+                    trim(o.title) AS clean_title,
+                    CASE
+                        WHEN trim(coalesce(o.app_label, '')) = 'Twitter' THEN 'X'
+                        WHEN trim(coalesce(o.app_label, '')) = '' THEN 'Unknown app'
+                        ELSE trim(o.app_label)
+                    END AS normalized_app
+                FROM observations o
+                WHERE trim(o.title) != ''
+                  AND NOT EXISTS (
+                      SELECT 1 FROM person_observations po WHERE po.observation_id = o.id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM people p WHERE lower(trim(p.display_name)) = lower(trim(o.title))
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM identities i WHERE lower(trim(i.identifier)) = lower(trim(o.title))
+                  )
+            )
+            SELECT
+                min(clean_title) AS display_title,
+                normalized_app,
+                count(DISTINCT source_id || char(31) || source_event_id) AS alert_count,
+                max(captured_at) AS last_captured_at,
+                max(id) AS sample_observation_id
+            FROM unlinked
+            GROUP BY normalized_app, lower(clean_title)
+            ORDER BY alert_count DESC, last_captured_at DESC, display_title COLLATE NOCASE ASC
+            LIMIT \(limit)
+            """) { row in
+            FrequentUnlinkedSender(
+                title: columnString(row, 0),
+                app: columnString(row, 1),
+                alertCount: Int(sqlite3_column_int64(row, 2)),
+                lastCapturedAt: sqlite3_column_double(row, 3),
+                sampleObservationID: sqlite3_column_int64(row, 4)
+            )
+        }
+    }
+
     func createPerson(
         name: String,
         linking observation: Int64? = nil,

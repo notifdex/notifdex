@@ -19,8 +19,7 @@ extension WorkflowView {
                 if let card = model.visiblePeople.first(where: { $0.id == model.person }) {
                     personCard(id: card.id, name: card.name, showRecentActivity: false)
                 } else {
-                    Text("Choose a person or create a card.").foregroundStyle(.secondary)
-                    newPerson(linking: nil)
+                    peopleEmptyDetailState
                 }
             } else {
                 Text("Select an alert to see details.").foregroundStyle(.secondary)

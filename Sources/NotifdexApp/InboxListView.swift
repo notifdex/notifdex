@@ -12,6 +12,8 @@ extension WorkflowView {
             }
             if model.mode == .people && model.peopleDisplayMode == .map {
                 PeopleMapView(model: model, tokens: themeTokens, ready: ready)
+            } else if model.mode == .people {
+                peopleDirectoryPane
             } else {
                 triageActionStrip
                 entryList
@@ -107,6 +109,20 @@ extension WorkflowView {
                 }
                 .help("Create a workspace")
                 .disabled(!ready || model.busy)
+                if model.peopleDisplayMode == .list {
+                    Menu {
+                        Picker("Sort contacts", selection: $model.peopleDirectoryOrder) {
+                            ForEach(PeopleDirectoryOrder.allCases) { order in
+                                Label(order.title, systemImage: order.symbol).tag(order)
+                            }
+                        }
+                    } label: {
+                        Label(model.peopleDirectoryOrder.title, systemImage: model.peopleDirectoryOrder.symbol)
+                            .font(.caption.weight(.medium))
+                    }
+                    .fixedSize()
+                    .help("Sort and group contacts")
+                }
                 Button {
                     model.openPeopleSwitcherPopover()
                 } label: {

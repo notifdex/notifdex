@@ -29,7 +29,7 @@ struct PeopleView: View {
             }
             .navigationTitle("People")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $viewModel.peopleSearchText, prompt: "Search people")
+            .searchable(text: $viewModel.peopleSearchText, prompt: "Search people, handles, tags")
             .navigationDestination(for: String.self) { personID in
                 personDestination(for: personID)
             }
@@ -45,7 +45,20 @@ struct PeopleView: View {
                     .frame(maxWidth: 180)
                 }
 
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if viewModel.peopleDisplayMode == .list {
+                        Menu {
+                            Picker("Sort Contacts", selection: $viewModel.peopleDirectoryOrder) {
+                                ForEach(PeopleDirectoryOrder.allCases) { order in
+                                    Label(order.title, systemImage: order.symbol).tag(order)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
+                        .accessibilityLabel("Sort Contacts")
+                    }
+
                     Menu {
                         Button {
                             showingNewPersonSheet = true
@@ -137,29 +150,18 @@ struct PeopleView: View {
     }
 
     private var peopleListView: some View {
-        List {
-            workspaceFilterBar
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+        let sections = viewModel.peopleDirectorySections
+        return List {
+            if !viewModel.people.isEmpty {
+                workspaceFilterBar
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
 
             if viewModel.people.isEmpty {
-                ContentUnavailableView {
-                    Label("No People Yet", systemImage: "person.2")
-                } description: {
-                    Text("Link alerts across X, Gmail, WeChat, and Messages to a person to keep their timeline and notes together.")
-                } actions: {
-                    Button("New Person") {
-                        showingNewPersonSheet = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 36)
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            } else if viewModel.filteredPeople.isEmpty {
+                peopleEmptyOnboardingSection
+            } else if sections.isEmpty {
                 filteredEmptyState
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
@@ -167,35 +169,63 @@ struct PeopleView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             } else {
-                ForEach(viewModel.filteredPeople) { person in
-                    NavigationLink(value: person.id) {
-                        personRow(person)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            personPendingDelete = person
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.entries) { entry in
+                            NavigationLink(value: entry.person.id) {
+                                personRow(entry)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    personPendingDelete = entry.person
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                                Button {
+                                    renameDraft = entry.person.name
+                                    personPendingRename = entry.person
+                                } label: {
+                                    Label("Rename", systemImage: "pencil")
+                                }
+                                .tint(NotifdexTheme.prussian)
+                            }
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    viewModel.togglePinPerson(entry.person.id)
+                                } label: {
+                                    Label(entry.pinned ? "Unpin" : "Pin", systemImage: entry.pinned ? "pin.slash" : "pin")
+                                }
+                                .tint(NotifdexTheme.sienna)
+                            }
+                            .contextMenu {
+                                Button {
+                                    viewModel.togglePinPerson(entry.person.id)
+                                } label: {
+                                    Label(entry.pinned ? "Unpin Contact" : "Pin Contact", systemImage: entry.pinned ? "pin.slash" : "pin")
+                                }
+                                Button {
+                                    renameDraft = entry.person.name
+                                    personPendingRename = entry.person
+                                } label: {
+                                    Label("Rename \(entry.person.name)…", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    personPendingDelete = entry.person
+                                } label: {
+                                    Label("Delete \(entry.person.name)…", systemImage: "trash")
+                                }
+                            }
                         }
-                        Button {
-                            renameDraft = person.name
-                            personPendingRename = person
-                        } label: {
-                            Label("Rename", systemImage: "pencil")
-                        }
-                        .tint(NotifdexTheme.prussian)
-                    }
-                    .contextMenu {
-                        Button {
-                            renameDraft = person.name
-                            personPendingRename = person
-                        } label: {
-                            Label("Rename \(person.name)…", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            personPendingDelete = person
-                        } label: {
-                            Label("Delete \(person.name)…", systemImage: "trash")
+                    } header: {
+                        HStack(spacing: 5) {
+                            if section.isPinnedSection {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(NotifdexTheme.sienna)
+                            }
+                            Text(section.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -203,6 +233,87 @@ struct PeopleView: View {
         }
         .listStyle(.plain)
         .refreshable { viewModel.reload() }
+    }
+
+    @ViewBuilder
+    private var peopleEmptyOnboardingSection: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(NotifdexTheme.prussian.opacity(0.14))
+                    .frame(width: 60, height: 60)
+                Image(systemName: "person.2.crop.square.stack")
+                    .font(.system(size: 26))
+                    .foregroundStyle(NotifdexTheme.prussian)
+            }
+            Text("Your Contact Book")
+                .font(.title2.weight(.semibold))
+            Text("Keep people, handles, notes, and their notification history together in one local-first directory.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+            Button {
+                showingNewPersonSheet = true
+            } label: {
+                Label("New Person", systemImage: "person.badge.plus")
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+
+        if !viewModel.frequentUnlinkedSenders.isEmpty {
+            Section {
+                ForEach(viewModel.frequentUnlinkedSenders) { sender in
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(NotifdexTheme.prussian.opacity(0.14))
+                            .frame(width: 36, height: 36)
+                            .overlay(
+                                Text(ContactSuggestions.initials(for: sender.title))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NotifdexTheme.prussian)
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sender.title)
+                                .font(.body.weight(.medium))
+                                .lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text(sender.app)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.12)))
+                                    .foregroundStyle(NotifdexTheme.prussian)
+                                Text(sender.alertCount == 1 ? "1 alert" : "\(sender.alertCount) alerts")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Button {
+                            if let newID = viewModel.quickAddFrequentSender(sender) {
+                                navigationPath.append(newID)
+                            }
+                        } label: {
+                            Label("Add", systemImage: "plus")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: {
+                Text("Frequent people from your notifications")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var workspaceFilterBar: some View {
@@ -298,53 +409,74 @@ struct PeopleView: View {
         }
     }
 
-    private func personRow(_ person: PersonRecord) -> some View {
-        let wsIDs = viewModel.workspaceIDsByPerson[person.id] ?? []
-        let assignedWorkspaces = viewModel.workspaces.filter { wsIDs.contains($0.id) }
-        let node = viewModel.relationshipNode(for: person.id)
-
-        return HStack(spacing: 12) {
+    private func personRow(_ entry: PeopleDirectoryEntry) -> some View {
+        HStack(spacing: 12) {
             Circle()
-                .fill(NotifdexTheme.prussian.opacity(0.16))
-                .frame(width: 36, height: 36)
+                .fill(NotifdexTheme.prussian.opacity(entry.pinned ? 0.22 : 0.14))
+                .frame(width: 38, height: 38)
                 .overlay(
-                    Text(ContactSuggestions.initials(for: person.name))
+                    Text(entry.initials)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(NotifdexTheme.prussian)
                 )
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Text(person.name)
+                    Text(entry.person.name)
                         .font(.body.weight(.medium))
-                    if node?.pinned == true {
+                        .lineLimit(1)
+                    if entry.pinned {
                         Image(systemName: "pin.fill")
                             .font(.caption2)
                             .foregroundStyle(NotifdexTheme.sienna)
                     }
                 }
 
-                if !assignedWorkspaces.isEmpty || (node?.category.isEmpty == false) {
+                if !entry.workspaceNames.isEmpty || !entry.category.isEmpty {
                     HStack(spacing: 6) {
-                        if let category = node?.category, !category.isEmpty {
-                            Text(category)
+                        if !entry.category.isEmpty {
+                            Text(entry.category)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
-                        ForEach(assignedWorkspaces.prefix(3)) { workspace in
-                            Text(workspace.name)
+                        ForEach(entry.workspaceNames.prefix(2), id: \.self) { name in
+                            Text(name)
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.12)))
                                 .foregroundStyle(NotifdexTheme.prussian)
                         }
-                        if assignedWorkspaces.count > 3 {
-                            Text("+\(assignedWorkspaces.count - 3)")
+                        if entry.workspaceNames.count > 2 {
+                            Text("+\(entry.workspaceNames.count - 2)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                     }
+                } else if let primaryHandle = entry.primaryHandle {
+                    Text(primaryHandle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .trailing, spacing: 3) {
+                if let lastAt = entry.lastInteractionAt {
+                    Text(Date(timeIntervalSince1970: lastAt).formatted(.relative(presentation: .named)))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let topApp = entry.topApp {
+                    Text(topApp)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.secondary.opacity(0.12)))
                 }
             }
         }
@@ -370,6 +502,7 @@ struct PersonProfileView: View {
     @State private var customCategoryDraft = ""
     @State private var inspectedAlert: HybridInboxItem?
     @State private var confirmingDeletePerson = false
+    @State private var showingRelationshipSettings = false
 
     @State private var workspaces: [WorkspaceRecord] = []
     @State private var identities: [PersonIdentity] = []
@@ -394,11 +527,12 @@ struct PersonProfileView: View {
 
     var body: some View {
         List {
+            profileHeroSection
+            channelsSection
+            linkedAlertsSection
+            notesSection
             workspacesSection
             relationshipSection
-            channelsSection
-            notesSection
-            linkedAlertsSection
 
             Section {
                 Button(role: .destructive) {
@@ -533,76 +667,161 @@ struct PersonProfileView: View {
         }
     }
 
+    private var profileHeroSection: some View {
+        let profile = relationshipProfile ?? RelationshipProfile(personID: livePerson.id)
+        let node = relationshipNode
+
+        return Section {
+            VStack(spacing: 10) {
+                Circle()
+                    .fill(NotifdexTheme.prussian.opacity(0.16))
+                    .frame(width: 64, height: 64)
+                    .overlay(
+                        Text(ContactSuggestions.initials(for: livePerson.name))
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(NotifdexTheme.prussian)
+                    )
+
+                VStack(spacing: 4) {
+                    Text(livePerson.name)
+                        .font(.title2.weight(.semibold))
+                        .multilineTextAlignment(.center)
+
+                    HStack(spacing: 6) {
+                        if !profile.category.isEmpty {
+                            Text(profile.category)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.12)))
+                                .foregroundStyle(NotifdexTheme.prussian)
+                        }
+                        if let last = node?.lastInteractionAt {
+                            Text("Active \(Date(timeIntervalSince1970: last).formatted(.relative(presentation: .named)))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("No linked alerts yet")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        updateRelationship(pinned: !profile.pinned)
+                    } label: {
+                        Label(profile.pinned ? "Pinned" : "Pin", systemImage: profile.pinned ? "pin.fill" : "pin")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(profile.pinned ? NotifdexTheme.sienna : NotifdexTheme.prussian)
+
+                    Button {
+                        noteTitle = ""
+                        noteBody = ""
+                        showingAddNote = true
+                    } label: {
+                        Label("Add Note", systemImage: "square.and.pencil")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(NotifdexTheme.prussian)
+                }
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        }
+        .listRowBackground(Color.clear)
+    }
+
     private var relationshipSection: some View {
         let profile = relationshipProfile ?? RelationshipProfile(personID: livePerson.id)
         let node = relationshipNode
 
-        return Section("Relationship & Map") {
-            if let node {
-                LabeledContent("Activity (\(viewModel.mapActivityWindow.shortLabel))") {
-                    HStack(spacing: 6) {
-                        Text("\(node.interactionCount)")
-                            .font(.body.monospacedDigit().weight(.semibold))
-                        Label(node.trend.displayName, systemImage: node.trend.symbol)
-                            .font(.caption.weight(.medium))
+        return Section {
+            DisclosureGroup(isExpanded: $showingRelationshipSettings) {
+                if let node {
+                    LabeledContent("Activity (\(viewModel.mapActivityWindow.shortLabel))") {
+                        HStack(spacing: 6) {
+                            Text("\(node.interactionCount)")
+                                .font(.body.monospacedDigit().weight(.semibold))
+                            Label(node.trend.displayName, systemImage: node.trend.symbol)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Menu {
+                    ForEach(Self.categoryPresets, id: \.self) { preset in
+                        Button {
+                            updateRelationship(category: preset)
+                        } label: {
+                            if profile.category.caseInsensitiveCompare(preset) == .orderedSame {
+                                Label(preset, systemImage: "checkmark")
+                            } else {
+                                Text(preset)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        customCategoryDraft = profile.category
+                        showingCustomCategoryAlert = true
+                    } label: {
+                        Label("Custom Category…", systemImage: "pencil")
+                    }
+                    if !profile.category.isEmpty {
+                        Button(role: .destructive) {
+                            updateRelationship(category: "")
+                        } label: {
+                            Label("Clear Category", systemImage: "xmark.circle")
+                        }
+                    }
+                } label: {
+                    LabeledContent("Category") {
+                        Text(profile.category.isEmpty ? "None" : profile.category)
+                            .foregroundStyle(profile.category.isEmpty ? .secondary : NotifdexTheme.prussian)
+                    }
+                }
+
+                Toggle("Pin on People Map", isOn: Binding(
+                    get: { profile.pinned },
+                    set: { updateRelationship(pinned: $0) }
+                ))
+
+                Picker("Map Ring", selection: Binding<RelationshipRing?>(
+                    get: { profile.manualRing },
+                    set: { updateRelationship(manualRing: .some($0)) }
+                )) {
+                    Text(node.map { "Automatic (\($0.computedRing.shortLabel))" } ?? "Automatic")
+                        .tag(Optional<RelationshipRing>.none)
+                    ForEach(RelationshipRing.allCases) { ring in
+                        Text(ring.displayName).tag(Optional(ring))
+                    }
+                }
+
+                Toggle("Exclude from People Map", isOn: Binding(
+                    get: { profile.excludedFromNetwork },
+                    set: { updateRelationship(excludedFromNetwork: $0) }
+                ))
+            } label: {
+                HStack {
+                    Text("Relationship Map & Category")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    if let node {
+                        Text("\(node.interactionCount) in \(viewModel.mapActivityWindow.shortLabel)")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
-
-            Menu {
-                ForEach(Self.categoryPresets, id: \.self) { preset in
-                    Button {
-                        updateRelationship(category: preset)
-                    } label: {
-                        if profile.category.caseInsensitiveCompare(preset) == .orderedSame {
-                            Label(preset, systemImage: "checkmark")
-                        } else {
-                            Text(preset)
-                        }
-                    }
-                }
-                Divider()
-                Button {
-                    customCategoryDraft = profile.category
-                    showingCustomCategoryAlert = true
-                } label: {
-                    Label("Custom Category…", systemImage: "pencil")
-                }
-                if !profile.category.isEmpty {
-                    Button(role: .destructive) {
-                        updateRelationship(category: "")
-                    } label: {
-                        Label("Clear Category", systemImage: "xmark.circle")
-                    }
-                }
-            } label: {
-                LabeledContent("Category") {
-                    Text(profile.category.isEmpty ? "None" : profile.category)
-                        .foregroundStyle(profile.category.isEmpty ? .secondary : NotifdexTheme.prussian)
-                }
-            }
-
-            Toggle("Pin on People Map", isOn: Binding(
-                get: { profile.pinned },
-                set: { updateRelationship(pinned: $0) }
-            ))
-
-            Picker("Map Ring", selection: Binding<RelationshipRing?>(
-                get: { profile.manualRing },
-                set: { updateRelationship(manualRing: .some($0)) }
-            )) {
-                Text(node.map { "Automatic (\($0.computedRing.shortLabel))" } ?? "Automatic")
-                    .tag(Optional<RelationshipRing>.none)
-                ForEach(RelationshipRing.allCases) { ring in
-                    Text(ring.displayName).tag(Optional(ring))
-                }
-            }
-
-            Toggle("Exclude from People Map", isOn: Binding(
-                get: { profile.excludedFromNetwork },
-                set: { updateRelationship(excludedFromNetwork: $0) }
-            ))
         }
     }
 

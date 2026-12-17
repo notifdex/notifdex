@@ -29,6 +29,7 @@ public struct AppReloadSnapshot: @unchecked Sendable {
     public let localPrunedBefore: Double?
     public let hybridItems: [HybridInboxItem]
     public let scopedUnreadCount: Int
+    public let frequentUnlinkedSenders: [FrequentUnlinkedSender]
 }
 
 /// Authoritative capture & workflow service shared by `CaptureNotificationIntent` and the SwiftUI app.
@@ -419,6 +420,7 @@ public final class CaptureService: @unchecked Sendable {
         let workspaces = try coreStore.workspaces()
         let identitiesByPerson = try coreStore.allIdentitiesByPerson()
         let relationshipSnapshot = try coreStore.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
+        let frequentUnlinkedSenders = try coreStore.frequentUnlinkedSenders(limit: 8)
 
         var wsMap: [String: Set<String>] = [:]
         for node in relationshipSnapshot.nodes {
@@ -501,7 +503,8 @@ public final class CaptureService: @unchecked Sendable {
             syncDevices: syncDevices,
             localPrunedBefore: localPrunedBefore,
             hybridItems: hybridItems,
-            scopedUnreadCount: scopedUnreadCount
+            scopedUnreadCount: scopedUnreadCount,
+            frequentUnlinkedSenders: frequentUnlinkedSenders
         )
     }
 
@@ -752,7 +755,8 @@ public final class CaptureService: @unchecked Sendable {
         workspace: String? = nil,
         workspaces: Set<String> = [],
         identity: (platform: String, identifier: String)? = nil,
-        rememberMatch: Bool = false
+        rememberMatch: Bool = false,
+        matchRule: (app: String, title: String, matchMode: PersonMatchMode)? = nil
     ) throws -> String {
         try ingestQueue.sync {
             let id = try coreStore.createPerson(
@@ -761,7 +765,8 @@ public final class CaptureService: @unchecked Sendable {
                 workspace: workspace,
                 workspaces: workspaces,
                 identity: identity,
-                rememberMatch: rememberMatch
+                rememberMatch: rememberMatch,
+                matchRule: matchRule
             )
             notifyChanged()
             return id

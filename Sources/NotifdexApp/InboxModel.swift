@@ -366,6 +366,12 @@ final class WorkflowModel: ObservableObject {
 
     // Relationship Network & People Map state (#117)
     @Published var peopleDisplayMode: PeopleDisplayMode = .list
+    @Published var peopleDirectoryOrder: PeopleDirectoryOrder {
+        didSet { peopleDirectoryOrder.save(to: defaults) }
+    }
+    @Published var peopleDirectorySearch = ""
+    @Published private(set) var frequentUnlinkedSenders: [FrequentUnlinkedSender] = []
+    @Published var showingRelationshipSettings = false
     @Published var relationshipWindow: RelationshipActivityWindow = .thirtyDays
     @Published var mapActivityFilter: PeopleMapActivityFilter = .all
     @Published var mapCategoryFilter: String?
@@ -392,6 +398,7 @@ final class WorkflowModel: ObservableObject {
         let todayPrefs = AlertListSortPreferences.loadToday(from: defaults)
         self.todayPresentation = InboxPresentation(order: todayPrefs.groupOrder)
         self.todayOrder = todayPrefs.sortOrder
+        self.peopleDirectoryOrder = PeopleDirectoryOrder.load(from: defaults)
     }
 
     private func persistInboxSortPreferences() {
@@ -678,6 +685,7 @@ final class WorkflowModel: ObservableObject {
             let workspaceOptions = shouldReloadMetadata ? try store.workspaces() : cachedWorkspaces
             let workspaceState = (options: workspaceOptions, people: scopedPeople, memberships: membership)
             let snapshot = isPeople ? try store.relationshipNetworkSnapshot(window: relationshipWindow) : nil
+            let frequentSenders = isPeople ? try store.frequentUnlinkedSenders(limit: 8) : []
             let countsUnread = mode != .hidden && (!isPeople || visiblePerson != nil)
             let unreadCount = countsUnread ? try store.countUnread(matching: query) : 0
             let inboxFilters = shouldReloadMetadata ? try store.inboxFilters() : cachedRules
@@ -688,7 +696,8 @@ final class WorkflowModel: ObservableObject {
                 badgesByID: badgesByID,
                 snapshot: snapshot,
                 unreadCount: unreadCount,
-                customHideRules: customHideRules
+                customHideRules: customHideRules,
+                frequentSenders: frequentSenders
             )
             return (entries, allPeople, card, identities, timeline, inboxFilters,
                     matches, notes, alert, assignment, workspaceState, contactExtras)
@@ -746,7 +755,16 @@ final class WorkflowModel: ObservableObject {
                         self.relationshipCategoryDraft = ""
                     }
                 }
+                if isPeople, self.frequentUnlinkedSenders != value.11.frequentSenders {
+                    self.frequentUnlinkedSenders = value.11.frequentSenders
+                }
                 if isPeople, person != nil, value.2 == nil { self.person = nil }
+                if isPeople, self.peopleDisplayMode == .list, self.person == nil,
+                   let firstEntry = self.peopleDirectorySections.first?.entries.first {
+                    self.person = firstEntry.person.id
+                    self.load(query: self.query)
+                    return
+                }
                 if isPeople, query.workspaceID != nil, selected != nil, value.8 == nil { self.selected = nil }
                 if keepsOpenDetail, selected != nil, value.8 == nil { self.selected = nil }
                 if (!keepsOpenDetail && !self.selectedIDs.isEmpty)
@@ -1745,7 +1763,86 @@ final class WorkflowModel: ObservableObject {
         workspaceID = nil
         person = id
         selected = nil
+        inspectorPane.isDismissed = false
         mode = .people
+    }
+
+    var peopleDirectorySections: [PeopleDirectorySection] {
+        let nodesByID = Dictionary(
+            uniqueKeysWithValues: (relationshipSnapshot?.nodes ?? []).map { ($0.personID, $0) }
+        )
+        let workspacesByID = Dictionary(
+            uniqueKeysWithValues: workspaces.map { ($0.id, $0) }
+        )
+        return PeopleDirectory.sections(
+            people: visiblePeople,
+            nodesByPersonID: nodesByID,
+            identitiesByPersonID: allIdentities,
+            workspacesByID: workspacesByID,
+            query: peopleDirectorySearch,
+            order: peopleDirectoryOrder
+        )
+    }
+
+    func selectPerson(_ id: String?) {
+        selected = nil
+        person = id
+        if id != nil {
+            inspectorPane.isDismissed = false
+        }
+    }
+
+    func togglePinPerson(_ id: String) {
+        let existing = relationshipSnapshot?.nodes.first(where: { $0.personID == id })
+        let nextPinned = !(existing?.pinned ?? false)
+        edit {
+            try $0.setRelationshipProfile(
+                for: id,
+                pinned: nextPinned,
+                manualRing: existing?.manualRing,
+                category: existing?.category ?? "",
+                excludedFromNetwork: existing?.excludedFromNetwork ?? false
+            )
+        }
+    }
+
+    func quickAddFrequentSender(_ sender: FrequentUnlinkedSender) {
+        let trimmedTitle = sender.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return }
+        let platform = ContactSuggestions.defaultPlatform(for: sender.app)
+        let identity: (platform: String, identifier: String)? =
+            ContactSuggestions.looksLikeIdentifier(trimmedTitle) ? (platform, trimmedTitle) : nil
+        let targetWorkspace = workspaceID
+        let query = self.query
+        busy = true
+        error = nil
+        worker.withStore({ store in
+            let personID = try store.createPerson(
+                name: trimmedTitle,
+                linking: sender.sampleObservationID,
+                workspace: targetWorkspace,
+                identity: identity,
+                rememberMatch: true,
+                matchRule: (app: platform, title: trimmedTitle, matchMode: .exact)
+            )
+            return personID
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let personID):
+                self.person = personID
+                self.selected = nil
+                self.inspectorPane.isDismissed = false
+                self.onLocalChange?()
+                self.load(query: self.query, reloadMetadata: true)
+            case .failure(let error):
+                self.error = String(describing: error)
+                if self.query != query {
+                    self.load(query: self.query)
+                }
+            }
+        })
     }
 
     func addIdentity(to person: String, collapseAfter: Bool = false, createMatchRule: Bool = false) {

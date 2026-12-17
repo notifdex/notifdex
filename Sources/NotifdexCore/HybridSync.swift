@@ -889,6 +889,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
     public var personalNotes: [SyncedPersonalNoteRecord]
     public var tombstones: [SyncTombstoneRecord]
     public var hideRules: [SyncedHideRuleRecord]
+    public var customHideRules: [CustomHideRule]
     public var hiddenAlerts: [SyncedHiddenAlertRecord]
     public var identities: [SyncedIdentityRecord]
     public var personMatchRules: [SyncedPersonMatchRuleRecord]
@@ -910,6 +911,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         personalNotes: [SyncedPersonalNoteRecord] = [],
         tombstones: [SyncTombstoneRecord] = [],
         hideRules: [SyncedHideRuleRecord] = [],
+        customHideRules: [CustomHideRule] = [],
         hiddenAlerts: [SyncedHiddenAlertRecord] = [],
         identities: [SyncedIdentityRecord] = [],
         personMatchRules: [SyncedPersonMatchRuleRecord] = [],
@@ -930,6 +932,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         self.personalNotes = personalNotes
         self.tombstones = tombstones
         self.hideRules = hideRules
+        self.customHideRules = customHideRules
         self.hiddenAlerts = hiddenAlerts
         self.identities = identities
         self.personMatchRules = personMatchRules
@@ -953,6 +956,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         personalNotes = try c.decodeIfPresent([SyncedPersonalNoteRecord].self, forKey: .personalNotes) ?? []
         tombstones = try c.decodeIfPresent([SyncTombstoneRecord].self, forKey: .tombstones) ?? []
         hideRules = try c.decodeIfPresent([SyncedHideRuleRecord].self, forKey: .hideRules) ?? []
+        customHideRules = try c.decodeIfPresent([CustomHideRule].self, forKey: .customHideRules) ?? []
         hiddenAlerts = try c.decodeIfPresent([SyncedHiddenAlertRecord].self, forKey: .hiddenAlerts) ?? []
         identities = try c.decodeIfPresent([SyncedIdentityRecord].self, forKey: .identities) ?? []
         personMatchRules = try c.decodeIfPresent([SyncedPersonMatchRuleRecord].self, forKey: .personMatchRules) ?? []
@@ -1149,7 +1153,7 @@ public struct HybridSyncCoordinator {
             try store.saveLastPushedDigest(digest)
             pushedObs = outgoing.observations.count
             pushedWF = outgoing.workflows.count
-            pushedRules = outgoing.hideRules.count
+            pushedRules = outgoing.hideRules.count + outgoing.customHideRules.count
         } else {
             pushedObs = 0
             pushedWF = 0

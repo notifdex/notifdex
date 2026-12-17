@@ -47,3 +47,16 @@ class NotificationHideRuleContractTests(unittest.TestCase):
         # Existing app-level hide rules remain manageable and removable in Hidden.
         self.assertIn('Button("Remove \\(alert.app) app hide rule")', source)
         self.assertIn('match.field == .app', source)
+
+    def test_custom_hide_rules_share_rule_matcher_and_wire_macos_and_ios_ui(self):
+        agent_filter = (SCHEMAS / "AgentEgressFilter.swift").read_text(encoding="utf-8")
+        self.assertIn("NotificationRuleMatcher.matchesBlockedWord", agent_filter)
+        self.assertIn("policy:hide_rule_custom", agent_filter)
+
+        mac_sheet = (ROOT / "Sources" / "NotifdexApp" / "CustomHideRulesSheet.swift").read_text(encoding="utf-8")
+        self.assertIn("HideRulesManagerSheet", mac_sheet)
+        self.assertIn("CustomHideRuleEditorSheet", mac_sheet)
+
+        ios_inbox = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
+        self.assertIn("CustomHideRuleEditorSheetiOS", ios_inbox)
+        self.assertIn("viewModel.customHideRules", ios_inbox)

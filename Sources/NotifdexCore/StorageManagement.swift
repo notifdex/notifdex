@@ -613,6 +613,7 @@ public extension CaptureStore {
         let notesCount = try scalar("SELECT (SELECT count(*) FROM personal_notes) + (SELECT count(*) FROM person_notes)")
         let workspacesCount = try scalar("SELECT count(*) FROM workspaces")
         let rulesCount = try scalar("SELECT count(*) FROM inbox_filters")
+            + (hasCustomHideRulesTable ? (try scalar("SELECT count(*) FROM custom_hide_rules")) : 0)
 
         // Estimate disk savings from removable logical bytes (scaled for SQLite B-tree/index overhead)
         // plus existing reclaimable freelist + WAL overhead, bounded by actual primary DB footprint.
@@ -725,6 +726,7 @@ public extension CaptureStore {
     func selectiveCleanupCounts() throws -> SelectiveCleanupCounts {
         let sampleCount = try sampleObservationCount()
         let hideRulesCount = try scalar("SELECT count(*) FROM inbox_filters")
+            + (hasCustomHideRulesTable ? (try scalar("SELECT count(*) FROM custom_hide_rules")) : 0)
         let peopleCount = try scalar("SELECT count(*) FROM people")
         let personalNotesCount = try scalar("SELECT count(*) FROM personal_notes")
         let personNotesCount = try scalar("SELECT count(*) FROM person_notes")

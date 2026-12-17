@@ -430,12 +430,14 @@ public extension CaptureStore {
         // exclude hidden / hide-rule-matched observations, then collapse cross-device twins
         // (different source_id, same canonical logical key within 300s) so dual Mac + iPhone
         // captures are counted once.
+        refreshCustomHideRulesCacheIfNeeded()
         let appExpr = Self.appCategory
         let hiddenClause = """
             (EXISTS (SELECT 1 FROM hidden_observations h WHERE h.observation_id = o.id)
              OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'title' AND f.value = o.title)
              OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'body' AND f.value = o.body)
-             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'app'))
+             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'app')
+             OR notifdex_custom_hide_match(\(appExpr), o.title, o.subtitle, o.body) = 1)
             """
         struct DeduplicatedEvent {
             let personID: String

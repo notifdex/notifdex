@@ -95,6 +95,100 @@ struct HideRulePreview: Identifiable {
     }
 }
 
+@MainActor
+final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
+    let id: String
+    let isEditing: Bool
+    @Published var allApps: Bool
+    @Published var selectedApps: [String]
+    @Published var customAppInput: String = ""
+    @Published var field: CustomHideRuleField
+    @Published var matchMode: CustomHideRuleMatchMode
+    @Published var pattern: String
+    @Published var enabled: Bool
+    @Published var previewCount: Int?
+    @Published var validationError: String?
+    let availableApps: [String]
+
+    init(rule: CustomHideRule? = nil, availableApps: [String] = []) {
+        if let rule {
+            self.id = rule.id
+            self.isEditing = true
+            self.allApps = rule.apps.isEmpty
+            self.selectedApps = rule.apps
+            self.field = rule.field
+            self.matchMode = rule.matchMode
+            self.pattern = rule.pattern
+            self.enabled = rule.enabled
+        } else {
+            self.id = UUID().uuidString.lowercased()
+            self.isEditing = false
+            self.allApps = true
+            self.selectedApps = []
+            self.field = .any
+            self.matchMode = .allWords
+            self.pattern = ""
+            self.enabled = true
+        }
+        var mergedApps = Set(availableApps)
+        mergedApps.formUnion(rule?.apps ?? [])
+        self.availableApps = CustomHideRule.normalizeApps(Array(mergedApps))
+    }
+
+    init(prefilledFrom entry: InboxEntry, availableApps: [String] = []) {
+        self.id = UUID().uuidString.lowercased()
+        self.isEditing = false
+        let validApp = entry.app != "Unknown app" && !entry.app.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        self.allApps = !validApp
+        self.selectedApps = validApp ? [entry.app] : []
+        let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBody = entry.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty {
+            self.field = .title
+            self.pattern = trimmedTitle
+        } else if !trimmedBody.isEmpty {
+            self.field = .body
+            self.pattern = trimmedBody
+        } else {
+            self.field = .any
+            self.pattern = ""
+        }
+        self.matchMode = .allWords
+        self.enabled = true
+        var mergedApps = Set(availableApps)
+        if validApp { mergedApps.insert(entry.app) }
+        self.availableApps = CustomHideRule.normalizeApps(Array(mergedApps))
+    }
+
+    func toggleApp(_ app: String) {
+        if selectedApps.contains(app) {
+            selectedApps.removeAll { $0 == app }
+        } else {
+            selectedApps = CustomHideRule.normalizeApps(selectedApps + [app])
+            allApps = false
+        }
+    }
+
+    func addCustomApp() {
+        let trimmed = customAppInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "Unknown app" else { return }
+        selectedApps = CustomHideRule.normalizeApps(selectedApps + [trimmed])
+        allApps = false
+        customAppInput = ""
+    }
+
+    func buildRule() -> CustomHideRule {
+        CustomHideRule(
+            id: id,
+            apps: allApps ? [] : selectedApps,
+            field: field,
+            matchMode: matchMode,
+            pattern: field == .app ? "" : pattern.trimmingCharacters(in: .whitespacesAndNewlines),
+            enabled: enabled
+        )
+    }
+}
+
 enum InboxHide: Equatable {
     case alert(Int64)
     case alerts([Int64])
@@ -178,6 +272,9 @@ final class WorkflowModel: ObservableObject {
     @Published var due = Date()
     @Published var matchPreview: PersonMatchPreview?
     @Published var hideRulePreview: HideRulePreview?
+    @Published var showingHideRulesSheet = false
+    @Published var hideRulesSearch = ""
+    @Published var customRuleEditor: CustomHideRuleEditorModel?
     @Published var noteDraft: NoteDraft?
     @Published var noteTitle = ""
     @Published var noteBody = ""
@@ -201,6 +298,7 @@ final class WorkflowModel: ObservableObject {
     @Published private(set) var entries: [InboxEntry] = []
     @Published private(set) var provenanceBadgesByID: [Int64: [String]] = [:]
     @Published private(set) var rules: [InboxFilter] = []
+    @Published private(set) var customRules: [CustomHideRule] = []
     @Published private(set) var lastHide: InboxHide?
     @Published private(set) var lastBulkRead: InboxBulkReadUndo?
     @Published private(set) var scopedUnreadCount = 0
@@ -500,6 +598,7 @@ final class WorkflowModel: ObservableObject {
         let cachedAllIdentities = self.allIdentities
         let cachedWorkspaces = self.workspaces
         let cachedRules = self.rules
+        let cachedCustomRules = self.customRules
         worker.withStore({ store in
             let collapsed = try store.collapsedInbox(query)
             let entries = collapsed.map(\.primary)
@@ -532,12 +631,14 @@ final class WorkflowModel: ObservableObject {
             let countsUnread = mode != .hidden && (!isPeople || visiblePerson != nil)
             let unreadCount = countsUnread ? try store.countUnread(matching: query) : 0
             let inboxFilters = shouldReloadMetadata ? try store.inboxFilters() : cachedRules
+            let customHideRules = shouldReloadMetadata ? try store.customHideRules() : cachedCustomRules
             let contactExtras = (
                 allIdentities: allIdentities,
                 inlineMatch: inlineMatch,
                 badgesByID: badgesByID,
                 snapshot: snapshot,
-                unreadCount: unreadCount
+                unreadCount: unreadCount,
+                customHideRules: customHideRules
             )
             return (entries, allPeople, card, identities, timeline, inboxFilters,
                     matches, notes, alert, assignment, workspaceState, contactExtras)
@@ -556,6 +657,7 @@ final class WorkflowModel: ObservableObject {
                 if self.identities != value.3 { self.identities = value.3 }
                 if self.timeline != value.4 { self.timeline = value.4 }
                 if self.rules != value.5 { self.rules = value.5 }
+                if self.customRules != value.11.customHideRules { self.customRules = value.11.customHideRules }
                 if self.matchRules != value.6 { self.matchRules = value.6 }
                 if !self.notes.isEmpty || !value.7.isEmpty { self.notes = value.7 }
                 if self.loadedAlert != value.8 { self.loadedAlert = value.8 }
@@ -1133,6 +1235,71 @@ final class WorkflowModel: ObservableObject {
             self?.lastHide = added.count == 1 ? .rule(added[0]) : .rules(added)
             self?.clearSelection()
         }
+    }
+
+    func openHideRulesManager() {
+        hideRulesSearch = ""
+        showingHideRulesSheet = true
+    }
+
+    func openNewCustomHideRule(prefilledFrom entry: InboxEntry? = nil, knownApps: [String] = []) {
+        let editor = entry.map { CustomHideRuleEditorModel(prefilledFrom: $0, availableApps: knownApps) }
+            ?? CustomHideRuleEditorModel(rule: nil, availableApps: knownApps)
+        customRuleEditor = editor
+        refreshCustomRulePreview(for: editor)
+    }
+
+    func openEditCustomHideRule(_ rule: CustomHideRule, knownApps: [String] = []) {
+        let editor = CustomHideRuleEditorModel(rule: rule, availableApps: knownApps)
+        customRuleEditor = editor
+        refreshCustomRulePreview(for: editor)
+    }
+
+    func refreshCustomRulePreview(for editor: CustomHideRuleEditorModel) {
+        let draft = editor.buildRule()
+        do {
+            try NotificationRuleMatcher.validate(draft)
+            editor.validationError = nil
+        } catch {
+            editor.validationError = error.localizedDescription
+            editor.previewCount = nil
+            return
+        }
+        worker.withStore({ try $0.previewCustomHideRule(draft) }) { [weak editor] result in
+            guard let editor, editor.buildRule() == draft else { return }
+            switch result {
+            case .success(let count):
+                editor.previewCount = count
+                editor.validationError = nil
+            case .failure(let err):
+                editor.previewCount = nil
+                editor.validationError = err.localizedDescription
+            }
+        }
+    }
+
+    func saveCustomHideRule(from editor: CustomHideRuleEditorModel) {
+        let draft = editor.buildRule()
+        do {
+            try NotificationRuleMatcher.validate(draft)
+            editor.validationError = nil
+        } catch {
+            editor.validationError = error.localizedDescription
+            return
+        }
+        edit({ store in
+            try store.saveCustomHideRule(draft)
+        }) { [weak self] in
+            self?.customRuleEditor = nil
+        }
+    }
+
+    func setCustomHideRuleEnabled(_ rule: CustomHideRule, enabled: Bool) {
+        edit { try $0.setCustomHideRuleEnabled(id: rule.id, enabled: enabled) }
+    }
+
+    func removeCustomHideRule(_ rule: CustomHideRule) {
+        edit { try $0.removeCustomHideRule(id: rule.id) }
     }
 
     func reviewMatch(for alert: InboxEntry) {

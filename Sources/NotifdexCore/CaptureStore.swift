@@ -85,6 +85,9 @@ public final class CaptureStore {
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     public let isReadOnly: Bool
     internal var hasMatchModeColumn: Bool = false
+    internal var hasCustomHideRulesTable: Bool = false
+    private let customHideRuleCache = CustomHideRuleCache()
+    private var lastCustomRulesDataVersion: Int = -1
 
     /// Opens an existing Notifdex database strictly read-only for external headless readers
     /// (e.g., CLI or MCP servers). Never creates files, modifies journal mode, or runs migrations.
@@ -110,13 +113,16 @@ public final class CaptureStore {
             try execute("PRAGMA query_only = ON")
             try execute("PRAGMA foreign_keys = ON")
             let version = try scalar("PRAGMA user_version")
-            guard (12...15).contains(version) else {
+            guard (12...16).contains(version) else {
                 throw StoreError(
                     description: "Unsupported or uninitialized read-only database version \(version)",
                     operation: "open_readonly_database"
                 )
             }
             self.hasMatchModeColumn = try tableHasColumn("person_match_rules", column: "match_mode")
+            self.hasCustomHideRulesTable = try tableExists("custom_hide_rules")
+            registerCustomHideRuleFunction()
+            try reloadCustomHideRulesCache()
         } catch {
             sqlite3_close(database)
             database = nil
@@ -161,14 +167,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...15).contains(version) else {
+            guard (0...16).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 15 {
+            if version < 16 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...15).contains(current) else {
+                    guard (0...16).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -215,12 +221,18 @@ public final class CaptureStore {
                     }
                     if current < 15 {
                         try migrateToV15InTransaction()
-                        try execute("PRAGMA user_version = 15")
+                    }
+                    if current < 16 {
+                        try migrateToV16InTransaction()
+                        try execute("PRAGMA user_version = 16")
                     }
                 }
             }
             try ensureWatchPlatformAllowedInSyncDevices()
             self.hasMatchModeColumn = true
+            self.hasCustomHideRulesTable = true
+            registerCustomHideRuleFunction()
+            try reloadCustomHideRulesCache()
         } catch {
             sqlite3_close(database)
             database = nil
@@ -239,6 +251,50 @@ public final class CaptureStore {
     private func tableHasColumn(_ table: String, column: String) throws -> Bool {
         let rows = try readRows("PRAGMA table_info(\(table))") { columnString($0, 1) }
         return rows.contains(column)
+    }
+
+    internal func tableExists(_ table: String) throws -> Bool {
+        (try scalar(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            strings: [table]
+        )) > 0
+    }
+
+    private func registerCustomHideRuleFunction() {
+        guard let database else { return }
+        let userData = Unmanaged.passRetained(customHideRuleCache).toOpaque()
+        sqlite3_create_function_v2(
+            database,
+            "notifdex_custom_hide_match",
+            4,
+            SQLITE_UTF8,
+            userData,
+            sqliteCustomHideRuleMatch,
+            nil,
+            nil,
+            sqliteCustomHideRuleCacheDestroy
+        )
+    }
+
+    internal func reloadCustomHideRulesCache() throws {
+        guard hasCustomHideRulesTable else {
+            customHideRuleCache.update([])
+            return
+        }
+        let rules = try readCustomHideRulesRows(enabledOnly: true)
+        customHideRuleCache.update(rules.map(CompiledCustomHideRule.init))
+        if let dv = try? scalar("PRAGMA data_version") {
+            lastCustomRulesDataVersion = dv
+        }
+    }
+
+    internal func refreshCustomHideRulesCacheIfNeeded() {
+        guard hasCustomHideRulesTable else { return }
+        if isReadOnly {
+            if let dv = try? scalar("PRAGMA data_version"), dv != lastCustomRulesDataVersion {
+                try? reloadCustomHideRulesCache()
+            }
+        }
     }
 
     /// Upgrades pre-watchOS `sync_devices` tables whose CHECK constraint omitted `'watch'`.
@@ -310,6 +366,20 @@ public final class CaptureStore {
             DROP TABLE person_match_rules;
             ALTER TABLE person_match_rules_v15 RENAME TO person_match_rules;
             CREATE INDEX person_match_rules_by_person ON person_match_rules(person_id);
+            """)
+    }
+
+    private func migrateToV16InTransaction() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS custom_hide_rules (
+                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) > 0),
+                apps_json TEXT NOT NULL DEFAULT '[]',
+                field TEXT NOT NULL CHECK (field IN ('any', 'title_and_body', 'title', 'body', 'subtitle', 'app')),
+                match_mode TEXT NOT NULL CHECK (match_mode IN ('all_words', 'any_word', 'exact_phrase', 'regex')),
+                pattern TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                updated_at REAL NOT NULL DEFAULT 0
+            );
             """)
     }
 
@@ -921,6 +991,7 @@ public extension CaptureStore {
         let titleHidden: String
         let bodyHidden: String
         let appHidden: String
+        let customRuleHidden: String
         let read: String
         let flagged: String
         let fromClause: String
@@ -934,6 +1005,7 @@ public extension CaptureStore {
         selectedID: Int64?,
         forceExcludeHidden: Bool
     ) -> InboxQuerySQLParts {
+        refreshCustomHideRulesCacheIfNeeded()
         var filters: [String] = []
         var arguments: [String?] = []
         let app = Self.appCategory
@@ -959,7 +1031,8 @@ public extension CaptureStore {
         let titleHidden = hasHideRule(for: .title)
         let bodyHidden = hasHideRule(for: .body)
         let appHidden = hasHideRule(for: .app)
-        let hidden = "(\(individuallyHidden) OR \(titleHidden) OR \(bodyHidden) OR \(appHidden))"
+        let customRuleHidden = "notifdex_custom_hide_match(\(app), o.title, o.subtitle, o.body) = 1"
+        let hidden = "(\(individuallyHidden) OR \(titleHidden) OR \(bodyHidden) OR \(appHidden) OR \(customRuleHidden))"
         let read = "EXISTS (SELECT 1 FROM read_observations r WHERE r.observation_id = o.id)"
         let flagged = "EXISTS (SELECT 1 FROM flagged_observations f WHERE f.observation_id = o.id)"
         switch query.scope {
@@ -1072,6 +1145,7 @@ public extension CaptureStore {
             titleHidden: titleHidden,
             bodyHidden: bodyHidden,
             appHidden: appHidden,
+            customRuleHidden: customRuleHidden,
             read: read,
             flagged: flagged,
             fromClause: fromClause,
@@ -1094,7 +1168,7 @@ public extension CaptureStore {
             SELECT o.id, \(parts.app), o.title, o.subtitle, o.body, o.captured_at,
                    w.saved, w.due_at, w.done, p.id, p.display_name,
                    \(parts.subject), \(parts.individuallyHidden), \(parts.titleHidden), \(parts.bodyHidden),
-                   \(parts.read), m.id, \(parts.flagged), \(parts.appHidden)
+                   \(parts.read), m.id, \(parts.flagged), \(parts.appHidden), \(parts.customRuleHidden)
             \(parts.fromClause)
             \(parts.whereClause) ORDER BY \(parts.order)\(limitClause)
             """, strings: parts.arguments, numbers: numbers) { row in
@@ -1110,6 +1184,7 @@ public extension CaptureStore {
                            titleFiltered: sqlite3_column_int(row, 13) != 0,
                            bodyFiltered: sqlite3_column_int(row, 14) != 0,
                            appFiltered: sqlite3_column_int(row, 18) != 0,
+                           customRuleFiltered: sqlite3_column_int(row, 19) != 0,
                            isRead: sqlite3_column_int(row, 15) != 0,
                            isFlagged: sqlite3_column_int(row, 17) != 0,
                            personRuleID: sqlite3_column_type(row, 16) == SQLITE_NULL ? nil : columnString(row, 16))
@@ -1413,6 +1488,150 @@ public extension CaptureStore {
               !match.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw StoreError(description: "Choose an alert with a known app and nonempty text.")
         }
+    }
+
+    // MARK: - Custom Hide Rules (Issue #355)
+
+    func customHideRules() throws -> [CustomHideRule] {
+        guard hasCustomHideRulesTable else { return [] }
+        return try readCustomHideRulesRows(enabledOnly: false)
+    }
+
+    internal func readCustomHideRulesRows(enabledOnly: Bool) throws -> [CustomHideRule] {
+        guard hasCustomHideRulesTable else { return [] }
+        let whereClause = enabledOnly ? "WHERE enabled = 1" : ""
+        return try readRows("""
+            SELECT id, apps_json, field, match_mode, pattern, enabled, updated_at
+            FROM custom_hide_rules
+            \(whereClause)
+            ORDER BY updated_at DESC, id ASC
+            """) { row -> CustomHideRule? in
+            let id = columnString(row, 0)
+            let appsJSON = columnString(row, 1)
+            let apps = Self.decodeCustomRuleApps(appsJSON)
+            guard let field = CustomHideRuleField(rawValue: columnString(row, 2)),
+                  let matchMode = CustomHideRuleMatchMode(rawValue: columnString(row, 3)) else {
+                return nil
+            }
+            return CustomHideRule(
+                id: id,
+                apps: apps,
+                field: field,
+                matchMode: matchMode,
+                pattern: columnString(row, 4),
+                enabled: sqlite3_column_int(row, 5) != 0,
+                updatedAt: sqlite3_column_double(row, 6)
+            )
+        }.compactMap { $0 }
+    }
+
+    func previewCustomHideRule(_ rule: CustomHideRule) throws -> Int {
+        try NotificationRuleMatcher.validate(rule)
+        let compiled = CompiledCustomHideRule(rule)
+        let rows = try readRows("""
+            SELECT \(Self.appCategory), o.title, o.subtitle, o.body
+            FROM observations o
+            """) { row in
+            (
+                app: columnString(row, 0),
+                title: columnString(row, 1),
+                subtitle: columnString(row, 2),
+                body: columnString(row, 3)
+            )
+        }
+        var count = 0
+        for row in rows {
+            if compiled.matches(app: row.app, title: row.title, subtitle: row.subtitle, body: row.body) {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    func saveCustomHideRule(_ rule: CustomHideRule, at time: Double = Date().timeIntervalSince1970) throws {
+        try NotificationRuleMatcher.validate(rule)
+        let normalized = CustomHideRule(
+            id: rule.id,
+            apps: rule.apps,
+            field: rule.field,
+            matchMode: rule.matchMode,
+            pattern: rule.field == .app ? "" : rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines),
+            enabled: rule.enabled,
+            updatedAt: time
+        )
+        let appsJSON = Self.encodeCustomRuleApps(normalized.apps)
+        try transaction(operation: "save_custom_hide_rule") {
+            let tombstoneAt = (try? readRows(
+                "SELECT deleted_at FROM sync_tombstones WHERE entity_type = 'custom_hide_rule' AND entity_id = ? LIMIT 1",
+                strings: [normalized.id]
+            ) { sqlite3_column_double($0, 0) })?.first
+            let effectiveTime = tombstoneAt.map { max(time, $0 + 0.001) } ?? time
+
+            try execute("""
+                INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, enabled, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    apps_json = excluded.apps_json,
+                    field = excluded.field,
+                    match_mode = excluded.match_mode,
+                    pattern = excluded.pattern,
+                    enabled = excluded.enabled,
+                    updated_at = max(custom_hide_rules.updated_at, excluded.updated_at)
+                """,
+                strings: [normalized.id, appsJSON, normalized.field.rawValue, normalized.matchMode.rawValue, normalized.pattern],
+                numbers: [normalized.enabled ? 1 : 0, effectiveTime]
+            )
+        }
+        try reloadCustomHideRulesCache()
+    }
+
+    func setCustomHideRuleEnabled(id: String, enabled: Bool, at time: Double = Date().timeIntervalSince1970) throws {
+        try transaction(operation: "toggle_custom_hide_rule") {
+            try execute("""
+                UPDATE custom_hide_rules SET enabled = ?, updated_at = max(updated_at, ?)
+                WHERE id = ?
+                """, numbersFirst: [enabled ? 1 : 0, time], strings: [id])
+        }
+        try reloadCustomHideRulesCache()
+    }
+
+    func removeCustomHideRule(id: String, at time: Double = Date().timeIntervalSince1970) throws {
+        try transaction(operation: "remove_custom_hide_rule") {
+            try execute("DELETE FROM custom_hide_rules WHERE id = ?", strings: [id])
+            try recordSyncTombstone(entityType: "custom_hide_rule", entityID: id, at: time)
+        }
+        try reloadCustomHideRulesCache()
+    }
+
+    func matchingCustomHideRules(for entry: InboxEntry) throws -> [CustomHideRule] {
+        guard hasCustomHideRulesTable else { return [] }
+        let active = try readCustomHideRulesRows(enabledOnly: true)
+        return active.filter { rule in
+            NotificationRuleMatcher.matchesRule(
+                rule,
+                app: entry.app,
+                title: entry.title,
+                subtitle: entry.subtitle,
+                body: entry.body
+            )
+        }
+    }
+
+    internal static func encodeCustomRuleApps(_ apps: [String]) -> String {
+        let normalized = CustomHideRule.normalizeApps(apps)
+        guard let data = try? JSONEncoder().encode(normalized),
+              let json = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return json
+    }
+
+    internal static func decodeCustomRuleApps(_ json: String) -> [String] {
+        guard let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return CustomHideRule.normalizeApps(decoded)
     }
 
     func people(in workspace: String? = nil) throws -> [PersonRecord] {
@@ -2069,4 +2288,52 @@ public extension CaptureStore {
         guard existing == definition else { throw RelationshipTemplateError.versionConflict }
         return existing
     }
+}
+
+private final class CustomHideRuleCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var compiledRules: [CompiledCustomHideRule] = []
+
+    func update(_ rules: [CompiledCustomHideRule]) {
+        lock.lock()
+        compiledRules = rules
+        lock.unlock()
+    }
+
+    func matches(app: String, title: String, subtitle: String, body: String) -> Bool {
+        lock.lock()
+        let snapshot = compiledRules
+        lock.unlock()
+        guard !snapshot.isEmpty else { return false }
+        for rule in snapshot {
+            if rule.matches(app: app, title: title, subtitle: subtitle, body: body) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+private func sqliteCustomHideRuleMatch(
+    _ context: OpaquePointer?,
+    _ argc: Int32,
+    _ argv: UnsafeMutablePointer<OpaquePointer?>?
+) {
+    guard let context, argc == 4, let argv,
+          let userData = sqlite3_user_data(context) else {
+        if let context { sqlite3_result_int(context, 0) }
+        return
+    }
+    let cache = Unmanaged<CustomHideRuleCache>.fromOpaque(userData).takeUnretainedValue()
+    let app = argv[0].flatMap { sqlite3_value_text($0) }.map { String(cString: $0) } ?? ""
+    let title = argv[1].flatMap { sqlite3_value_text($0) }.map { String(cString: $0) } ?? ""
+    let subtitle = argv[2].flatMap { sqlite3_value_text($0) }.map { String(cString: $0) } ?? ""
+    let body = argv[3].flatMap { sqlite3_value_text($0) }.map { String(cString: $0) } ?? ""
+    let matched = cache.matches(app: app, title: title, subtitle: subtitle, body: body)
+    sqlite3_result_int(context, matched ? 1 : 0)
+}
+
+private func sqliteCustomHideRuleCacheDestroy(_ userData: UnsafeMutableRawPointer?) {
+    guard let userData else { return }
+    Unmanaged<CustomHideRuleCache>.fromOpaque(userData).release()
 }

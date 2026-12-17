@@ -303,6 +303,12 @@ extension WorkflowView {
                     }
                     .disabled(!ready || model.busy)
                 }
+                if entry.customRuleFiltered {
+                    Button("Manage Custom Hide Rules…") {
+                        model.openHideRulesManager()
+                    }
+                    .disabled(!ready || model.busy)
+                }
             } else {
                 Button("Hide Alert") { model.hideAlerts([entry.id]) }
                     .disabled(!ready || model.busy)
@@ -314,6 +320,10 @@ extension WorkflowView {
                     Button(summary.hideByBodyTitle) { model.reviewHideRules(summary.bodyHideRules) }
                         .disabled(!ready || model.busy)
                 }
+                Button("Create Hide Rule…") {
+                    model.openNewCustomHideRule(prefilledFrom: entry, knownApps: apps)
+                }
+                .disabled(!ready || model.busy)
             }
         } else if summary.isMultiple {
             Section("\(summary.count) Alerts Selected") {
@@ -623,7 +633,7 @@ extension WorkflowView {
                             .lineLimit(1)
                     }
 
-                    if model.mode == .hidden, !model.rules.isEmpty {
+                    if model.mode == .hidden {
                         Divider().frame(height: 13)
                         hideRules
                     }
@@ -1283,6 +1293,10 @@ private struct InboxRowView: View, Equatable {
                     }
                 }
             }
+            Divider()
+            Button("Create hide rule…") {
+                model.openNewCustomHideRule(prefilledFrom: entry)
+            }
         } label: {
             Image(systemName: "eye.slash")
                 .font(.system(size: 11))
@@ -1299,25 +1313,20 @@ private struct InboxRowView: View, Equatable {
 
 extension WorkflowView {
     var hideRules: some View {
-        Menu("Hide rules") {
-            ForEach(model.rules) { rule in
-                let match = rule.match
-                let summary = match.field == .app
-                    ? "\(match.app) · All alerts"
-                    : "\(match.app) · \(match.field.displayLabel) · \(match.text)"
-                Menu(rule.enabled ? summary : "\(summary) (Paused)") {
-                    Button(rule.enabled ? "Pause rule" : "Resume rule") {
-                        let nextEnabled = !rule.enabled
-                        model.edit { try $0.setHideRuleEnabled(match, enabled: nextEnabled) }
-                    }
-                    Button("Remove rule", role: .destructive) {
-                        model.restore(.rule(match))
-                    }
-                }
-            }
+        let totalCount = model.rules.count + model.customRules.count
+        return Button {
+            model.openHideRulesManager()
+        } label: {
+            Label(
+                totalCount > 0 ? "Hide rules (\(totalCount))" : "Hide rules",
+                systemImage: "line.3.horizontal.decrease.circle"
+            )
+            .font(.system(size: 11.5, weight: .medium))
         }
+        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+        .fixedSize()
         .disabled(!ready || model.busy)
-        .help("Pause, resume, or remove hide rules. Rules sync across paired devices.")
+        .help("Create, edit, pause, or remove hide rules. Rules sync across paired devices.")
     }
 
     func hideRuleReview(_ preview: HideRulePreview) -> some View {

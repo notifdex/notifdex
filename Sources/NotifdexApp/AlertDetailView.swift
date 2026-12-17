@@ -273,6 +273,11 @@ extension WorkflowView {
                         model.restore(.rule(InboxRuleMatch(app: alert.app, field: .app, text: alert.app)))
                     }
                 }
+                if alert.customRuleFiltered {
+                    Button("Manage custom hide rules…") {
+                        model.openHideRulesManager()
+                    }
+                }
             }
             Divider()
             Text("Follow-up").font(.headline)

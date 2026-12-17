@@ -2,9 +2,9 @@
 EXTENDS Naturals, FiniteSets
 
 (*
-  Formal model for Issue #111: deterministic multi-device synchronization of
-  notification hide rules (app/title/body filters), tombstones (removals/undo),
-  and shared vs. device-local user preferences across macOS and iOS.
+  Formal model for Issue #111 & Issue #355: deterministic multi-device synchronization of
+  notification hide rules (legacy exact app/title/body filters and UUID-keyed custom hide rules),
+  tombstones (removals/undo), and shared vs. device-local user preferences across macOS, iOS, and watchOS.
 
   Models:
   - Offline local edits (create, disable, re-enable, remove/tombstone, re-create)

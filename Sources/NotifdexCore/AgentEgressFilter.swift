@@ -269,22 +269,13 @@ public enum AgentEgressEvaluator {
         pattern: #"(?<!\d)(?:\+?\d{1,2}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\d)"#
     )
 
-    /// Matches a blocked-word rule against lowercased notification text:
+    /// Matches a blocked-word rule against lowercased notification text using the shared
+    /// `NotificationRuleMatcher` primitive:
     /// - Quoted `"exact phrase"` -> contiguous substring match
     /// - Unquoted `chase card` -> every word must appear anywhere (supports gaps)
     /// - Single word `salary` -> case-insensitive substring match
     public static func matchesBlockedWord(_ fullTextLower: String, rule: String) -> Bool {
-        let trimmed = rule.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        if trimmed.count >= 2, trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") {
-            let inner = String(trimmed.dropFirst().dropLast())
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-            return !inner.isEmpty && fullTextLower.contains(inner)
-        }
-        let words = trimmed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return false }
-        return words.allSatisfy { fullTextLower.contains($0) }
+        NotificationRuleMatcher.matchesBlockedWord(fullTextLower, rule: rule)
     }
 
     public static func isOTP(_ entry: InboxEntry) -> Bool {
@@ -375,6 +366,9 @@ public enum AgentEgressEvaluator {
         }
         if entry.bodyFiltered {
             reasons.append(AgentBlockReason(ruleID: "policy:hide_rule_body", label: "Hidden in Notifdex (Body hide rule)"))
+        }
+        if entry.customRuleFiltered {
+            reasons.append(AgentBlockReason(ruleID: "policy:hide_rule_custom", label: "Hidden in Notifdex (Custom hide rule)"))
         }
         if let allowedApps = policy.canonicalAllowedApps {
             if !allowedApps.contains(canonicalApp) {
@@ -624,25 +618,7 @@ public enum AgentEgressEvaluator {
     }
 
     private static func blockedWordMatchRanges(in text: String, rule: String) -> [Range<String.Index>] {
-        let trimmed = rule.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let needles: [String]
-        if trimmed.count >= 2, trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") {
-            let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            needles = inner.isEmpty ? [] : [inner]
-        } else {
-            needles = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
-        }
-        var results: [Range<String.Index>] = []
-        for needle in needles where !needle.isEmpty {
-            var searchStart = text.startIndex
-            while searchStart < text.endIndex,
-                  let found = text.range(of: needle, options: [.caseInsensitive], range: searchStart..<text.endIndex) {
-                results.append(found)
-                searchStart = found.upperBound
-            }
-        }
-        return results
+        NotificationRuleMatcher.blockedWordMatchRanges(in: text, rule: rule)
     }
 
     private static func extractKeywordRule(from label: String) -> String {

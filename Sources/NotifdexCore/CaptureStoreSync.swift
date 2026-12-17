@@ -582,12 +582,14 @@ public extension CaptureStore {
         }
 
         return try transaction(operation: "sync_push_batch") {
+            refreshCustomHideRulesCacheIfNeeded()
             let app = Self.appCategory
             let hiddenClause = """
                 (EXISTS (SELECT 1 FROM hidden_observations h WHERE h.observation_id = o.id)
                  OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(app) AND f.field = 'title' AND f.value = o.title)
                  OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(app) AND f.field = 'body' AND f.value = o.body)
-                 OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(app) AND f.field = 'app'))
+                 OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(app) AND f.field = 'app')
+                 OR notifdex_custom_hide_match(\(app), o.title, o.subtitle, o.body) = 1)
                 """
 
             let eligibleRows = try readRows("""
@@ -766,6 +768,8 @@ public extension CaptureStore {
                 )
             }.compactMap { $0 }
 
+            let customHideRules = try readCustomHideRulesRows(enabledOnly: false)
+
             let syncedPeople = try readRows("""
                 SELECT p.id, p.display_name, p.updated_at,
                        COALESCE(rp.pinned, 0),
@@ -919,6 +923,7 @@ public extension CaptureStore {
                 personalNotes: syncedPersonalNotes,
                 tombstones: tombstones,
                 hideRules: hideRules,
+                customHideRules: customHideRules,
                 hiddenAlerts: hiddenAlerts,
                 identities: syncedIdentities,
                 personMatchRules: syncedMatchRules,
@@ -982,6 +987,14 @@ public extension CaptureStore {
                         DELETE FROM inbox_filters
                         WHERE app = ? AND field = ? AND value = ? AND updated_at <= ?
                         """, strings: [parts[0], parts[1], parts[2]], numbers: [deletedAt])
+                }
+            }
+            if hasCustomHideRulesTable {
+                for (entityID, deletedAt) in tombstoneTime["custom_hide_rule"] ?? [:] {
+                    try execute("""
+                        DELETE FROM custom_hide_rules
+                        WHERE id = ? AND updated_at <= ?
+                        """, strings: [entityID], numbers: [deletedAt])
                 }
             }
             for (entityID, deletedAt) in tombstoneTime["identity"] ?? [:] {
@@ -1066,6 +1079,82 @@ public extension CaptureStore {
                         """, strings: [rule.app, rule.field.rawValue, rule.value],
                              numbers: [rule.enabled ? 1 : 0, rule.updatedAt])
                     appliedHideRules += 1
+                }
+            }
+
+            if hasCustomHideRulesTable {
+                for rule in batch.customHideRules {
+                    if let tombAt = tombstoneTime["custom_hide_rule"]?[rule.id], rule.updatedAt <= tombAt {
+                        continue
+                    }
+                    let existing = try readRows("""
+                        SELECT apps_json, field, match_mode, pattern, enabled, updated_at
+                        FROM custom_hide_rules
+                        WHERE id = ? LIMIT 1
+                        """, strings: [rule.id]) { row -> CustomHideRule? in
+                        guard let field = CustomHideRuleField(rawValue: columnString(row, 1)),
+                              let matchMode = CustomHideRuleMatchMode(rawValue: columnString(row, 2)) else {
+                            return nil
+                        }
+                        return CustomHideRule(
+                            id: rule.id,
+                            apps: Self.decodeCustomRuleApps(columnString(row, 0)),
+                            field: field,
+                            matchMode: matchMode,
+                            pattern: columnString(row, 3),
+                            enabled: sqlite3_column_int(row, 4) != 0,
+                            updatedAt: sqlite3_column_double(row, 5)
+                        )
+                    }.compactMap { $0 }.first
+
+                    if let existing {
+                        let resolved: CustomHideRule
+                        if rule.updatedAt > existing.updatedAt {
+                            resolved = rule
+                        } else if existing.updatedAt > rule.updatedAt {
+                            resolved = existing
+                        } else {
+                            // Equal timestamp: conservative hide-wins for enabled + deterministic payload tie-break.
+                            let winningPayload = rule.canonicalPayloadSignature > existing.canonicalPayloadSignature ? rule : existing
+                            resolved = CustomHideRule(
+                                id: rule.id,
+                                apps: winningPayload.apps,
+                                field: winningPayload.field,
+                                matchMode: winningPayload.matchMode,
+                                pattern: winningPayload.pattern,
+                                enabled: existing.enabled || rule.enabled,
+                                updatedAt: existing.updatedAt
+                            )
+                        }
+                        if resolved != existing {
+                            let appsJSON = Self.encodeCustomRuleApps(resolved.apps)
+                            try execute("""
+                                INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, enabled, updated_at)
+                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                ON CONFLICT(id) DO UPDATE SET
+                                    apps_json = excluded.apps_json,
+                                    field = excluded.field,
+                                    match_mode = excluded.match_mode,
+                                    pattern = excluded.pattern,
+                                    enabled = excluded.enabled,
+                                    updated_at = excluded.updated_at
+                                """,
+                                strings: [resolved.id, appsJSON, resolved.field.rawValue, resolved.matchMode.rawValue, resolved.pattern],
+                                numbers: [resolved.enabled ? 1 : 0, resolved.updatedAt]
+                            )
+                            appliedHideRules += 1
+                        }
+                    } else {
+                        let appsJSON = Self.encodeCustomRuleApps(rule.apps)
+                        try execute("""
+                            INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, enabled, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            strings: [rule.id, appsJSON, rule.field.rawValue, rule.matchMode.rawValue, rule.pattern],
+                            numbers: [rule.enabled ? 1 : 0, rule.updatedAt]
+                        )
+                        appliedHideRules += 1
+                    }
                 }
             }
 
@@ -1478,6 +1567,8 @@ public extension CaptureStore {
             if let prefs = batch.preferences {
                 appliedPreferences = try applySharedPreferencesInTransaction(prefs)
             }
+
+            try reloadCustomHideRulesCache()
 
             return SyncApplySummary(
                 insertedObservations: insertedObservations,

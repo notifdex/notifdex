@@ -214,6 +214,12 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         .sheet(item: $model.hideRulePreview) { preview in
             hideRuleReview(preview)
         }
+        .sheet(isPresented: $model.showingHideRulesSheet) {
+            HideRulesManagerSheet(model: model, knownApps: apps, ready: ready)
+        }
+        .sheet(item: $model.customRuleEditor) { editor in
+            CustomHideRuleEditorSheet(model: model, editor: editor, ready: ready)
+        }
         .sheet(item: $model.noteDraft) { draft in
             NoteEditor(model: model, draft: draft)
         }

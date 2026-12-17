@@ -1,0 +1,267 @@
+import XCTest
+import NotifdexCore
+
+final class CustomHideRuleTests: XCTestCase {
+
+    // MARK: - Shared NotificationRuleMatcher Tests
+
+    func testAllWordsAndQuotedExactPhraseParityWithAgentEgressEvaluator() {
+        let text = "Your Weekly Digest from Acme Corp is ready"
+        XCTAssertTrue(NotificationRuleMatcher.matchesText(text, pattern: "weekly acme", mode: .allWords))
+        XCTAssertFalse(NotificationRuleMatcher.matchesText(text, pattern: "weekly missing", mode: .allWords))
+        XCTAssertTrue(NotificationRuleMatcher.matchesText(text, pattern: "\"weekly digest\"", mode: .allWords))
+        XCTAssertFalse(NotificationRuleMatcher.matchesText(text, pattern: "\"weekly acme\"", mode: .allWords))
+
+        // Parity with AgentEgressEvaluator.matchesBlockedWord
+        let lower = text.lowercased()
+        for rule in ["weekly acme", "weekly missing", "\"weekly digest\"", "\"weekly acme\"", "digest"] {
+            XCTAssertEqual(
+                AgentEgressEvaluator.matchesBlockedWord(lower, rule: rule),
+                NotificationRuleMatcher.matchesText(text, pattern: rule, mode: .allWords),
+                "Parity mismatch for rule: \(rule)"
+            )
+        }
+    }
+
+    func testAnyWordSupportsWhitespaceAndCommaSeparatedPhrases() {
+        let text = "Limited time offer: save 30% today"
+        XCTAssertTrue(NotificationRuleMatcher.matchesText(text, pattern: "promo discount offer", mode: .anyWord))
+        XCTAssertFalse(NotificationRuleMatcher.matchesText(text, pattern: "promo discount sale", mode: .anyWord))
+
+        // Comma-separated phrases
+        XCTAssertTrue(NotificationRuleMatcher.matchesText(text, pattern: "free shipping, limited time offer", mode: .anyWord))
+        XCTAssertFalse(NotificationRuleMatcher.matchesText(text, pattern: "free shipping, flash sale", mode: .anyWord))
+    }
+
+    func testExactPhraseAndRegexModesAndValidation() throws {
+        let text = "Flash Deal: 50% OFF all items!"
+        XCTAssertTrue(NotificationRuleMatcher.matchesText(text, pattern: "50% off", mode: .exactPhrase))
+        XCTAssertFalse(NotificationRuleMatcher.matchesText(text, pattern: "flash items", mode: .exactPhrase))
+
+        XCTAssertTrue(NotificationRuleMatcher.matchesText(text, pattern: #"\b(promo|deal)\s*:\s*\d+%"#, mode: .regex))
+        XCTAssertFalse(NotificationRuleMatcher.matchesText(text, pattern: #"\binvoice\s+#\d+"#, mode: .regex))
+
+        // Validation rejects invalid regex, overly long regex, empty pattern, and all-apps .app rule
+        let badRegex = CustomHideRule(apps: [], field: .any, matchMode: .regex, pattern: "[unclosed")
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(badRegex))
+
+        let longRegex = CustomHideRule(apps: [], field: .any, matchMode: .regex, pattern: String(repeating: "a", count: 300))
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(longRegex))
+
+        let emptyPattern = CustomHideRule(apps: ["Mail"], field: .title, matchMode: .allWords, pattern: "   ")
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(emptyPattern))
+
+        let globalAppRule = CustomHideRule(apps: [], field: .app, matchMode: .allWords, pattern: "")
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(globalAppRule))
+
+        let validAppRule = CustomHideRule(apps: ["Mail"], field: .app, matchMode: .allWords, pattern: "")
+        XCTAssertNoThrow(try NotificationRuleMatcher.validate(validAppRule))
+    }
+
+    func testFieldAndMultiAppScopingIncludingDirectionMarks() {
+        let rule = CustomHideRule(
+            apps: ["WhatsApp", "Slack"],
+            field: .title,
+            matchMode: .allWords,
+            pattern: "build bot"
+        )
+        // Direction mark U+200E in app label is canonicalized
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            rule,
+            app: "\u{200E}WhatsApp",
+            title: "CI Build Bot #42",
+            subtitle: "",
+            body: "All checks passed"
+        ))
+        // Different app should not match
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            rule,
+            app: "Mail",
+            title: "CI Build Bot #42",
+            subtitle: "",
+            body: "All checks passed"
+        ))
+        // Wrong field (only in body, not title) should not match
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            rule,
+            app: "Slack",
+            title: "Deploy Notice",
+            subtitle: "",
+            body: "CI Build Bot #42 finished"
+        ))
+
+        // Subtitle scoping
+        let subtitleRule = CustomHideRule(apps: [], field: .subtitle, matchMode: .exactPhrase, pattern: "marketing")
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            subtitleRule,
+            app: "Mail",
+            title: "Hello",
+            subtitle: "Acme Marketing Team",
+            body: "Check this out"
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            subtitleRule,
+            app: "Mail",
+            title: "Marketing",
+            subtitle: "Support",
+            body: "Check this out"
+        ))
+    }
+
+    // MARK: - SQLite Storage, UDF Evaluation, Read-Only WAL & Agent Egress
+
+    func testStoreCustomHideRulesHidePreviewEditToggleDeleteAndBlockAgents() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbPath = dir.appendingPathComponent("capture.db").path
+
+        let store = try CaptureStore(path: dbPath)
+        let run = try store.startRun(at: 1_000)
+        let samples = [
+            Observation(sourceID: "mac-local", sourceEventID: "e1", capturedAt: 1_001, description: "Mail, Weekly Promo Digest, Save 25% today", title: "Weekly Promo Digest", subtitle: "Marketing", body: "Save 25% today", explicitAppLabel: "Mail"),
+            Observation(sourceID: "mac-local", sourceEventID: "e2", capturedAt: 1_002, description: "Slack, CI Build Bot, Green build 402", title: "CI Build Bot", subtitle: "#deploys", body: "Green build 402", explicitAppLabel: "Slack"),
+            Observation(sourceID: "mac-local", sourceEventID: "e3", capturedAt: 1_003, description: "Messages, Alice, Lunch at noon?", title: "Alice", subtitle: "", body: "Lunch at noon?", explicitAppLabel: "Messages"),
+            Observation(sourceID: "mac-local", sourceEventID: "e4", capturedAt: 1_004, description: "Mail, Order Shipped, Tracking #9910", title: "Order Shipped", subtitle: "Store", body: "Tracking #9910", explicitAppLabel: "Mail")
+        ]
+        for obs in samples {
+            _ = try store.record(obs, runID: run)
+        }
+
+        let promoRule = CustomHideRule(
+            id: "rule-promo",
+            apps: ["Mail"],
+            field: .titleAndBody,
+            matchMode: .allWords,
+            pattern: "promo 25%"
+        )
+
+        XCTAssertEqual(try store.previewCustomHideRule(promoRule), 1)
+        try store.saveCustomHideRule(promoRule, at: 1_020)
+
+        let visible = try store.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(visible.map(\.title), ["Order Shipped", "Alice", "CI Build Bot"])
+
+        let hidden = try store.inbox(InboxQuery(scope: .hidden(app: nil), limit: 50))
+        XCTAssertEqual(hidden.count, 1)
+        XCTAssertEqual(hidden[0].title, "Weekly Promo Digest")
+        XCTAssertTrue(hidden[0].customRuleFiltered)
+        XCTAssertTrue(hidden[0].filtered)
+
+        // AgentEgressEvaluator blocks custom-rule-hidden alerts
+        let hiddenCollapsed = try store.collapsedInbox(InboxQuery(scope: .hidden(app: nil), limit: 50))
+        let agentPolicy = AgentReadPolicy(enabled: true, allowedApps: nil, maxLookbackHours: nil)
+        let decision = AgentEgressEvaluator.evaluate(
+            try XCTUnwrap(hiddenCollapsed.first),
+            policy: agentPolicy,
+            now: 1_100
+        )
+        if case .blocked(let reasons) = decision {
+            XCTAssertTrue(reasons.contains { $0.ruleID == "policy:hide_rule_custom" })
+        } else {
+            XCTFail("Expected custom-rule-hidden alert to be blocked by AgentEgressEvaluator")
+        }
+
+        // Read-only WAL reader immediately observes custom hide rules and updates when writer edits them
+        let roStore = try CaptureStore(readOnlyPath: dbPath)
+        let roVisibleBefore = try roStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(roVisibleBefore.count, 3)
+
+        // Edit rule in-place to match all apps with regex matching both promo and build bot
+        var editedRule = promoRule
+        editedRule.apps = []
+        editedRule.field = .any
+        editedRule.matchMode = .regex
+        editedRule.pattern = #"(promo|build\s+bot)"#
+        try store.saveCustomHideRule(editedRule, at: 1_030)
+
+        let roVisibleAfterEdit = try roStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(roVisibleAfterEdit.map(\.title), ["Order Shipped", "Alice"])
+
+        // Pause rule -> all 4 alerts become visible again
+        try store.setCustomHideRuleEnabled(id: promoRule.id, enabled: false, at: 1_040)
+        XCTAssertEqual(try store.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50)).count, 4)
+
+        // Re-enable then delete
+        try store.setCustomHideRuleEnabled(id: promoRule.id, enabled: true, at: 1_050)
+        XCTAssertEqual(try store.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50)).count, 2)
+
+        try store.removeCustomHideRule(id: promoRule.id, at: 1_060)
+        XCTAssertEqual(try store.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50)).count, 4)
+        XCTAssertTrue(try store.customHideRules().isEmpty)
+    }
+
+    // MARK: - Multi-Device CloudKit Sync & FilterSync.tla Semantics
+
+    func testCustomHideRulesSyncEditConflictAndTombstoneAcrossDevices() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let macStore = try CaptureStore(path: dir.appendingPathComponent("mac.db").path)
+        let iosStore = try CaptureStore(path: dir.appendingPathComponent("ios.db").path)
+        try macStore.pairDevice(deviceID: "mac-1", displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: "ios-1", displayName: "iPhone", platform: .iphone, at: 100)
+
+        // Record a noisy alert + normal alert on Mac
+        let run = try macStore.startRun(at: 200)
+        let macSamples = [
+            Observation(sourceID: "mac-local", sourceEventID: "m1", capturedAt: 201, description: "Mail, Flash Sale 40%, Buy now", title: "Flash Sale 40%", subtitle: "", body: "Buy now", explicitAppLabel: "Mail"),
+            Observation(sourceID: "mac-local", sourceEventID: "m2", capturedAt: 202, description: "Messages, Bob, See you at 5", title: "Bob", subtitle: "", body: "See you at 5", explicitAppLabel: "Messages")
+        ]
+        for obs in macSamples {
+            _ = try macStore.record(obs, runID: run)
+        }
+
+        let rule = CustomHideRule(
+            id: "sync-rule-1",
+            apps: ["Mail"],
+            field: .title,
+            matchMode: .anyWord,
+            pattern: "sale, promo",
+            enabled: true
+        )
+        try macStore.saveCustomHideRule(rule, at: 210)
+
+        // Export from Mac -> hidden alert must NOT leak to batch, custom rule MUST sync
+        let batch1 = try macStore.exportSyncBatch(deviceID: "mac-1", at: 220)
+        XCTAssertEqual(batch1.customHideRules.count, 1)
+        XCTAssertEqual(batch1.observations.map(\.title), ["Bob"], "Custom-rule-hidden alert must never leak to CloudKit")
+
+        let applied1 = try iosStore.applySyncBatch(batch1, localDeviceID: "ios-1", at: 221)
+        XCTAssertEqual(applied1.appliedHideRules, 1)
+        XCTAssertEqual(try iosStore.customHideRules().first?.pattern, "sale, promo")
+
+        // Equal-timestamp concurrent edit conflict: Mac has enabled=true, iPhone has enabled=false at t=300
+        var macEdited = rule
+        macEdited.pattern = "sale, discount"
+        macEdited.enabled = true
+        try macStore.saveCustomHideRule(macEdited, at: 300)
+
+        var iosEdited = rule
+        iosEdited.pattern = "sale, coupon"
+        iosEdited.enabled = false
+        try iosStore.saveCustomHideRule(iosEdited, at: 300)
+
+        let macBatch = try macStore.exportSyncBatch(deviceID: "mac-1", at: 305)
+        let iosBatch = try iosStore.exportSyncBatch(deviceID: "ios-1", at: 305)
+        _ = try iosStore.applySyncBatch(macBatch, localDeviceID: "ios-1", at: 306)
+        _ = try macStore.applySyncBatch(iosBatch, localDeviceID: "mac-1", at: 306)
+
+        // Both devices converge to the exact same state and conservative hide-wins (enabled == true)
+        let macResolved = try XCTUnwrap(try macStore.customHideRules().first)
+        let iosResolved = try XCTUnwrap(try iosStore.customHideRules().first)
+        XCTAssertEqual(macResolved, iosResolved)
+        XCTAssertTrue(macResolved.enabled, "Conservative tie-break: enabled must win over disabled on equal timestamp")
+
+        // Delete on iPhone at t=400 -> tombstone removes rule on Mac and suppresses stale batch1
+        try iosStore.removeCustomHideRule(id: rule.id, at: 400)
+        let deleteBatch = try iosStore.exportSyncBatch(deviceID: "ios-1", at: 405)
+        _ = try macStore.applySyncBatch(deleteBatch, localDeviceID: "mac-1", at: 406)
+        XCTAssertTrue(try macStore.customHideRules().isEmpty)
+
+        // Re-applying stale batch1 must not resurrect the deleted rule
+        _ = try macStore.applySyncBatch(batch1, localDeviceID: "mac-1", at: 410)
+        XCTAssertTrue(try macStore.customHideRules().isEmpty)
+    }
+}

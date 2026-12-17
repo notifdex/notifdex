@@ -53,7 +53,8 @@ public struct InboxEntry: Identifiable, Equatable {
     public let titleFiltered: Bool
     public let bodyFiltered: Bool
     public let appFiltered: Bool
-    public var filtered: Bool { titleFiltered || bodyFiltered || appFiltered }
+    public let customRuleFiltered: Bool
+    public var filtered: Bool { titleFiltered || bodyFiltered || appFiltered || customRuleFiltered }
     public let isRead: Bool
     public let isFlagged: Bool
     public let personRuleID: String?
@@ -75,6 +76,7 @@ public struct InboxEntry: Identifiable, Equatable {
         titleFiltered: Bool,
         bodyFiltered: Bool,
         appFiltered: Bool = false,
+        customRuleFiltered: Bool = false,
         isRead: Bool,
         isFlagged: Bool,
         personRuleID: String?
@@ -95,6 +97,7 @@ public struct InboxEntry: Identifiable, Equatable {
         self.titleFiltered = titleFiltered
         self.bodyFiltered = bodyFiltered
         self.appFiltered = appFiltered
+        self.customRuleFiltered = customRuleFiltered
         self.isRead = isRead
         self.isFlagged = isFlagged
         self.personRuleID = personRuleID

@@ -99,6 +99,7 @@ final class AppViewModel: ObservableObject {
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
     @Published var hideRules: [InboxFilter] = []
+    @Published var customHideRules: [CustomHideRule] = []
     @Published var scopedUnreadCount: Int = 0
     @Published var inboxCaptureOrder: InboxQuery.Order = .newestFirst {
         didSet {
@@ -1009,6 +1010,7 @@ final class AppViewModel: ObservableObject {
         personalNotes = snapshot.personalNotes
         noteFolders = snapshot.noteFolders
         hideRules = snapshot.hideRules
+        customHideRules = snapshot.customHideRules
         executionLogs = snapshot.executionLogs
         isSyncPaired = snapshot.isSyncPaired
         autoSyncEnabled = snapshot.autoSyncEnabled
@@ -1311,6 +1313,28 @@ final class AppViewModel: ObservableObject {
     func removeHideRule(_ match: InboxRuleMatch) {
         performAction(toast: "Hide rule removed.") {
             try service.removeHideRule(match)
+        }
+    }
+
+    func previewCustomHideRule(_ rule: CustomHideRule) -> Result<Int, Error> {
+        Result { try service.previewCustomHideRule(rule) }
+    }
+
+    func saveCustomHideRule(_ rule: CustomHideRule) {
+        performAction(toast: "Custom hide rule saved.") {
+            try service.saveCustomHideRule(rule)
+        }
+    }
+
+    func setCustomHideRuleEnabled(_ rule: CustomHideRule, enabled: Bool) {
+        performAction(toast: enabled ? "Hide rule resumed." : "Hide rule paused.") {
+            try service.setCustomHideRuleEnabled(id: rule.id, enabled: enabled)
+        }
+    }
+
+    func removeCustomHideRule(_ rule: CustomHideRule) {
+        performAction(toast: "Hide rule removed.") {
+            try service.removeCustomHideRule(id: rule.id)
         }
     }
 

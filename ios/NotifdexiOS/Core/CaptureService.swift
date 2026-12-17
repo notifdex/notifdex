@@ -21,6 +21,7 @@ public struct AppReloadSnapshot: @unchecked Sendable {
     public let personalNotes: [PersonalNote]
     public let noteFolders: [NoteFolder]
     public let hideRules: [InboxFilter]
+    public let customHideRules: [CustomHideRule]
     public let executionLogs: [IntentExecutionLogEntry]
     public let isSyncPaired: Bool
     public let autoSyncEnabled: Bool
@@ -446,6 +447,7 @@ public final class CaptureService: @unchecked Sendable {
         let personalNotes = try coreStore.personalNotes()
         let noteFolders = try coreStore.noteFolders()
         let hideRules = try coreStore.inboxFilters()
+        let customHideRules = try coreStore.customHideRules()
         let executionLogs = try store.fetchExecutionLogs(limit: 50)
         let isSyncPaired = try coreStore.canDeviceSync(settings.deviceID)
         let autoSyncEnabled = try coreStore.isAutoSyncEnabled()
@@ -484,6 +486,7 @@ public final class CaptureService: @unchecked Sendable {
             personalNotes: personalNotes,
             noteFolders: noteFolders,
             hideRules: hideRules,
+            customHideRules: customHideRules,
             executionLogs: executionLogs,
             isSyncPaired: isSyncPaired,
             autoSyncEnabled: autoSyncEnabled,
@@ -694,6 +697,35 @@ public final class CaptureService: @unchecked Sendable {
         guard !matches.isEmpty else { return }
         try ingestQueue.sync {
             try coreStore.removeHideRules(matches)
+            notifyChanged()
+        }
+    }
+
+    public func customHideRules() throws -> [CustomHideRule] {
+        try coreStore.customHideRules()
+    }
+
+    public func previewCustomHideRule(_ rule: CustomHideRule) throws -> Int {
+        try coreStore.previewCustomHideRule(rule)
+    }
+
+    public func saveCustomHideRule(_ rule: CustomHideRule) throws {
+        try ingestQueue.sync {
+            try coreStore.saveCustomHideRule(rule)
+            notifyChanged()
+        }
+    }
+
+    public func setCustomHideRuleEnabled(id: String, enabled: Bool) throws {
+        try ingestQueue.sync {
+            try coreStore.setCustomHideRuleEnabled(id: id, enabled: enabled)
+            notifyChanged()
+        }
+    }
+
+    public func removeCustomHideRule(id: String) throws {
+        try ingestQueue.sync {
+            try coreStore.removeCustomHideRule(id: id)
             notifyChanged()
         }
     }

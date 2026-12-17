@@ -1543,6 +1543,19 @@ private struct HideRulesSheet: View {
     @ObservedObject var viewModel: AppViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
+    @State private var editingRule: CustomHideRule?
+    @State private var showingNewRule = false
+
+    private var filteredCustomRules: [CustomHideRule] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return viewModel.customHideRules }
+        return viewModel.customHideRules.filter { rule in
+            rule.appSummary.localizedCaseInsensitiveContains(query)
+                || rule.pattern.localizedCaseInsensitiveContains(query)
+                || rule.field.displayLabel.localizedCaseInsensitiveContains(query)
+                || rule.matchMode.displayLabel.localizedCaseInsensitiveContains(query)
+        }
+    }
 
     private var filteredRules: [InboxFilter] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1554,80 +1567,301 @@ private struct HideRulesSheet: View {
         }
     }
 
+    private var totalRulesCount: Int {
+        viewModel.customHideRules.count + viewModel.hideRules.count
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                if filteredRules.isEmpty {
+                if filteredCustomRules.isEmpty && filteredRules.isEmpty {
                     ContentUnavailableView(
-                        viewModel.hideRules.isEmpty ? "No Hide Rules" : "No Matching Rules",
+                        totalRulesCount == 0 ? "No Hide Rules" : "No Matching Rules",
                         systemImage: "line.3.horizontal.decrease.circle",
-                        description: Text(viewModel.hideRules.isEmpty
-                                          ? "Hide rules created on Mac or iPhone will sync here automatically."
+                        description: Text(totalRulesCount == 0
+                                          ? "Tap + to create a custom hide rule by app, keywords, or regex. Rules sync across your devices."
                                           : "Try a different app or text filter.")
                     )
                 } else {
-                    ForEach(filteredRules) { rule in
-                        HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(rule.match.app)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(NotifdexTheme.color(for: rule.match.app))
-                                    Text(rule.match.field.displayLabel)
-                                        .font(.caption2.weight(.medium))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(Capsule().fill(Color(.secondarySystemFill)))
-                                        .foregroundStyle(.secondary)
-                                    if !rule.enabled {
-                                        Text("Paused")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(NotifdexTheme.sienna)
+                    if !filteredCustomRules.isEmpty {
+                        Section("Custom Filter Rules") {
+                            ForEach(filteredCustomRules) { rule in
+                                HStack(alignment: .center, spacing: 10) {
+                                    Button {
+                                        editingRule = rule
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(rule.appSummary)
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(NotifdexTheme.prussian)
+                                                Text(rule.field.displayLabel)
+                                                    .font(.caption2.weight(.medium))
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(Capsule().fill(Color(.secondarySystemFill)))
+                                                    .foregroundStyle(.secondary)
+                                                if rule.field != .app {
+                                                    Text(rule.matchMode.shortLabel)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                                if !rule.enabled {
+                                                    Text("Paused")
+                                                        .font(.caption2.weight(.semibold))
+                                                        .foregroundStyle(NotifdexTheme.sienna)
+                                                }
+                                            }
+                                            Text(rule.field == .app ? "All alerts from \(rule.appSummary)" : rule.pattern)
+                                                .font(.subheadline)
+                                                .foregroundStyle(rule.enabled ? .primary : .secondary)
+                                                .lineLimit(2)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Toggle("", isOn: Binding(
+                                        get: { rule.enabled },
+                                        set: { enabled in
+                                            viewModel.setCustomHideRuleEnabled(rule, enabled: enabled)
+                                        }
+                                    ))
+                                    .labelsHidden()
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        viewModel.removeCustomHideRule(rule)
+                                    } label: {
+                                        Label("Remove", systemImage: "trash")
                                     }
                                 }
-                                Text(rule.match.field == .app ? "All alerts from \(rule.match.app)" : rule.match.text)
-                                    .font(.subheadline)
-                                    .foregroundStyle(rule.enabled ? .primary : .secondary)
-                                    .lineLimit(2)
                             }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { rule.enabled },
-                                set: { enabled in
-                                    viewModel.setHideRuleEnabled(rule.match, enabled: enabled)
+                        }
+                    }
+
+                    if !filteredRules.isEmpty {
+                        Section("Exact Match Rules") {
+                            ForEach(filteredRules) { rule in
+                                HStack(alignment: .center, spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(rule.match.app)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(NotifdexTheme.color(for: rule.match.app))
+                                            Text(rule.match.field.displayLabel)
+                                                .font(.caption2.weight(.medium))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Capsule().fill(Color(.secondarySystemFill)))
+                                                .foregroundStyle(.secondary)
+                                            if !rule.enabled {
+                                                Text("Paused")
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(NotifdexTheme.sienna)
+                                            }
+                                        }
+                                        Text(rule.match.field == .app ? "All alerts from \(rule.match.app)" : rule.match.text)
+                                            .font(.subheadline)
+                                            .foregroundStyle(rule.enabled ? .primary : .secondary)
+                                            .lineLimit(2)
+                                    }
+                                    Spacer()
+                                    Toggle("", isOn: Binding(
+                                        get: { rule.enabled },
+                                        set: { enabled in
+                                            viewModel.setHideRuleEnabled(rule.match, enabled: enabled)
+                                        }
+                                    ))
+                                    .labelsHidden()
                                 }
-                            ))
-                            .labelsHidden()
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                viewModel.removeHideRule(rule.match)
-                            } label: {
-                                Label("Remove", systemImage: "trash")
-                            }
-                        }
-                        .contextMenu {
-                            Button {
-                                viewModel.setHideRuleEnabled(rule.match, enabled: !rule.enabled)
-                            } label: {
-                                Label(rule.enabled ? "Pause Rule" : "Resume Rule",
-                                      systemImage: rule.enabled ? "pause.circle" : "play.circle")
-                            }
-                            Button(role: .destructive) {
-                                viewModel.removeHideRule(rule.match)
-                            } label: {
-                                Label("Delete Rule", systemImage: "trash")
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        viewModel.removeHideRule(rule.match)
+                                    } label: {
+                                        Label("Remove", systemImage: "trash")
+                                    }
+                                }
+                                .contextMenu {
+                                    Button {
+                                        viewModel.setHideRuleEnabled(rule.match, enabled: !rule.enabled)
+                                    } label: {
+                                        Label(rule.enabled ? "Pause Rule" : "Resume Rule",
+                                              systemImage: rule.enabled ? "pause.circle" : "play.circle")
+                                    }
+                                    Button(role: .destructive) {
+                                        viewModel.removeHideRule(rule.match)
+                                    } label: {
+                                        Label("Delete Rule", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
             .searchable(text: $searchText, prompt: "Search app or rule text")
-            .navigationTitle("Hide Rules (\(viewModel.hideRules.count))")
+            .navigationTitle("Hide Rules (\(totalRulesCount))")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showingNewRule = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New Hide Rule")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showingNewRule) {
+                CustomHideRuleEditorSheetiOS(viewModel: viewModel, existingRule: nil)
+            }
+            .sheet(item: $editingRule) { rule in
+                CustomHideRuleEditorSheetiOS(viewModel: viewModel, existingRule: rule)
+            }
+        }
+    }
+}
+
+private struct CustomHideRuleEditorSheetiOS: View {
+    @ObservedObject var viewModel: AppViewModel
+    @Environment(\.dismiss) private var dismiss
+    let existingRule: CustomHideRule?
+
+    @State private var allApps: Bool
+    @State private var selectedApps: [String]
+    @State private var customAppText = ""
+    @State private var field: CustomHideRuleField
+    @State private var matchMode: CustomHideRuleMatchMode
+    @State private var pattern: String
+    @State private var enabled: Bool
+
+    init(viewModel: AppViewModel, existingRule: CustomHideRule?) {
+        self.viewModel = viewModel
+        self.existingRule = existingRule
+        _allApps = State(initialValue: existingRule?.apps.isEmpty ?? true)
+        _selectedApps = State(initialValue: existingRule?.apps ?? [])
+        _field = State(initialValue: existingRule?.field ?? .any)
+        _matchMode = State(initialValue: existingRule?.matchMode ?? .allWords)
+        _pattern = State(initialValue: existingRule?.pattern ?? "")
+        _enabled = State(initialValue: existingRule?.enabled ?? true)
+    }
+
+    private var availableApps: [String] {
+        CustomHideRule.normalizeApps(Array(viewModel.coreAppCounts.keys) + selectedApps)
+    }
+
+    private var draftRule: CustomHideRule {
+        CustomHideRule(
+            id: existingRule?.id ?? UUID().uuidString.lowercased(),
+            apps: allApps ? [] : selectedApps,
+            field: field,
+            matchMode: matchMode,
+            pattern: field == .app ? "" : pattern.trimmingCharacters(in: .whitespacesAndNewlines),
+            enabled: enabled
+        )
+    }
+
+    private var previewResult: Result<Int, Error> {
+        viewModel.previewCustomHideRule(draftRule)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("App Scope") {
+                    Toggle("All Apps", isOn: $allApps)
+                    if !allApps {
+                        ForEach(availableApps, id: \.self) { app in
+                            Button {
+                                if selectedApps.contains(app) {
+                                    selectedApps.removeAll { $0 == app }
+                                } else {
+                                    selectedApps = CustomHideRule.normalizeApps(selectedApps + [app])
+                                }
+                            } label: {
+                                HStack {
+                                    Text(app).foregroundStyle(.primary)
+                                    Spacer()
+                                    if selectedApps.contains(app) {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(NotifdexTheme.prussian)
+                                    }
+                                }
+                            }
+                        }
+                        HStack {
+                            TextField("Add app name…", text: $customAppText)
+                            Button("Add") {
+                                let trimmed = customAppText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty else { return }
+                                selectedApps = CustomHideRule.normalizeApps(selectedApps + [trimmed])
+                                customAppText = ""
+                            }
+                            .disabled(customAppText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                }
+
+                Section("Match Criteria") {
+                    Picker("Match in", selection: $field) {
+                        ForEach(CustomHideRuleField.allCases) { f in
+                            Text(f.displayLabel).tag(f)
+                        }
+                    }
+                    .onChange(of: field) { _, newValue in
+                        if newValue == .app && allApps {
+                            allApps = false
+                        }
+                    }
+
+                    if field != .app {
+                        Picker("Match logic", selection: $matchMode) {
+                            ForEach(CustomHideRuleMatchMode.allCases) { mode in
+                                Text(mode.displayLabel).tag(mode)
+                            }
+                        }
+                        TextField(matchMode.placeholder, text: $pattern)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Text(matchMode.helperText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Preview") {
+                    switch previewResult {
+                    case .success(let count):
+                        Label(
+                            count == 1 ? "Matches 1 stored alert" : "Matches \(count) stored alerts",
+                            systemImage: "eye.slash"
+                        )
+                        .foregroundStyle(.secondary)
+                    case .failure(let error):
+                        Label(error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(NotifdexTheme.sienna)
+                    }
+                }
+            }
+            .navigationTitle(existingRule == nil ? "New Hide Rule" : "Edit Hide Rule")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        viewModel.saveCustomHideRule(draftRule)
+                        dismiss()
+                    }
+                    .disabled({
+                        if case .failure = previewResult { return true }
+                        return false
+                    }())
                 }
             }
         }

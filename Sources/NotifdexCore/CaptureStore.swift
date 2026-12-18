@@ -759,6 +759,50 @@ public extension CaptureStore {
             """
     }
 
+    /// Shared SQL `LEFT JOIN` clause resolving active, non-excluded, non-conflicting
+    /// `person_match_rules` for observations without a manual `person_observations` link,
+    /// enforcing exact-over-substring precedence and rejecting ambiguous cross-person matches.
+    internal func personMatchRuleJoinSQL(
+        obsAlias: String = "o",
+        manualLinkAlias: String = "l",
+        ruleAlias: String = "m"
+    ) -> String {
+        let app = Self.appCategoryFor(obsAlias)
+        if hasMatchModeColumn {
+            let exactWhere = """
+                m1.app = \(app) AND m1.match_mode = 'exact' AND \(obsAlias).title = m1.title
+                AND \(obsAlias).id > m1.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m1", hasMatchMode: true)))
+                """
+            let subWhere = """
+                m2.app = \(app) AND m2.match_mode <> 'exact' AND \(Self.substringMatchSQL(obsAlias: obsAlias, ruleAlias: "m2"))
+                AND \(obsAlias).id > m2.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m2", hasMatchMode: true)))
+                """
+            return """
+                LEFT JOIN person_match_rules \(ruleAlias) ON \(ruleAlias).id = (
+                    CASE
+                        WHEN \(manualLinkAlias).person_id IS NOT NULL
+                          OR EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = \(obsAlias).id)
+                        THEN NULL
+                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 1
+                        THEN (SELECT m1.id FROM person_match_rules m1 WHERE \(exactWhere) ORDER BY m1.id LIMIT 1)
+                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) > 1
+                        THEN NULL
+                        WHEN (SELECT count(DISTINCT m2.person_id) FROM person_match_rules m2 WHERE \(subWhere)) = 1
+                        THEN (SELECT m2.id FROM person_match_rules m2 WHERE \(subWhere) ORDER BY m2.id LIMIT 1)
+                        ELSE NULL
+                    END
+                )
+                """
+        } else {
+            return """
+                LEFT JOIN person_match_rules \(ruleAlias)
+                  ON \(manualLinkAlias).person_id IS NULL AND \(ruleAlias).app = \(app) AND \(ruleAlias).title = \(obsAlias).title
+                  AND \(obsAlias).id > \(ruleAlias).after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: ruleAlias, hasMatchMode: false)))
+                  AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = \(obsAlias).id)
+                """
+        }
+    }
+
     private static func likePattern(for text: String, mode: PersonMatchMode) -> String {
         let escaped = text
             .replacingOccurrences(of: "\\", with: "\\\\")
@@ -1098,40 +1142,7 @@ public extension CaptureStore {
             order = query.order == .newestFirst ? "w.due_at DESC, o.id ASC" : "w.due_at ASC, o.id DESC"
         default: order = "o.id DESC"
         }
-        let ruleJoin: String
-        if hasMatchModeColumn {
-            let exactWhere = """
-                m1.app = \(app) AND m1.match_mode = 'exact' AND o.title = m1.title
-                AND o.id > m1.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m1", hasMatchMode: true)))
-                """
-            let subWhere = """
-                m2.app = \(app) AND m2.match_mode <> 'exact' AND \(Self.substringMatchSQL(obsAlias: "o", ruleAlias: "m2"))
-                AND o.id > m2.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m2", hasMatchMode: true)))
-                """
-            ruleJoin = """
-                LEFT JOIN person_match_rules m ON m.id = (
-                    CASE
-                        WHEN l.person_id IS NOT NULL
-                          OR EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
-                        THEN NULL
-                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 1
-                        THEN (SELECT m1.id FROM person_match_rules m1 WHERE \(exactWhere) ORDER BY m1.id LIMIT 1)
-                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) > 1
-                        THEN NULL
-                        WHEN (SELECT count(DISTINCT m2.person_id) FROM person_match_rules m2 WHERE \(subWhere)) = 1
-                        THEN (SELECT m2.id FROM person_match_rules m2 WHERE \(subWhere) ORDER BY m2.id LIMIT 1)
-                        ELSE NULL
-                    END
-                )
-                """
-        } else {
-            ruleJoin = """
-                LEFT JOIN person_match_rules m
-                  ON l.person_id IS NULL AND m.app = \(app) AND m.title = o.title
-                  AND o.id > m.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m", hasMatchMode: false)))
-                  AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
-                """
-        }
+        let ruleJoin = personMatchRuleJoinSQL(obsAlias: "o", manualLinkAlias: "l", ruleAlias: "m")
         let fromClause = """
             FROM observations o
             LEFT JOIN observation_work w ON w.observation_id = o.id

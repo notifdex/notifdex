@@ -447,18 +447,21 @@ public extension CaptureStore {
             let capturedAt: Double
         }
 
+        let ruleJoin = personMatchRuleJoinSQL(obsAlias: "o", manualLinkAlias: "l", ruleAlias: "m")
         let rawEvents = try readRows("""
-            SELECT po.person_id,
+            SELECT coalesce(l.person_id, m.person_id) AS resolved_person_id,
                    o.source_id,
                    COALESCE(NULLIF(MAX(o.app_label), ''), 'Unknown app') AS app_name,
                    MAX(o.title) AS title,
                    MAX(o.subtitle) AS subtitle,
                    MAX(o.body) AS body,
                    MAX(o.captured_at) AS event_time
-            FROM person_observations po
-            JOIN observations o ON o.id = po.observation_id
-            WHERE NOT \(hiddenClause)
-            GROUP BY po.person_id, o.source_id, o.source_event_id
+            FROM observations o
+            LEFT JOIN person_observations l ON l.observation_id = o.id
+            \(ruleJoin)
+            WHERE coalesce(l.person_id, m.person_id) IS NOT NULL
+              AND NOT \(hiddenClause)
+            GROUP BY resolved_person_id, o.source_id, o.source_event_id
             ORDER BY event_time DESC
             """) { row in
             let rawApp = columnString(row, 2)
@@ -523,19 +526,22 @@ public extension CaptureStore {
             workspacesByPerson[pair.personID, default: []].append(pair.workspaceID)
         }
 
-        // Open follow-ups by person (excluding hidden observations and collapsing cross-device twins)
+        // Open follow-ups by person (including auto-matched rules, excluding hidden observations, and collapsing cross-device twins)
         let rawFollowUps = try readRows("""
-            SELECT po.person_id,
+            SELECT coalesce(l.person_id, m.person_id) AS resolved_person_id,
                    o.source_id,
                    coalesce(nullif(o.app_label, ''), 'Unknown'),
                    o.title,
                    o.subtitle,
                    o.body,
                    o.captured_at
-            FROM person_observations po
-            JOIN observations o ON o.id = po.observation_id
-            JOIN observation_work ow ON ow.observation_id = po.observation_id
-            WHERE ow.due_at IS NOT NULL AND ow.done = 0 AND NOT \(hiddenClause)
+            FROM observation_work ow
+            JOIN observations o ON o.id = ow.observation_id
+            LEFT JOIN person_observations l ON l.observation_id = o.id
+            \(ruleJoin)
+            WHERE ow.due_at IS NOT NULL AND ow.done = 0
+              AND coalesce(l.person_id, m.person_id) IS NOT NULL
+              AND NOT \(hiddenClause)
             ORDER BY o.captured_at DESC
             """) { row -> DeduplicatedEvent in
             let rawApp = columnString(row, 2)

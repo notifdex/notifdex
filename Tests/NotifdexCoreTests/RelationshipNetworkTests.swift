@@ -343,4 +343,164 @@ final class RelationshipNetworkTests: XCTestCase {
         XCTAssertEqual(node.totalInteractionCount, 1)
         XCTAssertEqual(node.appCounts["Discord"], 1)
     }
+
+    func testRelationshipNetworkIncludesAutoMatchedPersonMatchRulesAndRespectsExclusionsPrecedenceAndHides() throws {
+        let now: Double = 1_760_000_000
+        let day: Double = 86_400
+        let runID = try store.startRun(at: now - 30 * day)
+
+        let alexID = try store.createPerson(name: "Alex Rivera")
+        let alexChenID = try store.createPerson(name: "Alex Chen")
+        let samChenID = try store.createPerson(name: "Sam Chen")
+
+        // Manual older observation for Alex Rivera (21 days ago).
+        let oldManualID = try recordObservation(
+            runID: runID,
+            eventID: "alex-old-manual",
+            app: "Messages",
+            title: "Alex Rivera",
+            body: "Old manual message",
+            at: now - 21 * day
+        )
+        try store.link(oldManualID, to: alexID)
+
+        // Future-only rule for Alex Rivera on Messages (exact) and X (startsWith).
+        let beforeRuleID = try recordObservation(
+            runID: runID,
+            eventID: "alex-before-rule",
+            app: "Messages",
+            title: "Alex Rivera",
+            body: "Captured before rule creation",
+            at: now - 15 * day
+        )
+        _ = beforeRuleID
+
+        try store.addPersonMatchRule(
+            person: alexID,
+            app: "Messages",
+            title: "Alex Rivera",
+            matchMode: .exact,
+            includeExisting: false
+        )
+        try store.addPersonMatchRule(
+            person: alexID,
+            app: "X",
+            title: "Alex Rivera",
+            matchMode: .startsWith,
+            includeExisting: true
+        )
+
+        // Recent auto-matched notifications via exact rule and substring rule (with Twitter -> X normalization).
+        let recentExactID = try recordObservation(
+            runID: runID,
+            eventID: "alex-auto-exact",
+            app: "Messages",
+            title: "Alex Rivera",
+            body: "Checking in yesterday",
+            at: now - 1 * day
+        )
+        try store.schedule(recentExactID, dueAt: now + day)
+
+        _ = try recordObservation(
+            runID: runID,
+            eventID: "alex-auto-sub",
+            app: "Twitter",
+            title: "Alex Rivera liked your post",
+            body: "Nice launch!",
+            at: now - 12 * 3600
+        )
+
+        // Explicitly unlinked observation must remain excluded even though it matches the rule.
+        let unlinkedID = try recordObservation(
+            runID: runID,
+            eventID: "alex-unlinked",
+            app: "Messages",
+            title: "Alex Rivera",
+            body: "Not actually Alex",
+            at: now - 2 * 3600
+        )
+        try store.link(unlinkedID, to: nil)
+
+        // Hidden observations (individual hide, legacy inbox_filters, and custom hide rule) must stay excluded.
+        let individuallyHiddenID = try recordObservation(
+            runID: runID,
+            eventID: "alex-hidden-individual",
+            app: "Messages",
+            title: "Alex Rivera",
+            body: "Hidden individually",
+            at: now - 3600
+        )
+        try store.hideAlerts([individuallyHiddenID])
+
+        _ = try recordObservation(
+            runID: runID,
+            eventID: "alex-hidden-legacy",
+            app: "Messages",
+            title: "Alex Rivera",
+            body: "PROMO_LEGACY_HIDE",
+            at: now - 1800
+        )
+        try store.addHideRule(InboxRuleMatch(app: "Messages", field: .body, text: "PROMO_LEGACY_HIDE"))
+
+        _ = try recordObservation(
+            runID: runID,
+            eventID: "alex-hidden-custom",
+            app: "Messages",
+            title: "Alex Rivera",
+            body: "Automated digest #42",
+            at: now - 900
+        )
+        try store.saveCustomHideRule(CustomHideRule(
+            apps: ["Messages"],
+            field: .body,
+            matchMode: .exactPhrase,
+            pattern: "Automated digest"
+        ))
+
+        // Exact-over-substring precedence & ambiguous cross-person substring rejection on Slack.
+        try store.addPersonMatchRule(person: alexID, app: "Slack", title: "Alex", matchMode: .startsWith, includeExisting: true)
+        try store.addPersonMatchRule(person: alexChenID, app: "Slack", title: "Alex Chen", matchMode: .exact, includeExisting: true)
+        try store.addPersonMatchRule(person: samChenID, app: "Slack", title: "Chen", matchMode: .contains, includeExisting: true)
+
+        _ = try recordObservation(
+            runID: runID,
+            eventID: "slack-exact-chen",
+            app: "Slack",
+            title: "Alex Chen",
+            body: "Direct ping",
+            at: now - 6 * 3600
+        )
+        _ = try recordObservation(
+            runID: runID,
+            eventID: "slack-ambiguous",
+            app: "Slack",
+            title: "Alex Chen in #general",
+            body: "Should stay unlinked",
+            at: now - 3 * 3600
+        )
+
+        let snapshot = try store.relationshipNetworkSnapshot(window: .thirtyDays, now: now)
+
+        let alexNode = try XCTUnwrap(snapshot.nodes.first { $0.personID == alexID })
+        // Expected for Alex Rivera: oldManualID + recentExactID + alex-auto-sub = 3 total & 3 in 30d window.
+        // Excluded: beforeRuleID (after_observation_id), unlinkedID, 3 hidden alerts, slack-exact-chen (exact wins), slack-ambiguous.
+        XCTAssertEqual(alexNode.interactionCount, 3)
+        XCTAssertEqual(alexNode.totalInteractionCount, 3)
+        XCTAssertEqual(alexNode.lastInteractionAt, now - 12 * 3600)
+        XCTAssertEqual(alexNode.appCounts["Messages"], 2)
+        XCTAssertEqual(alexNode.appCounts["X"], 1)
+        XCTAssertEqual(alexNode.openFollowUpCount, 1)
+        XCTAssertEqual(alexNode.computedRing, .occasional)
+
+        let alexChenNode = try XCTUnwrap(snapshot.nodes.first { $0.personID == alexChenID })
+        XCTAssertEqual(alexChenNode.interactionCount, 1)
+        XCTAssertEqual(alexChenNode.lastInteractionAt, now - 6 * 3600)
+        XCTAssertEqual(alexChenNode.appCounts["Slack"], 1)
+        XCTAssertEqual(alexChenNode.computedRing, .infrequent)
+
+        let samChenNode = try XCTUnwrap(snapshot.nodes.first { $0.personID == samChenID })
+        XCTAssertEqual(samChenNode.interactionCount, 0)
+        XCTAssertNil(samChenNode.lastInteractionAt)
+        XCTAssertEqual(samChenNode.computedRing, .quiet)
+    }
 }

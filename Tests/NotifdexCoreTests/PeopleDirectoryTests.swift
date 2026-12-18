@@ -225,4 +225,57 @@ final class PeopleDirectoryTests: XCTestCase {
         // Verify strictly read-only: no people auto-created.
         XCTAssertEqual(try store.people().map(\.id), [existingPersonID])
     }
+
+    func testRecentActivityOrderReflectsAutoMatchedRuleNotifications() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let now: Double = 1_760_000_000
+        let day: Double = 86_400
+        let run = try store.startRun(at: now - 30 * day)
+
+        func capture(eventID: String, app: String, title: String, body: String, at: Double) throws -> Int64 {
+            try store.record(
+                Observation(
+                    sourceID: "mac",
+                    sourceEventID: eventID,
+                    capturedAt: at,
+                    description: "\(app), \(title), \(body)",
+                    title: title,
+                    subtitle: "",
+                    body: body,
+                    explicitOrigin: .mac,
+                    explicitAppLabel: app
+                ),
+                runID: run
+            )
+            return try XCTUnwrap(store.inbox(InboxQuery(search: body)).first?.id)
+        }
+
+        let manualOnly = try store.createPerson(name: "Manual Contact")
+        let autoMatched = try store.createPerson(name: "Auto Contact")
+
+        // Manual Contact has a manually linked alert from 10 days ago.
+        let manualObs = try capture(eventID: "m1", app: "Messages", title: "Manual Contact", body: "Ten days ago", at: now - 10 * day)
+        try store.link(manualObs, to: manualOnly)
+
+        // Auto Contact has a manually linked alert from 21 days ago, plus an auto-matched alert from yesterday.
+        let oldAutoObs = try capture(eventID: "a1", app: "Messages", title: "Auto Contact", body: "Three weeks ago", at: now - 21 * day)
+        try store.link(oldAutoObs, to: autoMatched)
+        try store.addPersonMatchRule(person: autoMatched, app: "Messages", title: "Auto Contact", matchMode: .exact, includeExisting: false)
+        _ = try capture(eventID: "a2", app: "Messages", title: "Auto Contact", body: "Yesterday via rule", at: now - 1 * day)
+
+        let snapshot = try store.relationshipNetworkSnapshot(window: .thirtyDays, now: now)
+        let nodesByID = Dictionary(uniqueKeysWithValues: snapshot.nodes.map { ($0.personID, $0) })
+        let sections = PeopleDirectory.sections(
+            people: try store.people(),
+            nodesByPersonID: nodesByID,
+            identitiesByPersonID: [:],
+            workspacesByID: [:],
+            query: "",
+            order: .recentActivity
+        )
+
+        let recentSection = try XCTUnwrap(sections.first { $0.id == "recent" })
+        XCTAssertEqual(recentSection.entries.map(\.person.id), [autoMatched, manualOnly])
+        XCTAssertEqual(recentSection.entries.first?.lastInteractionAt, now - 1 * day)
+    }
 }

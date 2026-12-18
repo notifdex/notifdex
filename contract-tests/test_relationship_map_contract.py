@@ -25,7 +25,8 @@ class RelationshipMapContractTests(unittest.TestCase):
 
     def test_relationship_activity_deduplicates_banner_revisions(self):
         core = CORE_NETWORK.read_text(encoding="utf-8")
-        self.assertIn("GROUP BY po.person_id, o.source_id, o.source_event_id", core)
+        self.assertIn("GROUP BY resolved_person_id, o.source_id, o.source_event_id", core)
+        self.assertIn("personMatchRuleJoinSQL(", core)
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ public enum PrivacyConsentDisclosureID: String, Codable, CaseIterable, Equatable
     case redactionBestEffortOnly = "redaction_best_effort_only"
     case safeguardDisabledWarning = "safeguard_disabled_warning"
     case legacyUnrestrictedMigration = "legacy_unrestricted_migration"
+    case githubReleaseUpdateCheck = "github_release_update_check"
 }
 
 public struct PrivacyPolicyChange: Identifiable, Codable, Equatable, Sendable {
@@ -155,6 +156,14 @@ public enum PrivacyPolicyPlanner {
             diffLocalAgent(
                 current: current.localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: false),
                 proposed: proposed.localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: false),
+                into: &changes
+            )
+        }
+
+        if current.platform.supportsAutomaticUpdateChecks && proposed.platform.supportsAutomaticUpdateChecks {
+            diffUpdateChecks(
+                current: current.updateChecks ?? UpdateCheckPrivacySpec(enabled: false),
+                proposed: proposed.updateChecks ?? UpdateCheckPrivacySpec(enabled: false),
                 into: &changes
             )
         }
@@ -792,4 +801,27 @@ public enum PrivacyPolicyPlanner {
         return "\(count) of 4 safeguards on"
     }
     #endif
+
+    // MARK: - Automatic Update Checks Gate (macOS)
+
+    private static func diffUpdateChecks(
+        current: UpdateCheckPrivacySpec,
+        proposed: UpdateCheckPrivacySpec,
+        into changes: inout [PrivacyPolicyChange]
+    ) {
+        guard current.enabled != proposed.enabled else { return }
+        let widening = proposed.enabled
+        changes.append(PrivacyPolicyChange(
+            id: "updateChecks.enabled",
+            gate: .updateChecks,
+            field: "updateChecks.enabled",
+            title: widening ? "Enable automatic update checks" : "Disable automatic update checks",
+            beforeSummary: current.enabled ? "Daily (GitHub Releases)" : "Off (manual only)",
+            afterSummary: proposed.enabled ? "Daily (GitHub Releases)" : "Off (manual only)",
+            direction: widening ? .widening : .tightening,
+            irreversibility: .reversible,
+            requiresExplicitConsent: widening,
+            disclosures: widening ? [.githubReleaseUpdateCheck] : []
+        ))
+    }
 }

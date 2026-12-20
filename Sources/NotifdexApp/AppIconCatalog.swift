@@ -39,8 +39,13 @@ enum AppIconCatalog {
         NSApp.applicationIconImage = image
     }
 
-    static func menuBarImage(style: MenuBarIconStyle, dotColor: NSColor? = nil, dotKey: String = "none") -> NSImage {
-        let cacheKey = "\(style.rawValue):\(dotKey)"
+    static func menuBarImage(
+        style: MenuBarIconStyle,
+        dotColor: NSColor? = nil,
+        dotKey: String = "none",
+        hasUpdateBadge: Bool = false
+    ) -> NSImage {
+        let cacheKey = "\(style.rawValue):\(dotKey):\(hasUpdateBadge ? "upd" : "std")"
         if let cached = cachedMenuBarImages[cacheKey] {
             return cached
         }
@@ -79,15 +84,43 @@ enum AppIconCatalog {
             ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.75))
             ctx.setLineWidth(0.7)
             ctx.strokeEllipse(in: dotRect.insetBy(dx: 0.35, dy: 0.35))
+        } else if hasUpdateBadge {
+            drawUpdateArrowBadge(in: ctx)
         }
 
         guard let cgImage = ctx.makeImage() else {
             return NSImage(systemSymbolName: "tray.full", accessibilityDescription: "Notifdex") ?? NSImage()
         }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: 18, height: 18))
-        image.isTemplate = (style == .monochrome && dotColor == nil)
+        image.isTemplate = (style == .monochrome && dotColor == nil && !hasUpdateBadge)
         cachedMenuBarImages[cacheKey] = image
         return image
+    }
+
+    private static func drawUpdateArrowBadge(in ctx: CGContext) {
+        let badgeRect = CGRect(x: 10.6, y: 10.6, width: 7.0, height: 7.0)
+        ctx.setFillColor(CGColor(srgbRed: 0.22, green: 0.56, blue: 0.94, alpha: 1.0))
+        ctx.fillEllipse(in: badgeRect)
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85))
+        ctx.setLineWidth(0.65)
+        ctx.strokeEllipse(in: badgeRect.insetBy(dx: 0.32, dy: 0.32))
+
+        // Crisp upward arrow inside the circular badge (CoreGraphics origin is bottom-left).
+        let midX = badgeRect.midX
+        let bottomY = badgeRect.minY + 1.8
+        let topY = badgeRect.maxY - 1.7
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1.0))
+        ctx.setLineWidth(1.15)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: midX, y: bottomY))
+        ctx.addLine(to: CGPoint(x: midX, y: topY))
+        ctx.move(to: CGPoint(x: midX - 1.65, y: topY - 1.55))
+        ctx.addLine(to: CGPoint(x: midX, y: topY))
+        ctx.addLine(to: CGPoint(x: midX + 1.65, y: topY - 1.55))
+        ctx.strokePath()
     }
 
     private static func fillRounded(_ ctx: CGContext, rect: CGRect, radius: CGFloat, color: CGColor) {

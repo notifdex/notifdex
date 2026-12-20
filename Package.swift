@@ -57,6 +57,7 @@ let package = Package(
                 "Sources/NotifdexCore/RelationshipTemplate.swift",
                 "Sources/NotifdexCore/RelativeTimeFormat.swift",
                 "Sources/NotifdexCore/StorageManagement.swift",
+                "Sources/NotifdexCore/UpdateChecker.swift",
                 "Sources/NotifdexCore/UtilityModalLayout.swift",
                 "Sources/NotifdexCore/WatchPulseSnapshot.swift",
                 "Sources/NotifdexCore/WindowChromeLayout.swift"

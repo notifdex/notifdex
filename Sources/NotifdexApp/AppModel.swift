@@ -89,6 +89,7 @@ final class AppModel: ObservableObject {
     @Published var uiError: String?
     @Published var onboardingDismissed: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingDismissed")
     @Published var onboardingIPhoneAcknowledged: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingIPhoneAcknowledged")
+    @Published var onboardingUpdateCheckDecided: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.onboardingUpdateCheckDecided")
     @Published var showingOnboardingChecklist = false
     @Published var sidebarCollapsed: Bool = UserDefaults.standard.bool(forKey: "notifdex.macos.sidebarCollapsed")
     @Published var inspectorAvailable = true
@@ -148,6 +149,12 @@ final class AppModel: ObservableObject {
     @Published var menuBarSnapshot = MenuBarSnapshot()
     @Published var menuBarPopoverOpen = false
     @Published var menuBarBusy = false
+    @Published var updateCheckCache: UpdateCheckCache = AppModel.loadUpdateCheckCache()
+    @Published var updateCheckInFlight = false
+    @Published var updateCheckStatusMessage: String?
+    @Published var updateCheckError: String?
+    @Published var updateBrewCopied = false
+    private let updateChecker = UpdateChecker()
     private let loginQueue = DispatchQueue(label: "com.notifdex.login", qos: .utility)
     let worker: CaptureWorker
     let appearance: AppearanceSettings
@@ -188,6 +195,7 @@ final class AppModel: ObservableObject {
                 Task { @MainActor in
                     self?.worker.setSleeping(false)
                     self?.triggerAutoSync(.foreground)
+                    self?.checkForUpdatesInBackgroundIfDue()
                 }
             },
             center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -227,6 +235,7 @@ final class AppModel: ObservableObject {
                 self.worker.refreshFullDiskAccess()
                 self.triggerAutoSync(.foreground)
                 self.refreshPrivacyStatus()
+                self.checkForUpdatesInBackgroundIfDue()
             }
         }
         setupAutoSyncEngine()
@@ -251,6 +260,7 @@ final class AppModel: ObservableObject {
             }
             if becameReady {
                 self.refreshPrivacyStatus()
+                self.checkForUpdatesInBackgroundIfDue()
             } else {
                 self.recomputePrivacyDriftLocally()
             }
@@ -295,6 +305,7 @@ final class AppModel: ObservableObject {
             enabledApps: state.settings?.apps.filter(\.enabled).map(\.name) ?? [],
             totalCaptured: state.total,
             iphoneStepAcknowledged: onboardingIPhoneAcknowledged,
+            updateCheckPreferenceDecided: onboardingUpdateCheckDecided || automaticUpdateChecksEnabled,
             dismissed: onboardingDismissed
         )
     }
@@ -318,6 +329,23 @@ final class AppModel: ObservableObject {
     func acknowledgeIPhoneStep() {
         onboardingIPhoneAcknowledged = true
         UserDefaults.standard.set(true, forKey: "notifdex.macos.onboardingIPhoneAcknowledged")
+    }
+
+    func markUpdateCheckOnboardingDecided() {
+        onboardingUpdateCheckDecided = true
+        if !CommandLine.arguments.contains("--smoke-test") {
+            UserDefaults.standard.set(true, forKey: "notifdex.macos.onboardingUpdateCheckDecided")
+        }
+    }
+
+    func enableAutomaticUpdateChecksFromOnboarding() {
+        requestAutomaticUpdateChecksChange(true) { [weak self] in
+            self?.markUpdateCheckOnboardingDecided()
+        }
+    }
+
+    func keepAutomaticUpdateChecksOffFromOnboarding() {
+        markUpdateCheckOnboardingDecided()
     }
 
     func setSidebarCollapsed(_ collapsed: Bool) {
@@ -1099,6 +1127,22 @@ final class AppModel: ObservableObject {
         )
     }
 
+    func requestAutomaticUpdateChecksChange(_ enabled: Bool, onApplied: (() -> Void)? = nil) {
+        var proposed = currentPrivacySpec
+        proposed.updateChecks = UpdateCheckPrivacySpec(enabled: enabled)
+        requestPrivacyChange(
+            to: proposed,
+            title: enabled ? "Enable Automatic Update Checks?" : "Turn Off Automatic Update Checks",
+            subtitle: enabled
+                ? "Checks GitHub Releases anonymously at most once per day for newer Notifdex versions."
+                : "Stops automatic background checks. You can still check manually anytime.",
+            onApplied: { [weak self] in
+                self?.markUpdateCheckOnboardingDecided()
+                onApplied?()
+            }
+        )
+    }
+
     func requestOpenFullDiskAccessSettings() {
         let current = currentPrivacySpec
         var proposed = current
@@ -1206,11 +1250,15 @@ final class AppModel: ObservableObject {
         let current = currentPrivacySpec
         privacyError = nil
 
-        if current.capture != proposed.capture {
+        if current.capture != proposed.capture || current.updateChecks != proposed.updateChecks {
+            let shouldCheckUpdatesNow = (proposed.updateChecks?.enabled == true) && (current.updateChecks?.enabled != true)
             change { settings in
                 settings = PrivacyPolicyProjection.apply(proposed, to: settings)
             } onSuccess: { [weak self] in
                 self?.refreshPrivacyStatus()
+                if shouldCheckUpdatesNow {
+                    self?.checkForUpdatesInBackgroundIfDue()
+                }
             }
         }
 
@@ -1681,6 +1729,190 @@ final class AppModel: ObservableObject {
         } else {
             pendingDeepLink = link
         }
+    }
+
+    // MARK: - Software Updates (Issue #368)
+
+    private static let updateCheckCacheDefaultsKey = "notifdex.macos.updateCheckCache"
+
+    private static func loadUpdateCheckCache() -> UpdateCheckCache {
+        guard !CommandLine.arguments.contains("--smoke-test"),
+              let data = UserDefaults.standard.data(forKey: updateCheckCacheDefaultsKey),
+              let decoded = try? JSONDecoder().decode(UpdateCheckCache.self, from: data) else {
+            return UpdateCheckCache()
+        }
+        return decoded
+    }
+
+    private func persistUpdateCheckCache(_ cache: UpdateCheckCache) {
+        updateCheckCache = cache
+        guard !CommandLine.arguments.contains("--smoke-test") else { return }
+        if let data = try? JSONEncoder().encode(cache) {
+            UserDefaults.standard.set(data, forKey: Self.updateCheckCacheDefaultsKey)
+        }
+    }
+
+    var currentAppVersion: SemanticVersion {
+        if let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           let parsed = SemanticVersion(raw) {
+            return parsed
+        }
+        return SemanticVersion(major: 0, minor: 0, patch: 0)
+    }
+
+    var currentAppVersionDisplay: String {
+        if let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "v\(raw)"
+        }
+        return "dev"
+    }
+
+    var automaticUpdateChecksEnabled: Bool {
+        state.settings?.automaticUpdateChecksEnabled ?? false
+    }
+
+    var visibleAvailableUpdate: UpdateRelease? {
+        UpdateChecker.visibleAvailableUpdate(
+            currentVersion: currentAppVersion,
+            latestRelease: updateCheckCache.latestRelease,
+            dismissedTag: updateCheckCache.dismissedTag
+        )
+    }
+
+    var latestAvailableUpdate: UpdateRelease? {
+        guard let latest = updateCheckCache.latestRelease,
+              UpdateChecker.isUpdateAvailable(currentVersion: currentAppVersion, latestRelease: latest) else {
+            return nil
+        }
+        return latest
+    }
+
+    var hasAvailableUpdateBadge: Bool {
+        visibleAvailableUpdate != nil
+    }
+
+    func checkForUpdatesInBackgroundIfDue() {
+        guard !CommandLine.arguments.contains("--smoke-test"),
+              !updateCheckInFlight,
+              state.ready,
+              automaticUpdateChecksEnabled else {
+            return
+        }
+        let currentVersion = currentAppVersion
+        let cache = updateCheckCache
+        let checker = updateChecker
+        guard UpdateChecker.shouldPerformBackgroundCheck(
+            automaticChecksEnabled: true,
+            lastCheckedAt: cache.lastCheckedAt
+        ) else {
+            return
+        }
+
+        updateCheckInFlight = true
+        Task { [weak self] in
+            defer {
+                Task { @MainActor in
+                    self?.updateCheckInFlight = false
+                }
+            }
+            if let (_, updatedCache) = try? await checker.checkForUpdates(
+                currentVersion: currentVersion,
+                cache: cache,
+                automaticChecksEnabled: true,
+                manual: false
+            ) {
+                await MainActor.run {
+                    self?.persistUpdateCheckCache(updatedCache)
+                }
+            }
+        }
+    }
+
+    func checkForUpdatesManually() {
+        guard !updateCheckInFlight else { return }
+        updateCheckInFlight = true
+        updateCheckError = nil
+        updateCheckStatusMessage = "Checking GitHub Releases…"
+
+        let currentVersion = currentAppVersion
+        let cache = updateCheckCache
+        let autoEnabled = automaticUpdateChecksEnabled
+        let checker = updateChecker
+
+        Task { [weak self] in
+            do {
+                let (result, rawUpdatedCache) = try await checker.checkForUpdates(
+                    currentVersion: currentVersion,
+                    cache: cache,
+                    automaticChecksEnabled: autoEnabled,
+                    manual: true
+                )
+                await MainActor.run {
+                    guard let self else { return }
+                    var updatedCache = rawUpdatedCache
+                    switch result {
+                    case .updateAvailable(let release):
+                        // Manual check un-dismisses the release so the user can act on it.
+                        if updatedCache.dismissedTag == release.tagName {
+                            updatedCache.dismissedTag = nil
+                        }
+                        self.persistUpdateCheckCache(updatedCache)
+                        self.updateCheckStatusMessage = "Update available: \(release.tagName)"
+                    case .notModified(let cached):
+                        if let cached, cached.version > currentVersion {
+                            if updatedCache.dismissedTag == cached.tagName {
+                                updatedCache.dismissedTag = nil
+                            }
+                            self.persistUpdateCheckCache(updatedCache)
+                            self.updateCheckStatusMessage = "Update available: \(cached.tagName)"
+                        } else {
+                            self.persistUpdateCheckCache(updatedCache)
+                            self.updateCheckStatusMessage = "You're up to date (\(self.currentAppVersionDisplay))."
+                        }
+                    case .upToDate:
+                        self.persistUpdateCheckCache(updatedCache)
+                        self.updateCheckStatusMessage = "You're up to date (\(self.currentAppVersionDisplay))."
+                    case .skippedByPolicy:
+                        self.updateCheckStatusMessage = nil
+                    }
+                    self.updateCheckInFlight = false
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.updateCheckStatusMessage = nil
+                    self.updateCheckError = error.localizedDescription
+                    self.updateCheckInFlight = false
+                }
+            }
+        }
+    }
+
+    func dismissAvailableUpdate() {
+        guard let release = visibleAvailableUpdate else { return }
+        var cache = updateCheckCache
+        cache.dismissedTag = release.tagName
+        persistUpdateCheckCache(cache)
+    }
+
+    func copyBrewUpgradeCommand() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(UpdateChecker.brewUpgradeCommand, forType: .string)
+        updateBrewCopied = true
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            await MainActor.run {
+                self?.updateBrewCopied = false
+            }
+        }
+    }
+
+    func openLatestReleasePage() {
+        let url = visibleAvailableUpdate?.htmlURL
+            ?? latestAvailableUpdate?.htmlURL
+            ?? UpdateChecker.releasesPageURL
+        NSWorkspace.shared.open(url)
     }
 }
 #endif

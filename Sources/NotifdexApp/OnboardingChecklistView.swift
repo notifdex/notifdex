@@ -90,6 +90,40 @@ struct OnboardingChecklistView: View {
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                     }
                 }
+
+                let updateDetail: String = if appModel.automaticUpdateChecksEnabled {
+                    "Enabled — checks GitHub Releases anonymously once a day. Change anytime in Settings → General."
+                } else if progress.isAutomaticUpdatesStepComplete {
+                    "Off — manual checks only. Change anytime in Settings → General."
+                } else {
+                    "Anonymously check GitHub Releases once a day for new macOS versions (zero telemetry). You can change this anytime in Settings."
+                }
+                stepRow(
+                    number: 5,
+                    title: MacOnboardingStep.automaticUpdates.title,
+                    detail: updateDetail,
+                    done: progress.isAutomaticUpdatesStepComplete,
+                    highlighted: progress.nextRecommendedStep == .automaticUpdates
+                ) {
+                    if !progress.isAutomaticUpdatesStepComplete {
+                        HStack(spacing: 6) {
+                            Button("Enable") {
+                                appModel.enableAutomaticUpdateChecksFromOnboarding()
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+
+                            Button("Keep off") {
+                                appModel.keepAutomaticUpdateChecksOffFromOnboarding()
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        }
+                    } else {
+                        Button("Settings") {
+                            appModel.openSettings(tab: .general)
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    }
+                }
             }
 
             Text("Everything stays local in SQLite by default. Closing App Center keeps Notifdex collecting in the menu bar.")

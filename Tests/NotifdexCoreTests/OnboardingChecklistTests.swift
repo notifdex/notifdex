@@ -29,7 +29,7 @@ final class OnboardingChecklistTests: XCTestCase {
         )
         XCTAssertTrue(progress.isAllComplete)
         XCTAssertFalse(progress.shouldShowBanner, "Existing users with permission and captured alerts must not be spammed")
-        XCTAssertEqual(progress.completedCount, 4)
+        XCTAssertEqual(progress.completedCount, 5)
         XCTAssertNil(progress.nextRecommendedStep)
     }
 
@@ -67,6 +67,18 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertTrue(afterIPhone.shouldShowBanner)
         XCTAssertEqual(afterIPhone.completedCount, 3)
         XCTAssertEqual(afterIPhone.nextRecommendedStep, .firstCapture)
+
+        let afterUpdateChoice = MacOnboardingProgress(
+            permissionGranted: true,
+            enabledApps: ["Messages"],
+            totalCaptured: 0,
+            iphoneStepAcknowledged: true,
+            updateCheckPreferenceDecided: true,
+            dismissed: false
+        )
+        XCTAssertTrue(afterUpdateChoice.isAutomaticUpdatesStepComplete)
+        XCTAssertEqual(afterUpdateChoice.completedCount, 4)
+        XCTAssertEqual(afterUpdateChoice.nextRecommendedStep, .firstCapture)
     }
 
     func testAccessibilityPromptPolicyPromptsAtMostOncePerSessionAndShortCircuitsWhenTrusted() {

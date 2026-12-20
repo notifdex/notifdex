@@ -276,6 +276,8 @@ struct PrivacyChangePlanSheet: View {
                 return plan.proposedSpec.cloudKitSync.enabled ? "Enable iCloud Sync" : "Disable iCloud Sync"
             case "localAgent.enabled":
                 return (plan.proposedSpec.localAgent?.enabled == true) ? "Enable Local AI" : "Disable Local AI"
+            case "updateChecks.enabled":
+                return (plan.proposedSpec.updateChecks?.enabled == true) ? "Enable Update Checks" : "Disable Update Checks"
             default:
                 break
             }
@@ -354,6 +356,13 @@ struct PrivacyChangePlanSheet: View {
                 heading: "Unrestricted app allowlist warning",
                 body: "Omitting an explicit app allowlist permits AI clients to read notifications from every captured app. Explicit per-app allowlists (v2 default-deny) are strongly recommended.",
                 isHighRisk: true
+            )
+        case .githubReleaseUpdateCheck:
+            return DisclosureCopy(
+                symbol: "arrow.down.circle",
+                heading: "Anonymous GitHub Releases check (daily)",
+                body: "Sends an anonymous, ETag-cached HTTPS GET request directly to GitHub's public /repos/notifdex/notifdex/releases/latest API at most once every 24 hours. Zero Notifdex servers, cookies, device identifiers, or telemetry are sent.",
+                isHighRisk: false
             )
         }
     }

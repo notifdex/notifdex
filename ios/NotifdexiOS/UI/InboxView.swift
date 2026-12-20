@@ -3,8 +3,6 @@ import SwiftUI
 import UIKit
 
 struct InboxView: View {
-    private static let topAnchorID = "inbox-top-anchor"
-
     @ObservedObject var viewModel: AppViewModel
     var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
@@ -13,6 +11,7 @@ struct InboxView: View {
     @State private var showingHideRules = false
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
+    @State private var scrollPosition = ScrollPosition(edge: .top)
 
     private var isInSelectionMode: Bool {
         isSelecting || !selectedIDs.isEmpty
@@ -40,10 +39,11 @@ struct InboxView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                scopePicker
+
                 List {
                     inboxHeaderControls
-                        .id(Self.topAnchorID)
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -72,17 +72,15 @@ struct InboxView: View {
                     }
                 }
                 .listStyle(.plain)
+                .scrollPosition($scrollPosition)
                 .refreshable {
                     viewModel.reload()
                 }
                 .onChange(of: scrollToTopToken) { _, _ in
                     withAnimation {
-                        proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                        scrollPosition.scrollTo(edge: .top)
                     }
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                scopePicker
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !selectedIDs.isEmpty {

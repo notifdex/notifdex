@@ -754,9 +754,23 @@ struct PrivacyWorkspaceView: View {
             VStack(alignment: .leading, spacing: 5) {
                 detailFact("Local archive", value: "\(size) · \(status.observationCount.formatted()) saved (\(protectedCount.formatted()) protected)")
                 detailFact("Retention", value: "Manual cleanup only")
+                detailFact("Automatic Update Checks", value: (spec.updateChecks?.enabled == true) ? "Daily (GitHub Releases)" : "Off (manual only)")
                 detailFact("Notifdex App Telemetry", value: "None")
                 detailFact("Apple OS Crash & Hang Diagnostics", value: "macOS-Controlled")
             }
+
+            Toggle("Automatically check for macOS updates", isOn: Binding(
+                get: { spec.updateChecks?.enabled == true },
+                set: { enabled in appModel.requestAutomaticUpdateChecksChange(enabled) }
+            ))
+            .toggleStyle(.switch)
+            .font(.system(size: 12, weight: .medium))
+
+            Text("When enabled, Notifdex performs an anonymous, ETag-cached HTTPS GET directly to GitHub's public /repos/notifdex/notifdex/releases/latest API at most once every 24 hours (0 Notifdex servers, 0 cookies, 0 telemetry). Stays off in Local Only mode.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
 
             Text("Data lives in ~/Library/Application Support/Notifdex with owner-only (0600) permissions and relies on macOS FileVault when enabled. Because Notifdex is unsandboxed, other local tools running under your macOS account can read that folder, and clearing capture.db does not remove mcp-audit.db query snippets.")
                 .font(.system(size: 11.5))

@@ -5,6 +5,7 @@ public enum MacOnboardingStep: String, CaseIterable, Identifiable, Sendable {
     case chooseApps
     case iphoneForwarding
     case firstCapture
+    case automaticUpdates
 
     public var id: String { rawValue }
 
@@ -14,6 +15,7 @@ public enum MacOnboardingStep: String, CaseIterable, Identifiable, Sendable {
         case .chooseApps: "Choose apps to capture"
         case .iphoneForwarding: "Forward iPhone notifications (optional)"
         case .firstCapture: "Verify your first captured alert"
+        case .automaticUpdates: "Automatic update checks (optional)"
         }
     }
 }
@@ -23,6 +25,7 @@ public struct MacOnboardingProgress: Equatable, Sendable {
     public let enabledApps: [String]
     public let totalCaptured: Int
     public let iphoneStepAcknowledged: Bool
+    public let updateCheckPreferenceDecided: Bool
     public let dismissed: Bool
 
     public init(
@@ -30,12 +33,14 @@ public struct MacOnboardingProgress: Equatable, Sendable {
         enabledApps: [String],
         totalCaptured: Int,
         iphoneStepAcknowledged: Bool,
+        updateCheckPreferenceDecided: Bool = false,
         dismissed: Bool
     ) {
         self.permissionGranted = permissionGranted
         self.enabledApps = enabledApps
         self.totalCaptured = max(0, totalCaptured)
         self.iphoneStepAcknowledged = iphoneStepAcknowledged
+        self.updateCheckPreferenceDecided = updateCheckPreferenceDecided
         self.dismissed = dismissed
     }
 
@@ -43,11 +48,18 @@ public struct MacOnboardingProgress: Equatable, Sendable {
     public var isAppsComplete: Bool { !enabledApps.isEmpty }
     public var isIPhoneStepComplete: Bool { iphoneStepAcknowledged || totalCaptured > 0 }
     public var isFirstCaptureComplete: Bool { totalCaptured > 0 }
+    public var isAutomaticUpdatesStepComplete: Bool { updateCheckPreferenceDecided || totalCaptured > 0 }
 
     public var totalStepCount: Int { MacOnboardingStep.allCases.count }
 
     public var completedCount: Int {
-        [isAccessibilityComplete, isAppsComplete, isIPhoneStepComplete, isFirstCaptureComplete]
+        [
+            isAccessibilityComplete,
+            isAppsComplete,
+            isIPhoneStepComplete,
+            isFirstCaptureComplete,
+            isAutomaticUpdatesStepComplete
+        ]
             .filter { $0 }
             .count
     }
@@ -67,6 +79,7 @@ public struct MacOnboardingProgress: Equatable, Sendable {
         if !isAppsComplete { return .chooseApps }
         if !isIPhoneStepComplete { return .iphoneForwarding }
         if !isFirstCaptureComplete { return .firstCapture }
+        if !isAutomaticUpdatesStepComplete { return .automaticUpdates }
         return nil
     }
 }

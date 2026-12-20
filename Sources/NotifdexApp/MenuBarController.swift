@@ -79,6 +79,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             .sink { [weak self] _ in self?.updateStatusButton() }
             .store(in: &cancellables)
 
+        model.$updateCheckCache
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateStatusButton() }
+            .store(in: &cancellables)
+
         appearance.$menuBarIconStyle
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateStatusButton() }
@@ -130,7 +135,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         button.image = AppIconCatalog.menuBarImage(
             style: appearance.menuBarIconStyle,
             dotColor: dotSpec.color,
-            dotKey: dotSpec.key
+            dotKey: dotSpec.key,
+            hasUpdateBadge: model.hasAvailableUpdateBadge
         )
 
         switch readout {
@@ -268,6 +274,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let checkUpdatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdatesAction), keyEquivalent: "")
+        checkUpdatesItem.target = self
+        checkUpdatesItem.isEnabled = !model.updateCheckInFlight
+        menu.addItem(checkUpdatesItem)
+
         let communityItem = NSMenuItem(title: "Community & Support", action: nil, keyEquivalent: "")
         let communitySubmenu = NSMenu(title: "Community & Support")
         for link in NotifdexCommunityLinks.all {
@@ -321,6 +332,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     @objc private func openMenuBarSettingsAction() {
         model.openFromMenuBar(.appearanceStudio)
+    }
+
+    @objc private func checkForUpdatesAction() {
+        model.openFromMenuBar(.settings)
+        model.openSettings(tab: .general)
+        model.checkForUpdatesManually()
     }
 
     @objc private func quitAction() {

@@ -20,6 +20,7 @@ public struct CaptureSettings: Codable, Equatable {
     public var paused = false
     public var automaticRecovery = true
     public var silentDatabaseRecoveryEnabled = true
+    public var automaticUpdateChecksEnabled = false
     public var apps: [CaptureApp]
 
     enum CodingKeys: String, CodingKey {
@@ -27,6 +28,7 @@ public struct CaptureSettings: Codable, Equatable {
         case paused
         case automaticRecovery
         case silentDatabaseRecoveryEnabled
+        case automaticUpdateChecksEnabled
         case apps
     }
 
@@ -51,6 +53,7 @@ public struct CaptureSettings: Codable, Equatable {
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         automaticRecovery = try c.decodeIfPresent(Bool.self, forKey: .automaticRecovery) ?? true
         silentDatabaseRecoveryEnabled = try c.decodeIfPresent(Bool.self, forKey: .silentDatabaseRecoveryEnabled) ?? true
+        automaticUpdateChecksEnabled = try c.decodeIfPresent(Bool.self, forKey: .automaticUpdateChecksEnabled) ?? false
         apps = try c.decode([CaptureApp].self, forKey: .apps)
     }
 

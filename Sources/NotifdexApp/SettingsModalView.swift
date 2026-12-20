@@ -580,6 +580,101 @@ struct SettingsModalView: View {
                 .padding(14)
             }
             .notifdexSurface(.card)
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Software Updates")
+                                .font(.callout.weight(.medium))
+                            Text(model.currentAppVersionDisplay)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(tokens.subtleFill))
+                        }
+                        if let statusMsg = model.updateCheckStatusMessage {
+                            Text(statusMsg)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if let errorMsg = model.updateCheckError {
+                            Text(errorMsg)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else if let lastChecked = model.updateCheckCache.lastCheckedAt {
+                            Text("Last checked \(lastChecked.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Checks GitHub Releases directly with zero telemetry.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button(model.updateCheckInFlight ? "Checking…" : "Check for Updates…") {
+                        model.checkForUpdatesManually()
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    .disabled(model.updateCheckInFlight)
+                }
+                .padding(14)
+
+                Rectangle().fill(tokens.hairline).frame(height: 0.5)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Automatically check for updates", isOn: Binding(
+                        get: { model.automaticUpdateChecksEnabled },
+                        set: { enabled in model.requestAutomaticUpdateChecksChange(enabled) }
+                    ))
+                    .toggleStyle(.switch)
+
+                    Text("Sends an anonymous, ETag-cached HTTPS GET to GitHub's public /releases/latest API at most once every 24 hours. Off by default under Local Only.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(1.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+
+                if let release = model.latestAvailableUpdate {
+                    Rectangle().fill(tokens.hairline).frame(height: 0.5)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(tokens.accent)
+                            Text("Notifdex \(release.tagName) is available")
+                                .font(.callout.weight(.medium))
+                            Spacer(minLength: 0)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button(model.updateBrewCopied ? "Copied brew command" : "Copy brew upgrade") {
+                                model.copyBrewUpgradeCommand()
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                            .help(UpdateChecker.brewUpgradeCommand)
+
+                            Button("View Release") {
+                                model.openLatestReleasePage()
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        }
+
+                        Text(UpdateChecker.brewUpgradeCommand)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    .padding(14)
+                }
+            }
+            .notifdexSurface(.card)
         }
     }
 

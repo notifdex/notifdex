@@ -60,6 +60,9 @@ struct MenuBarPopoverView: View {
             if let banner = degradedBannerInfo {
                 degradedBanner(banner)
             }
+            if let update = model.visibleAvailableUpdate {
+                updateAvailableBanner(update)
+            }
             if uiState.activeTab == .feed {
                 feedSection
             } else {
@@ -288,6 +291,90 @@ struct MenuBarPopoverView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(banner.color.opacity(0.32), lineWidth: 0.5)
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 9)
+    }
+
+    // MARK: - Update Available Banner (Issue #368)
+
+    private func updateAvailableBanner(_ release: UpdateRelease) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tokens.accent)
+                Text("Update available (\(release.tagName))")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    model.dismissAvailableUpdate()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss update \(release.tagName)")
+                .help("Dismiss this release")
+            }
+
+            HStack(spacing: 6) {
+                Button {
+                    model.copyBrewUpgradeCommand()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: model.updateBrewCopied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(model.updateBrewCopied ? "Copied brew command" : "Copy brew upgrade")
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(tokens.accent)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(UpdateChecker.brewUpgradeCommand)
+
+                Button {
+                    model.openLatestReleasePage()
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Release notes")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Open \(release.htmlURL.absoluteString)")
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(tokens.accent.opacity(dark ? 0.16 : 0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(tokens.accent.opacity(0.32), lineWidth: 0.5)
         )
         .padding(.horizontal, 12)
         .padding(.top, 9)

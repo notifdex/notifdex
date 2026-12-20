@@ -31,6 +31,10 @@ public enum PrivacyPlatform: String, Codable, CaseIterable, Equatable, Hashable,
     public var supportsFullDiskAccessRecovery: Bool {
         self == .macOS
     }
+
+    public var supportsAutomaticUpdateChecks: Bool {
+        self == .macOS
+    }
 }
 
 public enum PrivacyGateKind: String, Codable, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
@@ -38,6 +42,7 @@ public enum PrivacyGateKind: String, Codable, CaseIterable, Identifiable, Equata
     case storage
     case cloudKitSync = "cloudkit_sync"
     case localAgent = "local_agent"
+    case updateChecks = "update_checks"
     case futureGate = "future_gate"
 
     public var id: String { rawValue }
@@ -190,6 +195,14 @@ public struct CloudKitSyncPrivacySpec: Codable, Equatable, Sendable {
     }
 }
 
+public struct UpdateCheckPrivacySpec: Codable, Equatable, Sendable {
+    public var enabled: Bool
+
+    public init(enabled: Bool = false) {
+        self.enabled = enabled
+    }
+}
+
 public extension AgentProtectionFlags {
     var allEnabled: Bool {
         blockOTPCodes && blockFinancialAlerts && redactSensitiveDetails && redactContacts
@@ -310,6 +323,7 @@ public struct PrivacyPolicySpec: Codable, Equatable, Sendable {
     public var retention: RetentionPrivacySpec
     public var cloudKitSync: CloudKitSyncPrivacySpec
     public var localAgent: LocalAgentPrivacySpec?
+    public var updateChecks: UpdateCheckPrivacySpec?
 
     public init(
         schemaVersion: Int = PrivacyPolicySpec.currentSchemaVersion,
@@ -317,7 +331,8 @@ public struct PrivacyPolicySpec: Codable, Equatable, Sendable {
         capture: CapturePrivacySpec = CapturePrivacySpec(),
         retention: RetentionPrivacySpec = RetentionPrivacySpec(),
         cloudKitSync: CloudKitSyncPrivacySpec = CloudKitSyncPrivacySpec(),
-        localAgent: LocalAgentPrivacySpec? = nil
+        localAgent: LocalAgentPrivacySpec? = nil,
+        updateChecks: UpdateCheckPrivacySpec? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.platform = platform
@@ -329,6 +344,11 @@ public struct PrivacyPolicySpec: Codable, Equatable, Sendable {
         } else {
             self.localAgent = nil
         }
+        if platform.supportsAutomaticUpdateChecks {
+            self.updateChecks = updateChecks ?? UpdateCheckPrivacySpec(enabled: false)
+        } else {
+            self.updateChecks = nil
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -338,6 +358,7 @@ public struct PrivacyPolicySpec: Codable, Equatable, Sendable {
         case retention
         case cloudKitSync
         case localAgent
+        case updateChecks
     }
 
     public init(from decoder: Decoder) throws {
@@ -360,6 +381,12 @@ public struct PrivacyPolicySpec: Codable, Equatable, Sendable {
                 ?? LocalAgentPrivacySpec.defaultSecure(enabled: false)
         } else {
             self.localAgent = decodedAgent
+        }
+        let decodedUpdateChecks = try c.decodeIfPresent(UpdateCheckPrivacySpec.self, forKey: .updateChecks)
+        if decodedPlatform.supportsAutomaticUpdateChecks {
+            self.updateChecks = decodedUpdateChecks ?? UpdateCheckPrivacySpec(enabled: false)
+        } else {
+            self.updateChecks = decodedUpdateChecks
         }
     }
 }
@@ -388,13 +415,17 @@ public enum PrivacyPolicyProjection {
             autoSyncEnabled: autoSyncEnabled
         )
         let agent = LocalAgentPrivacySpec(from: agentPolicy)
+        let updateChecks = UpdateCheckPrivacySpec(
+            enabled: captureSettings?.automaticUpdateChecksEnabled ?? false
+        )
         return PrivacyPolicySpec(
             schemaVersion: PrivacyPolicySpec.currentSchemaVersion,
             platform: .macOS,
             capture: capture,
             retention: retention,
             cloudKitSync: sync,
-            localAgent: agent
+            localAgent: agent,
+            updateChecks: updateChecks
         )
     }
 
@@ -444,7 +475,11 @@ public enum PrivacyPolicyProjection {
             return spec.cloudKitSync.enabled ? .syncAndLocalAI : .localOnlyWithAI
         }
 
-        return spec.cloudKitSync.enabled ? .privateAppleSync : .strictLocalOnly
+        return spec.cloudKitSync.enabled
+            ? .privateAppleSync
+            : ((spec.platform.supportsAutomaticUpdateChecks && spec.updateChecks?.enabled == true)
+                ? .custom
+                : .strictLocalOnly)
     }
 
     /// Synthesizes a proposed spec for a chosen preset while preserving user-curated
@@ -463,6 +498,11 @@ public enum PrivacyPolicyProjection {
                 next.localAgent = agent
             } else {
                 next.localAgent = nil
+            }
+            if next.platform.supportsAutomaticUpdateChecks {
+                next.updateChecks = UpdateCheckPrivacySpec(enabled: false)
+            } else {
+                next.updateChecks = nil
             }
 
         case .privateAppleSync:
@@ -521,6 +561,9 @@ public enum PrivacyPolicyProjection {
         updated.paused = spec.capture.paused
         updated.automaticRecovery = spec.capture.automaticRecovery
         updated.silentDatabaseRecoveryEnabled = spec.capture.silentDatabaseRecoveryEnabled
+        if spec.platform.supportsAutomaticUpdateChecks {
+            updated.automaticUpdateChecksEnabled = spec.updateChecks?.enabled ?? false
+        }
 
         let desiredCanonical = spec.capture.canonicalEnabledAppSet
         var matchedCanonical: Set<String> = []
@@ -576,6 +619,9 @@ public enum PrivacyPolicyCodec {
         copy.retention.localPrunedBefore = nil
         if !copy.platform.supportsLocalAgent {
             copy.localAgent = nil
+        }
+        if !copy.platform.supportsAutomaticUpdateChecks {
+            copy.updateChecks = nil
         }
         return copy
     }

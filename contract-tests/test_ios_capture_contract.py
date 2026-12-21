@@ -254,7 +254,9 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("scrollToTopToken:", root_tab_view)
 
         inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        self.assertIn("ScrollViewReader", inbox_view)
+        self.assertIn(".scrollPosition($scrollPosition)", inbox_view)
+        self.assertIn("scrollPosition.scrollTo(edge: .top)", inbox_view)
+        self.assertNotIn("ScrollViewReader", inbox_view)
         self.assertIn(".onChange(of: scrollToTopToken)", inbox_view)
 
         setup_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "CaptureSetupView.swift").read_text(encoding="utf-8")
@@ -299,20 +301,24 @@ class IOSCaptureContractTests(unittest.TestCase):
         items_idx = body.index("ForEach(viewModel.inboxSections)")
 
         # App filter chips live inside the List above the notification rows so they scroll away smoothly,
-        # while native segmented scopePicker lives in .safeAreaInset(edge: .top) outside List to avoid
-        # UISegmentedControl-in-UICollectionViewCell touch contention while preserving native Liquid Glass.
+        # while native segmented scopePicker lives in a VStack(spacing: 0) directly above List so List
+        # clips cleanly below scopePicker (preventing overlap or bleed-through) while avoiding
+        # UISegmentedControl-in-UICollectionViewCell touch contention and preserving native Liquid Glass.
         self.assertGreater(header_idx, list_idx, "inboxHeaderControls must be inside List")
         self.assertLess(header_idx, items_idx, "inboxHeaderControls must precede notification rows")
         self.assertNotIn("filterBar", body[:list_idx], "filterBar must not be pinned above List")
+        self.assertIn("VStack(spacing: 0)", body[:list_idx], "scopePicker and List must be stacked in VStack(spacing: 0)")
+        self.assertIn("scopePicker", body[:list_idx], "scopePicker must sit directly above List")
+        self.assertNotIn(".safeAreaInset(edge: .top", body, "scopePicker must not float over List via safeAreaInset")
 
-        # Compact inline navigation title, search, pull-to-refresh, top-anchor scroll-to-top, and safe-area insets.
+        # Compact inline navigation title, search, pull-to-refresh, edge-top ScrollPosition jump-to-top, and bottom bulk bar.
         self.assertIn(".navigationBarTitleDisplayMode(.inline)", body)
         self.assertIn(".searchable(text: $viewModel.searchText", body)
         self.assertIn(".refreshable {", body)
-        self.assertIn(".id(Self.topAnchorID)", body)
-        self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", body)
-        self.assertIn(".safeAreaInset(edge: .top", body)
-        self.assertIn("scopePicker", body)
+        self.assertIn(".scrollPosition($scrollPosition)", body)
+        self.assertIn("scrollPosition.scrollTo(edge: .top)", body)
+        self.assertNotIn("ScrollViewReader", body)
+        self.assertNotIn("proxy.scrollTo(", body)
         self.assertIn(".safeAreaInset(edge: .bottom", body)
 
         # Verify inboxHeaderControls embeds filterBar (scroll-away) and does NOT embed scopePicker inside List.

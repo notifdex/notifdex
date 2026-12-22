@@ -112,7 +112,23 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                         VStack(alignment: .leading, spacing: 12) {
                             globalBanners
                             workflowHeader(compact: !showsSidebar)
-                            if model.mode == .notes {
+                            if model.mode == .calendar {
+                                CalendarWorkspaceView(
+                                    appModel: appModel,
+                                    worker: worker,
+                                    ready: ready,
+                                    total: total,
+                                    onOpenAlert: { alertID in
+                                        model.mode = .inbox
+                                        model.app = nil
+                                        model.readFilter = .all
+                                        model.person = nil
+                                        model.search = ""
+                                        model.selectedIDs = [alertID]
+                                        model.inspectorPane.isDismissed = false
+                                    }
+                                )
+                            } else if model.mode == .notes {
                                 notebook
                             } else if model.mode == .docs {
                                 UserGuideView(onShowSetupChecklist: {

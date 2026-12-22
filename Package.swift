@@ -34,6 +34,7 @@ let package = Package(
                 "Sources/NotifdexCore/MCPAuditStore.swift",
                 "Sources/NotifdexCore/AppearancePreferences.swift",
                 "Sources/NotifdexCore/AppSettings.swift",
+                "Sources/NotifdexCore/CalendarAgenda.swift",
                 "Sources/NotifdexCore/CaptureStore.swift",
                 "Sources/NotifdexCore/CaptureStoreSync.swift",
                 "Sources/NotifdexCore/CloudKitSyncTransport.swift",

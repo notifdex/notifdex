@@ -50,6 +50,7 @@ struct TemplateRemoval {
 enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
     case inbox = "Inbox"
     case today = "Today"
+    case calendar = "Calendar"
     case people = "People"
     case notes = "Notes"
     case docs = "Docs"
@@ -61,12 +62,13 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
 
     var id: String { rawValue }
     var hasTriageControls: Bool { self == .inbox || self == .flagged }
-    var isLibrary: Bool { self == .notes || self == .docs || self == .agents || self == .privacy }
+    var isLibrary: Bool { self == .calendar || self == .notes || self == .docs || self == .agents || self == .privacy }
 
     var symbol: String {
         switch self {
         case .inbox: "tray"
         case .today: "calendar"
+        case .calendar: "calendar.day.timeline.left"
         case .people: "person.2"
         case .notes: "note.text"
         case .docs: "doc.text"
@@ -423,7 +425,7 @@ final class WorkflowModel: ObservableObject {
         case .inbox, .flagged: inboxPresentation
         case .today: todayPresentation
         case .saved, .hidden: InboxPresentation(order: .byApp)
-        case .people, .notes, .docs, .agents, .privacy: InboxPresentation()
+        case .people, .calendar, .notes, .docs, .agents, .privacy: InboxPresentation()
         }
     }
 
@@ -431,7 +433,7 @@ final class WorkflowModel: ObservableObject {
         switch mode {
         case .inbox, .flagged, .saved, .today: true
         case .people: person != nil && peopleDisplayMode == .list
-        case .hidden, .notes, .docs, .agents, .privacy: false
+        case .hidden, .calendar, .notes, .docs, .agents, .privacy: false
         }
     }
 
@@ -470,7 +472,7 @@ final class WorkflowModel: ObservableObject {
                 app: personName,
                 search: ""
             )
-        case .hidden, .notes, .docs, .agents, .privacy:
+        case .hidden, .calendar, .notes, .docs, .agents, .privacy:
             return ""
         }
     }
@@ -481,7 +483,7 @@ final class WorkflowModel: ObservableObject {
         case .hidden: return .hidden(app: app)
         case .people: return .person(person ?? "")
         case .today: return .followUps
-        case .notes, .docs, .agents, .privacy: return .person("")
+        case .calendar, .notes, .docs, .agents, .privacy: return .person("")
         }
     }
 
@@ -661,7 +663,7 @@ final class WorkflowModel: ObservableObject {
         guard self.query == query else { return }
         generation += 1
         let request = generation
-        guard mode != .docs else { return }
+        guard mode != .docs && mode != .calendar else { return }
         if mode == .notes {
             loadNotebook(request: request)
             return
@@ -1173,7 +1175,7 @@ final class WorkflowModel: ObservableObject {
             case .saved: return app ?? "Saved"
             case .today: return "Today"
             case .people: return visiblePeople.first(where: { $0.id == person })?.name
-            case .hidden, .notes, .docs, .agents, .privacy: return nil
+            case .hidden, .calendar, .notes, .docs, .agents, .privacy: return nil
             }
         }()
         let activeReadFilter = mode.hasTriageControls ? readFilter : .all

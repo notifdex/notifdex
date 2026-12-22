@@ -107,8 +107,56 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="watchos" aria-pressed="false">watchOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 24 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 25 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.6.1" rel="noopener">v0.6.1</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 21, 2026</span>
+      </div>
+      <h2>macOS menu bar update checker, People activity accuracy, and iOS Inbox scroll fix</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            <strong>Privacy-respecting update checks &amp; menu bar indicator:</strong> Added an
+            opt-in, anonymous GitHub Releases update checker (off by default, respecting Strict
+            Local-Only mode and managed through the Privacy Control Plane and Settings &rarr;
+            General), with a subtle menu bar update badge, popover banner, and one-click
+            <code>brew upgrade --cask notifdex/tap/notifdex</code> copy.
+          </li>
+          <li>
+            <strong>CrawlBar native app integration:</strong> Added Notifdex’s macOS bundle
+            identifier to the CrawlBar manifest so CrawlBar renders the native Notifdex app icon
+            and supports its <strong>Open Native App</strong> action.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos ios">
+        <h3>macOS &amp; iOS</h3>
+        <ul>
+          <li>
+            <strong>People Recent activity &amp; map accuracy:</strong> Included auto-matched
+            <code>person_match_rules</code> notifications in the relationship network snapshot so
+            sorting People by <strong>Recent activity</strong>, last-interaction timestamps, and
+            open follow-up counts stay accurate for both auto-matched and manually linked contacts.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            <strong>Inbox jump-to-top layout fix:</strong> Stacked the segmented scope picker above
+            the Inbox list and switched jump-to-top to native <code>ScrollPosition</code> so tapping
+            the Inbox tab no longer overlaps the app filter chip row behind the scope picker.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios watchos">
       <div class="release-meta">

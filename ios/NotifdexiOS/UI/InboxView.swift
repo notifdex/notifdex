@@ -3,6 +3,8 @@ import SwiftUI
 import UIKit
 
 struct InboxView: View {
+    private static let topAnchorID = "inbox-top-anchor"
+
     @ObservedObject var viewModel: AppViewModel
     var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
@@ -11,7 +13,6 @@ struct InboxView: View {
     @State private var showingHideRules = false
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
-    @State private var scrollPosition = ScrollPosition(edge: .top)
 
     private var isInSelectionMode: Bool {
         isSelecting || !selectedIDs.isEmpty
@@ -42,43 +43,45 @@ struct InboxView: View {
             VStack(spacing: 0) {
                 scopePicker
 
-                List {
-                    inboxHeaderControls
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-
-                    if viewModel.hybridItems.isEmpty {
-                        emptyState
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 36)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                ScrollViewReader { proxy in
+                    List {
+                        inboxHeaderControls
+                            .id(Self.topAnchorID)
+                            .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
-                    } else {
-                        ForEach(viewModel.inboxSections) { section in
-                            if let app = section.app {
-                                Section {
-                                    if section.expanded {
-                                        sectionRows(section.items)
+
+                        if viewModel.hybridItems.isEmpty {
+                            emptyState
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 36)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                        } else {
+                            ForEach(viewModel.inboxSections) { section in
+                                if let app = section.app {
+                                    Section {
+                                        if section.expanded {
+                                            sectionRows(section.items)
+                                        }
+                                    } header: {
+                                        appGroupHeader(app: app, count: section.items.count, expanded: section.expanded)
                                     }
-                                } header: {
-                                    appGroupHeader(app: app, count: section.items.count, expanded: section.expanded)
+                                } else {
+                                    sectionRows(section.items)
                                 }
-                            } else {
-                                sectionRows(section.items)
                             }
                         }
                     }
-                }
-                .listStyle(.plain)
-                .scrollPosition($scrollPosition)
-                .refreshable {
-                    viewModel.reload()
-                }
-                .onChange(of: scrollToTopToken) { _, _ in
-                    withAnimation {
-                        scrollPosition.scrollTo(edge: .top)
+                    .listStyle(.plain)
+                    .refreshable {
+                        viewModel.reload()
+                    }
+                    .onChange(of: scrollToTopToken) { _, _ in
+                        withAnimation {
+                            proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                        }
                     }
                 }
             }

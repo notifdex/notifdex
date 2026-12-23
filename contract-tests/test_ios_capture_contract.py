@@ -254,9 +254,9 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("scrollToTopToken:", root_tab_view)
 
         inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        self.assertIn(".scrollPosition($scrollPosition)", inbox_view)
-        self.assertIn("scrollPosition.scrollTo(edge: .top)", inbox_view)
-        self.assertNotIn("ScrollViewReader", inbox_view)
+        self.assertIn("ScrollViewReader", inbox_view)
+        self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", inbox_view)
+        self.assertNotIn(".scrollPosition(", inbox_view)
         self.assertIn(".onChange(of: scrollToTopToken)", inbox_view)
 
         setup_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "CaptureSetupView.swift").read_text(encoding="utf-8")
@@ -311,14 +311,16 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("scopePicker", body[:list_idx], "scopePicker must sit directly above List")
         self.assertNotIn(".safeAreaInset(edge: .top", body, "scopePicker must not float over List via safeAreaInset")
 
-        # Compact inline navigation title, search, pull-to-refresh, edge-top ScrollPosition jump-to-top, and bottom bulk bar.
+        # Compact inline navigation title, search, pull-to-refresh, top-anchor ScrollViewReader jump-to-top
+        # (SwiftUI List ignores .scrollPosition on iOS), and bottom bulk bar.
         self.assertIn(".navigationBarTitleDisplayMode(.inline)", body)
         self.assertIn(".searchable(text: $viewModel.searchText", body)
         self.assertIn(".refreshable {", body)
-        self.assertIn(".scrollPosition($scrollPosition)", body)
-        self.assertIn("scrollPosition.scrollTo(edge: .top)", body)
-        self.assertNotIn("ScrollViewReader", body)
-        self.assertNotIn("proxy.scrollTo(", body)
+        self.assertIn("ScrollViewReader", body)
+        self.assertIn(".id(Self.topAnchorID)", body)
+        self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", body)
+        self.assertNotIn(".scrollPosition(", body)
+        self.assertNotIn("scrollPosition.scrollTo(", body)
         self.assertIn(".safeAreaInset(edge: .bottom", body)
 
         # Verify inboxHeaderControls embeds filterBar (scroll-away) and does NOT embed scopePicker inside List.

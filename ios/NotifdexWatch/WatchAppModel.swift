@@ -8,6 +8,7 @@ import WidgetKit
 /// so the watchOS UI renders immediately on launch and never stalls during large initial CloudKit pulls.
 private actor WatchSyncWorker {
     private var coreStore: CaptureStore?
+    private var hasPairedThisSession = false
     private let transport: CloudKitSyncTransport
     private let deviceID: String
     private let watchName: String
@@ -84,37 +85,76 @@ private actor WatchSyncWorker {
         return try store.watchPulseSnapshot(now: Date(), unreadLimit: 50, appLimit: 6)
     }
 
+    func closeStore() {
+        coreStore?.close()
+        coreStore = nil
+    }
+
     private func ensureStore() throws -> CaptureStore {
         if let existing = coreStore {
             return existing
         }
         let dbURL = try Self.databaseURL()
         let store = try CaptureStore(path: dbURL.path)
-        try store.pairDevice(
-            deviceID: deviceID,
-            displayName: watchName.isEmpty ? "Apple Watch" : watchName,
-            platform: .watch
-        )
+        if !hasPairedThisSession {
+            try store.pairDevice(
+                deviceID: deviceID,
+                displayName: watchName.isEmpty ? "Apple Watch" : watchName,
+                platform: .watch
+            )
+            hasPairedThisSession = true
+        }
         coreStore = store
         return store
     }
 
+    /// Stores Watch SQLite strictly inside the Watch app's private Application Support directory
+    /// rather than the shared App Group container (`NotifdexWatchWidgets` only reads JSON from
+    /// App Group `UserDefaults`), preventing `RUNNINGBOARD 0xdead10cc` kills on suspension.
     private static func databaseURL() throws -> URL {
         let fm = FileManager.default
-        let baseDir: URL
-        if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: WatchPulseSnapshot.appGroupIdentifier) {
-            baseDir = groupURL.appendingPathComponent("NotifdexWatch", isDirectory: true)
-        } else {
-            let appSupport = try fm.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            baseDir = appSupport.appendingPathComponent("NotifdexWatch", isDirectory: true)
-        }
+        let appSupport = try fm.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let baseDir = appSupport.appendingPathComponent("NotifdexWatch", isDirectory: true)
         try fm.createDirectory(at: baseDir, withIntermediateDirectories: true)
-        return baseDir.appendingPathComponent("capture.db")
+        let targetURL = baseDir.appendingPathComponent("capture.db")
+        migrateLegacyAppGroupDatabaseIfNeeded(to: targetURL, fileManager: fm)
+        return targetURL
+    }
+
+    private static func migrateLegacyAppGroupDatabaseIfNeeded(
+        to targetURL: URL,
+        fileManager fm: FileManager = .default
+    ) {
+        guard let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: WatchPulseSnapshot.appGroupIdentifier) else {
+            return
+        }
+        let legacyDir = groupURL.appendingPathComponent("NotifdexWatch", isDirectory: true)
+        let legacyURL = legacyDir.appendingPathComponent("capture.db")
+        let suffixes = ["", "-wal", "-shm"]
+
+        if !fm.fileExists(atPath: targetURL.path), fm.fileExists(atPath: legacyURL.path) {
+            for suffix in suffixes {
+                let src = URL(fileURLWithPath: legacyURL.path + suffix)
+                let dst = URL(fileURLWithPath: targetURL.path + suffix)
+                if fm.fileExists(atPath: src.path), !fm.fileExists(atPath: dst.path) {
+                    try? fm.moveItem(at: src, to: dst)
+                }
+            }
+        }
+
+        // Remove any leftover SQLite files from the shared App Group container so nothing can
+        // hold a shared-container file lock on future suspensions.
+        for suffix in suffixes {
+            let leftover = legacyURL.path + suffix
+            if fm.fileExists(atPath: leftover) {
+                try? fm.removeItem(atPath: leftover)
+            }
+        }
     }
 }
 
@@ -282,6 +322,28 @@ final class WatchAppModel: ObservableObject {
 
     func liveAlert(for fallback: WatchPulseAlert) -> WatchPulseAlert {
         optimisticOverrides[fallback.id] ?? snapshot.alert(withID: fallback.id) ?? fallback
+    }
+
+    func handleScenePhase(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            Task {
+                _ = await syncNow(reason: "foreground")
+            }
+        case .background:
+            Task {
+                await prepareForBackgroundSuspension()
+            }
+        case .inactive:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    func prepareForBackgroundSuspension() async {
+        guard !isScreenshotDemo else { return }
+        await worker.closeStore()
     }
 
     func bootstrapAndSync() async {

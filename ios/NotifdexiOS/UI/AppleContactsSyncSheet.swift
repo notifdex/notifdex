@@ -9,6 +9,17 @@ struct IOSAppleContactsSyncSheet: View {
         case all = "All"
 
         var id: String { rawValue }
+
+        var explanation: String {
+            switch self {
+            case .matchedAndSenders:
+                "Only contacts matching existing Notifdex people or frequent unlinked notification senders."
+            case .groups:
+                "Only contacts inside the Apple Contacts Lists you select."
+            case .all:
+                "Every contact in your Apple Contacts address book."
+            }
+        }
     }
 
     @ObservedObject var viewModel: AppViewModel
@@ -168,6 +179,9 @@ struct IOSAppleContactsSyncSheet: View {
                     .onChange(of: scopeKind) { _, _ in
                         recomputePlan()
                     }
+                    Text(scopeKind.explanation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
 
                     if scopeKind == .groups {
                         if snapshot.groups.isEmpty {
@@ -242,8 +256,29 @@ struct IOSAppleContactsSyncSheet: View {
 
                 if !plan.nameMatches.isEmpty {
                     Section {
+                        if plan.nameMatches.count > 1,
+                           plan.nameMatches.contains(where: { $0.candidatePeople.count == 1 }) {
+                            HStack {
+                                Button("Merge all") {
+                                    for item in plan.nameMatches where item.candidatePeople.count == 1 {
+                                        if let first = item.candidatePeople.first {
+                                            nameMatchDecisions[item.id] = .merge(intoPersonID: first.id)
+                                        }
+                                    }
+                                }
+                                .font(.caption.weight(.medium))
+                                Spacer()
+                                Button("Keep all separate") {
+                                    for item in plan.nameMatches {
+                                        nameMatchDecisions[item.id] = .keepSeparate
+                                    }
+                                }
+                                .font(.caption.weight(.medium))
+                            }
+                        }
+
                         ForEach(plan.nameMatches) { item in
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 Text(item.contact.resolvedDisplayName)
                                     .font(.subheadline.weight(.semibold))
                                 if let detail = item.contact.phoneNumbers.first ?? item.contact.emailAddresses.first {
@@ -251,25 +286,41 @@ struct IOSAppleContactsSyncSheet: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
-                                Picker("Decision", selection: Binding(
-                                    get: { nameMatchDecisions[item.id] ?? .keepSeparate },
-                                    set: { nameMatchDecisions[item.id] = $0 }
-                                )) {
-                                    Text("Keep separate").tag(AppleContactMergeDecision.keepSeparate)
-                                    ForEach(item.candidatePeople) { candidate in
-                                        Text("Merge into \(candidate.name)")
-                                            .tag(AppleContactMergeDecision.merge(intoPersonID: candidate.id))
+                                if item.candidatePeople.count == 1, let candidate = item.candidatePeople.first {
+                                    let mergeDecision = AppleContactMergeDecision.merge(intoPersonID: candidate.id)
+                                    let current = nameMatchDecisions[item.id] ?? .keepSeparate
+                                    HStack(spacing: 6) {
+                                        iosDecisionPill("Merge", selected: current == mergeDecision) {
+                                            nameMatchDecisions[item.id] = mergeDecision
+                                        }
+                                        iosDecisionPill("Keep separate", selected: current == .keepSeparate) {
+                                            nameMatchDecisions[item.id] = .keepSeparate
+                                        }
+                                        iosDecisionPill("Skip", selected: current == .skip) {
+                                            nameMatchDecisions[item.id] = .skip
+                                        }
                                     }
-                                    Text("Skip").tag(AppleContactMergeDecision.skip)
+                                } else {
+                                    Picker("Decision", selection: Binding(
+                                        get: { nameMatchDecisions[item.id] ?? .keepSeparate },
+                                        set: { nameMatchDecisions[item.id] = $0 }
+                                    )) {
+                                        Text("Keep separate").tag(AppleContactMergeDecision.keepSeparate)
+                                        ForEach(item.candidatePeople) { candidate in
+                                            Text("Merge into \(candidate.name)")
+                                                .tag(AppleContactMergeDecision.merge(intoPersonID: candidate.id))
+                                        }
+                                        Text("Skip").tag(AppleContactMergeDecision.skip)
+                                    }
+                                    .pickerStyle(.menu)
                                 }
-                                .pickerStyle(.menu)
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 4)
                         }
                     } header: {
                         Text("Possible matches by name (\(plan.nameMatches.count))")
                     } footer: {
-                        Text("Notifdex never merges solely by display name. Choose explicitly whether to merge or keep separate.")
+                        Text("Notifdex never merges solely by display name. Tap Merge, Keep separate, or Skip for each match.")
                     }
                 }
 
@@ -326,6 +377,18 @@ struct IOSAppleContactsSyncSheet: View {
                 }
             }
         }
+    }
+
+    private func iosDecisionPill(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(selected ? NotifdexTheme.prussian : Color(.secondarySystemFill)))
+                .foregroundStyle(selected ? .white : .primary)
+        }
+        .buttonStyle(.plain)
     }
 
     private func requestAccess() {

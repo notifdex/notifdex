@@ -72,6 +72,10 @@ struct InboxView: View {
                                     sectionRows(section.items)
                                 }
                             }
+
+                            if viewModel.hasMoreInboxItems {
+                                loadMoreRow
+                            }
                         }
                     }
                     .listStyle(.plain)
@@ -749,7 +753,7 @@ struct InboxView: View {
                 if !viewModel.availableAppsInInbox.isEmpty {
                     FilterChip(
                         title: "All",
-                        count: viewModel.coreAppCounts.values.reduce(0, +),
+                        count: viewModel.scopedAllAppsCount,
                         color: NotifdexTheme.prussian,
                         isSelected: viewModel.selectedAppFilter == nil
                     ) {
@@ -759,7 +763,7 @@ struct InboxView: View {
                     ForEach(viewModel.availableAppsInInbox, id: \.self) { app in
                         FilterChip(
                             title: app,
-                            count: viewModel.coreAppCounts[app] ?? 0,
+                            count: viewModel.scopedAppCounts[app] ?? 0,
                             color: NotifdexTheme.color(for: app),
                             isSelected: viewModel.selectedAppFilter?.caseInsensitiveCompare(app) == .orderedSame
                         ) {
@@ -775,6 +779,44 @@ struct InboxView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
         }
+    }
+
+    private var loadMoreRow: some View {
+        VStack(spacing: 6) {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                viewModel.loadMoreInboxItems()
+            } label: {
+                HStack(spacing: 8) {
+                    if viewModel.isLoadingMoreInboxItems {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Text(viewModel.isLoadingMoreInboxItems ? "Loading more…" : "Load more")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(NotifdexTheme.prussian.opacity(0.10))
+                )
+                .foregroundStyle(NotifdexTheme.prussian)
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isLoadingMoreInboxItems)
+
+            if viewModel.scopedMatchingCount > viewModel.hybridItems.count {
+                Text("Showing \(viewModel.hybridItems.count.formatted()) of \(viewModel.scopedMatchingCount.formatted())")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 
     private var emptyState: some View {

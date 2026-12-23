@@ -165,31 +165,40 @@ public extension CaptureStore {
         calendar: Calendar = .current
     ) throws -> WatchPulseSnapshot {
         let menuSnapshot = try menuBarSnapshot(now: now, recentLimit: 8, topAppLimit: appLimit, calendar: calendar)
+        let effectiveUnreadLimit = max(1, unreadLimit)
+        let appUnreadCounts = try countCollapsedByApp(
+            matching: InboxQuery(scope: .inbox(app: nil, saved: false), readFilter: .unread),
+            excludeHidden: true
+        )
+        let totalUnreadCount = appUnreadCounts.values.reduce(0, +)
+        let totalOpenFollowUpsCount = try countCollapsed(
+            matching: InboxQuery(scope: .followUps),
+            excludeHidden: true
+        )
+        let totalSavedCount = try countCollapsed(
+            matching: InboxQuery(scope: .inbox(app: nil, saved: true)),
+            excludeHidden: true
+        )
         let unreadItems = try collapsedInbox(
-            InboxQuery(scope: .inbox(app: nil, saved: false), limit: 500, readFilter: .unread, order: .newestFirst),
+            InboxQuery(scope: .inbox(app: nil, saved: false), limit: effectiveUnreadLimit, readFilter: .unread, order: .newestFirst),
             excludeHidden: true
         )
         let followUpItems = try collapsedInbox(
-            InboxQuery(scope: .followUps, limit: 100),
+            InboxQuery(scope: .followUps, limit: 40),
             excludeHidden: true
         )
         let flaggedItems = try collapsedInbox(
-            InboxQuery(scope: .flagged(app: nil), limit: 50),
+            InboxQuery(scope: .flagged(app: nil), limit: 40),
             excludeHidden: true
         )
         let savedItems = try collapsedInbox(
-            InboxQuery(scope: .inbox(app: nil, saved: true), limit: 50),
+            InboxQuery(scope: .inbox(app: nil, saved: true), limit: 40),
             excludeHidden: true
         )
         let recentVisibleItems = try collapsedInbox(
             InboxQuery(scope: .inbox(app: nil, saved: false), limit: 150, readFilter: .all, order: .newestFirst),
             excludeHidden: true
         )
-
-        var appUnreadCounts: [String: Int] = [:]
-        for item in unreadItems {
-            appUnreadCounts[item.primary.app, default: 0] += 1
-        }
 
         let unreadByApp = appUnreadCounts
             .map { WatchAppUnreadBucket(app: $0.key, unreadCount: $0.value) }
@@ -235,14 +244,14 @@ public extension CaptureStore {
         let peopleItems = recentVisibleItems.filter { $0.primary.personID != nil }.prefix(40)
 
         return WatchPulseSnapshot(
-            unreadCount: unreadItems.count,
-            todayCount: openFollowUps.count,
-            flaggedCount: flaggedItems.count,
-            savedCount: savedItems.count,
+            unreadCount: totalUnreadCount,
+            todayCount: totalOpenFollowUpsCount,
+            flaggedCount: menuSnapshot.counts.flagged,
+            savedCount: totalSavedCount,
             todayVisibleCount: menuSnapshot.todayVisibleCount,
             hourlyBuckets: menuSnapshot.hourlyBuckets,
             unreadByApp: Array(unreadByApp),
-            unreadAlerts: unreadItems.prefix(max(1, unreadLimit)).map(mapItem),
+            unreadAlerts: unreadItems.prefix(effectiveUnreadLimit).map(mapItem),
             todayAlerts: openFollowUps.prefix(40).map(mapItem),
             flaggedAlerts: flaggedItems.prefix(40).map(mapItem),
             savedAlerts: savedItems.prefix(40).map(mapItem),

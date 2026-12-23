@@ -163,6 +163,39 @@ public enum HybridInboxProjection {
         return distinctCount
     }
 
+    /// Counts distinct collapsed alerts grouped by app using the exact same canonical key,
+    /// cross-device source-ID distinction, and `windowSeconds` rules as `collapse(_:provenanceByID:windowSeconds:)`.
+    public static func countCollapsedByApp(
+        _ candidates: [CollapseCandidate],
+        windowSeconds: Double = defaultWindowSeconds
+    ) -> [String: Int] {
+        guard !candidates.isEmpty else { return [:] }
+        var groupBucketsByKey: [String: [(capturedAt: Double, sources: Set<String>)]] = [:]
+        groupBucketsByKey.reserveCapacity(candidates.count)
+        var countsByApp: [String: Int] = [:]
+
+        for candidate in candidates {
+            let key = SyncLogicalKey.make(
+                appLabel: candidate.app,
+                title: candidate.title,
+                subtitle: candidate.subtitle,
+                body: candidate.body
+            )
+            if var buckets = groupBucketsByKey[key],
+               let idx = buckets.indices.first(where: { i in
+                   !buckets[i].sources.contains(candidate.sourceID)
+                       && abs(buckets[i].capturedAt - candidate.capturedAt) <= windowSeconds
+               }) {
+                buckets[idx].sources.insert(candidate.sourceID)
+                groupBucketsByKey[key] = buckets
+            } else {
+                groupBucketsByKey[key, default: []].append((candidate.capturedAt, [candidate.sourceID]))
+                countsByApp[candidate.app, default: 0] += 1
+            }
+        }
+        return countsByApp
+    }
+
     /// Collapses observations of the same logical alert seen by **different** capture sources/devices
     /// within `windowSeconds` while preserving all underlying provenance badges, keeping identical
     /// same-device messages distinct, and never deleting raw rows.

@@ -2306,4 +2306,109 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(viewModel.hybridItems.map(\.id), [unreadID])
         XCTAssertEqual(viewModel.scopedUnreadCount, 1)
     }
+
+    // MARK: - Issue #378: Unbounded Inbox/Unread App Counts & Pagination Beyond 200
+
+    @MainActor
+    func testInboxCountsDoNotCapAtOneThousandReflectActiveScopeAndPaginateBeyondTwoHundred() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let run = try service.coreStore.startRun(at: 1_766_000_000)
+
+        // Seed 1,050 alerts: 40 older Gmail + 1,010 newer Messages = 1,050 total.
+        var batch: [Observation] = []
+        batch.reserveCapacity(1_050)
+        for i in 1...40 {
+            batch.append(Observation(
+                sourceID: "ios-source-1",
+                sourceEventID: "old-gmail-\(i)",
+                capturedAt: 1_766_000_000 + Double(i),
+                description: "Gmail, Old Sender \(i), Old Subject \(i)",
+                title: "Old Sender \(i)",
+                body: "Old Subject \(i)"
+            ))
+        }
+        for i in 1...1_010 {
+            batch.append(Observation(
+                sourceID: "ios-source-1",
+                sourceEventID: "new-msg-\(i)",
+                capturedAt: 1_766_010_000 + Double(i),
+                description: "Messages, Sender \(i), Body \(i)",
+                title: "Sender \(i)",
+                body: "Body \(i)"
+            ))
+        }
+        _ = try service.coreStore.recordBatch(batch, runID: run, at: 1_766_020_000)
+
+        // Mark 30 Messages read, flag 5 Gmail, save 3 Messages, hide 2 Gmail.
+        let recentMessages = try service.coreStore.inbox(InboxQuery(scope: .inbox(app: "Messages", saved: false), limit: 30))
+        try service.setRead(recentMessages.map(\.id), read: true)
+        try service.setSaved(Array(recentMessages.prefix(3).map(\.id)), saved: true)
+
+        let gmailEntries = try service.coreStore.inbox(InboxQuery(scope: .inbox(app: "Gmail", saved: false), limit: 10))
+        try service.setFlag(Array(gmailEntries.prefix(5).map(\.id)), flagged: true)
+        try service.hideAlerts(Array(gmailEntries.dropFirst(5).prefix(2).map(\.id)))
+
+        // 1. CaptureService.coreAppCounts() is unbounded and includes older apps (1,010 + 38 = 1,048).
+        let coreCounts = try service.coreAppCounts()
+        XCTAssertEqual(coreCounts["Messages"], 1_010)
+        XCTAssertEqual(coreCounts["Gmail"], 38)
+        XCTAssertEqual(coreCounts.values.reduce(0, +), 1_048)
+
+        let viewModel = AppViewModel(service: service, isScreenshotDemo: true)
+
+        // 2. All tab: chip counts reflect all 1,048 alerts, initial page is 200 with hasMore == true.
+        XCTAssertEqual(viewModel.scopedAllAppsCount, 1_048)
+        XCTAssertEqual(viewModel.scopedAppCounts["Messages"], 1_010)
+        XCTAssertEqual(viewModel.scopedAppCounts["Gmail"], 38)
+        XCTAssertEqual(viewModel.hybridItems.count, 200)
+        XCTAssertTrue(viewModel.hasMoreInboxItems)
+
+        // 3. Paginate past 200 and past 1,000 all the way to 1,048.
+        viewModel.loadMoreInboxItems()
+        XCTAssertEqual(viewModel.hybridItems.count, 400)
+        XCTAssertTrue(viewModel.hasMoreInboxItems)
+
+        viewModel.loadMoreInboxItems() // 600
+        viewModel.loadMoreInboxItems() // 800
+        viewModel.loadMoreInboxItems() // 1000
+        XCTAssertEqual(viewModel.hybridItems.count, 1_000)
+        XCTAssertTrue(viewModel.hasMoreInboxItems)
+
+        viewModel.loadMoreInboxItems() // 1200 -> returns all 1,048
+        XCTAssertEqual(viewModel.hybridItems.count, 1_048)
+        XCTAssertFalse(viewModel.hasMoreInboxItems)
+
+        // 4. Switching to Unread tab resets page limit to 200 and scopes chip counts to unread (1,018).
+        viewModel.inboxFilter = .unread
+        XCTAssertEqual(viewModel.inboxLimit, CaptureService.defaultInboxPageSize)
+        XCTAssertEqual(viewModel.hybridItems.count, 200)
+        XCTAssertTrue(viewModel.hasMoreInboxItems)
+        XCTAssertEqual(viewModel.scopedAppCounts["Messages"], 980) // 1,010 - 30 read
+        XCTAssertEqual(viewModel.scopedAppCounts["Gmail"], 38)     // 40 - 2 hidden
+        XCTAssertEqual(viewModel.scopedAllAppsCount, 1_018)
+        XCTAssertEqual(viewModel.scopedUnreadCount, 1_018)
+
+        // Selecting an app chip in Unread updates scopedUnreadCount while keeping all tab apps in chip bar.
+        viewModel.selectedAppFilter = "Gmail"
+        XCTAssertEqual(viewModel.scopedUnreadCount, 38)
+        XCTAssertEqual(viewModel.hybridItems.count, 38)
+        XCTAssertFalse(viewModel.hasMoreInboxItems)
+        XCTAssertEqual(viewModel.scopedAppCounts["Messages"], 980)
+        XCTAssertEqual(viewModel.scopedAppCounts["Gmail"], 38)
+
+        // 5. Flagged, Saved, and Hidden tabs each report accurate scoped app counts.
+        viewModel.selectedAppFilter = nil
+        viewModel.inboxFilter = .flagged
+        XCTAssertEqual(viewModel.scopedAppCounts, ["Gmail": 5])
+        XCTAssertEqual(viewModel.scopedAllAppsCount, 5)
+
+        viewModel.inboxFilter = .saved
+        XCTAssertEqual(viewModel.scopedAppCounts, ["Messages": 3])
+        XCTAssertEqual(viewModel.scopedAllAppsCount, 3)
+
+        viewModel.inboxFilter = .hidden
+        XCTAssertEqual(viewModel.scopedAppCounts, ["Gmail": 2])
+        XCTAssertEqual(viewModel.scopedAllAppsCount, 2)
+    }
 }

@@ -101,4 +101,45 @@ final class WatchPulseTests: XCTestCase {
         XCTAssertEqual(watch.status, .paired)
         XCTAssertTrue(try store.canDeviceSync("watch-test-001"))
     }
+
+    func testWatchPulseSnapshotCountsDoNotCapAtFiveHundred() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let nowTs = now.timeIntervalSince1970
+        let run = try store.startRun(at: nowTs - 7200)
+
+        var batch: [Observation] = []
+        batch.reserveCapacity(550)
+        // 30 older Gmail alerts + 520 newer Messages alerts = 550 unread alerts.
+        for i in 1...30 {
+            batch.append(Observation(
+                sourceID: "mac",
+                sourceEventID: "old-gmail-\(i)",
+                capturedAt: nowTs - Double(1000 + i),
+                description: "Gmail, Old Sender \(i), Old Subject \(i)",
+                title: "Old Sender \(i)",
+                body: "Old Subject \(i)"
+            ))
+        }
+        for i in 1...520 {
+            batch.append(Observation(
+                sourceID: "mac",
+                sourceEventID: "new-msg-\(i)",
+                capturedAt: nowTs - Double(i),
+                description: "Messages, Sender \(i), Body \(i)",
+                title: "Sender \(i)",
+                body: "Body \(i)"
+            ))
+        }
+        _ = try store.recordBatch(batch, runID: run, at: nowTs)
+
+        let snapshot = try store.watchPulseSnapshot(now: now)
+        XCTAssertEqual(snapshot.unreadCount, 550)
+        XCTAssertEqual(snapshot.unreadAlerts.count, 50)
+        let byApp = Dictionary(uniqueKeysWithValues: snapshot.unreadByApp.map { ($0.app, $0.unreadCount) })
+        XCTAssertEqual(byApp["Messages"], 520)
+        XCTAssertEqual(byApp["Gmail"], 30)
+    }
 }

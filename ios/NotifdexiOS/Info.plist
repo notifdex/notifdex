@@ -28,6 +28,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Notifdex reads and creates calendar events on-device so you can view iCloud, Google, and Outlook meetings alongside your follow-ups.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

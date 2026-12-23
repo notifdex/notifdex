@@ -24,6 +24,8 @@ public protocol CalendarDataProviding: AnyObject, Sendable {
     func authorizationStatus() -> CalendarPermissionStatus
     func requestFullAccess() async throws -> CalendarPermissionStatus
     func fetchCalendarsAndEvents(from startDate: Date, to endDate: Date) -> CalendarFetchResult
+    func defaultWritableCalendarID() -> String?
+    func createEvent(draft: CalendarEventDraft) throws -> CalendarEventRecord
     func startObservingChanges(_ onChange: @escaping @Sendable () -> Void)
     func stopObservingChanges()
 }
@@ -66,7 +68,8 @@ public final class EventKitCalendarProvider: CalendarDataProviding, @unchecked S
                 title: cal.title,
                 sourceTitle: cal.source?.title ?? "Other",
                 colorHex: Self.hexString(from: cal.cgColor),
-                isSubscribed: cal.isSubscribed
+                isSubscribed: cal.isSubscribed,
+                allowsContentModifications: cal.allowsContentModifications
             )
         }
 
@@ -131,6 +134,68 @@ public final class EventKitCalendarProvider: CalendarDataProviding, @unchecked S
             permissionStatus: status,
             calendars: summaries,
             events: records
+        )
+    }
+
+    public func defaultWritableCalendarID() -> String? {
+        guard authorizationStatus().canReadEvents else { return nil }
+        if let defaultCal = eventStore.defaultCalendarForNewEvents, defaultCal.allowsContentModifications {
+            return defaultCal.calendarIdentifier
+        }
+        return eventStore.calendars(for: .event).first(where: \.allowsContentModifications)?.calendarIdentifier
+    }
+
+    public func createEvent(draft: CalendarEventDraft) throws -> CalendarEventRecord {
+        let status = authorizationStatus()
+        guard status.canReadEvents else {
+            throw StoreError(description: "Calendar access is required to create events.", operation: "create_calendar_event")
+        }
+        guard draft.isValid else {
+            throw StoreError(description: "Enter an event title and choose a writable calendar.", operation: "create_calendar_event")
+        }
+        guard let targetCalendar = eventStore.calendar(withIdentifier: draft.calendarID),
+              targetCalendar.allowsContentModifications else {
+            throw StoreError(description: "Selected calendar is read-only or unavailable.", operation: "create_calendar_event")
+        }
+
+        let ekEvent = EKEvent(eventStore: eventStore)
+        ekEvent.calendar = targetCalendar
+        ekEvent.title = draft.trimmedTitle
+        ekEvent.isAllDay = draft.isAllDay
+        ekEvent.startDate = draft.startDate
+        ekEvent.endDate = draft.endDate
+        let trimmedLocation = draft.location.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedLocation.isEmpty {
+            ekEvent.location = trimmedLocation
+        }
+        let trimmedNotes = draft.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedNotes.isEmpty {
+            ekEvent.notes = trimmedNotes
+        }
+
+        try eventStore.save(ekEvent, span: .thisEvent, commit: true)
+
+        let start = ekEvent.startDate ?? draft.startDate
+        let end = ekEvent.endDate ?? draft.endDate
+        let baseID = ekEvent.eventIdentifier ?? ekEvent.calendarItemIdentifier
+        let occurrenceID = "\(baseID)@\(Int64(start.timeIntervalSince1970))"
+
+        return CalendarEventRecord(
+            id: occurrenceID,
+            externalUID: ekEvent.calendarItemExternalIdentifier,
+            title: ekEvent.title ?? draft.trimmedTitle,
+            startDate: start,
+            endDate: end,
+            isAllDay: ekEvent.isAllDay,
+            calendarID: targetCalendar.calendarIdentifier,
+            calendarTitle: targetCalendar.title,
+            sourceTitle: targetCalendar.source?.title ?? "Other",
+            colorHex: Self.hexString(from: targetCalendar.cgColor),
+            location: Self.nonEmptyTrimmed(ekEvent.location),
+            notes: Self.nonEmptyTrimmed(ekEvent.notes),
+            urlString: ekEvent.url?.absoluteString,
+            attendees: [],
+            participationStatus: .accepted
         )
     }
 

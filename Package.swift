@@ -36,6 +36,7 @@ let package = Package(
                 "Sources/NotifdexCore/AppSettings.swift",
                 "Sources/NotifdexCore/CalendarAgenda.swift",
                 "Sources/NotifdexCore/CaptureStore.swift",
+                "Sources/NotifdexCore/CaptureStoreCalendar.swift",
                 "Sources/NotifdexCore/CaptureStoreSync.swift",
                 "Sources/NotifdexCore/CloudKitSyncTransport.swift",
                 "Sources/NotifdexCore/CommunitySupportLinks.swift",
@@ -72,6 +73,7 @@ let package = Package(
                 .copy("Sources/NotifdexCore/sync.sql"),
                 .copy("Sources/NotifdexCore/sync-v13.sql"),
                 .copy("Sources/NotifdexCore/relationship-network.sql"),
+                .copy("Sources/NotifdexCore/calendar-links.sql"),
                 .copy("templates")
             ]
         ),

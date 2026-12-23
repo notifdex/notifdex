@@ -75,19 +75,22 @@ public struct CalendarSourceSummary: Identifiable, Equatable, Hashable, Sendable
     public let sourceTitle: String
     public let colorHex: String
     public let isSubscribed: Bool
+    public let allowsContentModifications: Bool
 
     public init(
         id: String,
         title: String,
         sourceTitle: String,
         colorHex: String,
-        isSubscribed: Bool = false
+        isSubscribed: Bool = false,
+        allowsContentModifications: Bool = true
     ) {
         self.id = id
         self.title = title
         self.sourceTitle = sourceTitle
         self.colorHex = colorHex
         self.isSubscribed = isSubscribed
+        self.allowsContentModifications = allowsContentModifications
     }
 }
 
@@ -165,6 +168,202 @@ public struct CalendarEventRecord: Identifiable, Equatable, Hashable, Sendable {
     public var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "(No title)" : trimmed
+    }
+
+    public var linkKey: CalendarEventLinkKey {
+        CalendarEventLinkKey(event: self)
+    }
+}
+
+/// Cross-device stable key identifying a specific occurrence of a calendar event.
+public struct CalendarEventLinkKey: Hashable, Codable, Sendable {
+    public let externalEventUID: String
+    public let occurrenceStartAt: Double
+
+    public init(externalEventUID: String, occurrenceStartAt: Double) {
+        self.externalEventUID = externalEventUID
+        self.occurrenceStartAt = floor(occurrenceStartAt)
+    }
+
+    public init(event: CalendarEventRecord) {
+        let uid = (event.externalUID?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? event.id
+        self.externalEventUID = uid
+        self.occurrenceStartAt = floor(event.startDate.timeIntervalSince1970)
+    }
+}
+
+/// Persisted link between a captured Notifdex observation/follow-up and a calendar event occurrence.
+public struct CalendarEventLink: Identifiable, Equatable, Hashable, Sendable {
+    public let observationID: Int64
+    public let externalEventUID: String
+    public let occurrenceStartAt: Double
+    public let eventEndAt: Double
+    public let eventTitle: String
+    public let calendarTitle: String
+    public let sourceTitle: String
+    public let colorHex: String
+    public let isAllDay: Bool
+    public let linkedAt: Double
+
+    public var id: String {
+        "\(observationID):\(externalEventUID):\(Int64(occurrenceStartAt))"
+    }
+
+    public var key: CalendarEventLinkKey {
+        CalendarEventLinkKey(externalEventUID: externalEventUID, occurrenceStartAt: occurrenceStartAt)
+    }
+
+    public var startDate: Date {
+        Date(timeIntervalSince1970: occurrenceStartAt)
+    }
+
+    public var endDate: Date {
+        Date(timeIntervalSince1970: eventEndAt)
+    }
+
+    public init(
+        observationID: Int64,
+        externalEventUID: String,
+        occurrenceStartAt: Double,
+        eventEndAt: Double,
+        eventTitle: String,
+        calendarTitle: String,
+        sourceTitle: String = "",
+        colorHex: String = "#4285F4",
+        isAllDay: Bool = false,
+        linkedAt: Double = Date().timeIntervalSince1970
+    ) {
+        self.observationID = observationID
+        self.externalEventUID = externalEventUID
+        self.occurrenceStartAt = floor(occurrenceStartAt)
+        self.eventEndAt = floor(eventEndAt)
+        self.eventTitle = eventTitle
+        self.calendarTitle = calendarTitle
+        self.sourceTitle = sourceTitle
+        self.colorHex = colorHex
+        self.isAllDay = isAllDay
+        self.linkedAt = linkedAt
+    }
+
+    public init(observationID: Int64, event: CalendarEventRecord, linkedAt: Double = Date().timeIntervalSince1970) {
+        let key = CalendarEventLinkKey(event: event)
+        self.init(
+            observationID: observationID,
+            externalEventUID: key.externalEventUID,
+            occurrenceStartAt: key.occurrenceStartAt,
+            eventEndAt: event.endDate.timeIntervalSince1970,
+            eventTitle: event.displayTitle,
+            calendarTitle: event.calendarTitle,
+            sourceTitle: event.sourceTitle,
+            colorHex: event.colorHex,
+            isAllDay: event.isAllDay,
+            linkedAt: linkedAt
+        )
+    }
+}
+
+/// Draft payload for quick-creating a new calendar event via EventKit (standalone or from an alert/follow-up).
+public struct CalendarEventDraft: Equatable, Sendable {
+    public var title: String
+    public var startDate: Date
+    public var durationMinutes: Int
+    public var isAllDay: Bool
+    public var calendarID: String
+    public var location: String
+    public var notes: String
+    public var alsoScheduleFollowUp: Bool
+
+    public var endDate: Date {
+        if isAllDay {
+            return Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: startDate))
+                ?? startDate.addingTimeInterval(86_400)
+        }
+        return startDate.addingTimeInterval(Double(max(15, durationMinutes)) * 60.0)
+    }
+
+    public var trimmedTitle: String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var isValid: Bool {
+        !trimmedTitle.isEmpty && !calendarID.isEmpty
+    }
+
+    public init(
+        title: String = "",
+        startDate: Date = CalendarEventDraft.nextRoundedHour(from: Date()),
+        durationMinutes: Int = 30,
+        isAllDay: Bool = false,
+        calendarID: String = "",
+        location: String = "",
+        notes: String = "",
+        alsoScheduleFollowUp: Bool = false
+    ) {
+        self.title = title
+        self.startDate = startDate
+        self.durationMinutes = durationMinutes
+        self.isAllDay = isAllDay
+        self.calendarID = calendarID
+        self.location = location
+        self.notes = notes
+        self.alsoScheduleFollowUp = alsoScheduleFollowUp
+    }
+
+    public static func nextRoundedHour(from now: Date, calendar: Calendar = .current) -> Date {
+        let components = calendar.dateComponents([.year, .month, .day, .hour], from: now)
+        let currentHour = calendar.date(from: components) ?? now
+        return calendar.date(byAdding: .hour, value: 1, to: currentHour) ?? now.addingTimeInterval(3600)
+    }
+
+    public static func suggested(
+        from alert: InboxEntry,
+        defaultCalendarID: String,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> CalendarEventDraft {
+        let rawTitle = alert.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title: String
+        if !alert.personName.isEmpty && !rawTitle.isEmpty && !rawTitle.localizedCaseInsensitiveContains(alert.personName) {
+            title = "\(alert.personName): \(rawTitle)"
+        } else if !rawTitle.isEmpty {
+            title = rawTitle
+        } else if !alert.personName.isEmpty {
+            title = "Follow up with \(alert.personName)"
+        } else {
+            title = "Follow up (\(alert.app))"
+        }
+
+        let start: Date
+        if let dueAt = alert.dueAt, !alert.done {
+            let dueDate = Date(timeIntervalSince1970: dueAt)
+            start = dueDate > now ? dueDate : nextRoundedHour(from: now, calendar: calendar)
+        } else {
+            start = nextRoundedHour(from: now, calendar: calendar)
+        }
+
+        var noteLines: [String] = []
+        if !alert.personName.isEmpty {
+            noteLines.append("Contact: \(alert.personName)")
+        }
+        noteLines.append("Source: \(alert.app)")
+        if !alert.subtitle.isEmpty {
+            noteLines.append(alert.subtitle)
+        }
+        if !alert.body.isEmpty {
+            noteLines.append(alert.body)
+        }
+
+        return CalendarEventDraft(
+            title: title,
+            startDate: start,
+            durationMinutes: 30,
+            isAllDay: false,
+            calendarID: defaultCalendarID,
+            location: "",
+            notes: noteLines.joined(separator: "\n"),
+            alsoScheduleFollowUp: alert.dueAt == nil || alert.done
+        )
     }
 }
 
@@ -550,5 +749,99 @@ public enum CalendarAgendaBuilder {
         }
 
         return nil
+    }
+
+    /// Suggests upcoming calendar events likely related to a captured alert/follow-up
+    /// by matching person name, title tokens, and attendees.
+    public static func suggestedEvents(
+        for alert: InboxEntry,
+        in events: [CalendarEventRecord],
+        limit: Int = 5
+    ) -> [CalendarEventRecord] {
+        let personLower = alert.personName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let alertTokens = significantTokens(from: "\(alert.title) \(alert.subtitle) \(alert.body)")
+
+        var scored: [(event: CalendarEventRecord, score: Int)] = []
+        for event in events {
+            var score = 0
+            let titleLower = event.displayTitle.lowercased()
+            let notesLower = (event.notes ?? "").lowercased()
+            let attendeeNames = event.attendees.map { $0.name.lowercased() }
+            let attendeeEmails = event.attendees.compactMap { $0.email?.lowercased() }
+
+            if !personLower.isEmpty {
+                if attendeeNames.contains(where: { $0.contains(personLower) || personLower.contains($0) }) {
+                    score += 6
+                }
+                if titleLower.contains(personLower) {
+                    score += 5
+                }
+                if notesLower.contains(personLower) {
+                    score += 2
+                }
+            }
+
+            if !alertTokens.isEmpty {
+                let eventTokens = significantTokens(from: "\(titleLower) \(notesLower) \(attendeeEmails.joined(separator: " "))")
+                let overlap = alertTokens.intersection(eventTokens).count
+                score += min(overlap * 2, 8)
+            }
+
+            if score > 0 {
+                scored.append((event, score))
+            }
+        }
+
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                if lhs.event.startDate != rhs.event.startDate { return lhs.event.startDate < rhs.event.startDate }
+                return lhs.event.id < rhs.event.id
+            }
+            .prefix(max(0, limit))
+            .map(\.event)
+    }
+
+    /// Matches event attendees against known Notifdex People by email identity or exact display name.
+    public static func matchedPeople(
+        for event: CalendarEventRecord,
+        people: [PersonRecord],
+        identitiesByPerson: [String: [PersonIdentity]]
+    ) -> [PersonRecord] {
+        guard !event.attendees.isEmpty, !people.isEmpty else { return [] }
+        let attendeeEmails = Set(event.attendees.compactMap { $0.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        let attendeeNames = Set(event.attendees.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+
+        var matched: [PersonRecord] = []
+        for person in people {
+            let personName = person.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let identityHandles = Set((identitiesByPerson[person.id] ?? []).map {
+                $0.identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            })
+            let emailMatch = !attendeeEmails.isDisjoint(with: identityHandles)
+            let nameMatch = !personName.isEmpty && attendeeNames.contains(personName)
+            if emailMatch || nameMatch {
+                matched.append(person)
+            }
+        }
+        return matched.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    public static func daysWithActivity(
+        snapshot: CalendarAgendaSnapshot,
+        calendar: Calendar = .current
+    ) -> Set<Date> {
+        Set(snapshot.daySections.map { calendar.startOfDay(for: $0.dayStart) })
+    }
+
+    private static let stopWords: Set<String> = [
+        "the", "and", "for", "with", "from", "that", "this", "have", "your",
+        "about", "meeting", "call", "sync", "chat", "sent", "message", "email",
+        "re", "fwd", "new", "alert", "notification", "you", "are", "was"
+    ]
+
+    private static func significantTokens(from text: String) -> Set<String> {
+        let parts = text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+        return Set(parts.filter { $0.count >= 3 && !stopWords.contains($0) })
     }
 }

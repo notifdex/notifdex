@@ -17,16 +17,26 @@ final class CalendarWorkspaceModel: ObservableObject {
     @Published private(set) var calendars: [CalendarSourceSummary] = []
     @Published private(set) var rawEvents: [CalendarEventRecord] = []
     @Published private(set) var followUps: [InboxEntry] = []
+    @Published private(set) var allLinks: [CalendarEventLink] = []
+    @Published private(set) var linkedAlertsForSelectedEvent: [InboxEntry] = []
+    @Published private(set) var people: [PersonRecord] = []
+    @Published private(set) var identitiesByPerson: [String: [PersonIdentity]] = [:]
     @Published private(set) var snapshot: CalendarAgendaSnapshot
-    @Published var selectedEventID: String?
+    @Published var searchText = "" {
+        didSet { rebuildSnapshot() }
+    }
+    @Published var selectedEventID: String? {
+        didSet { loadLinkedAlertsForSelectedEvent() }
+    }
     @Published var showingCalendarFilterPopover = false
+    @Published var showingNewEventSheet = false
     @Published private(set) var isLoading = false
     @Published private(set) var isRequestingAccess = false
     @Published var errorMessage: String?
     @Published private(set) var lastRefreshedAt: Date?
 
+    let provider: CalendarDataProviding
     private let worker: CaptureWorker
-    private let provider: CalendarDataProviding
     private let defaults: UserDefaults
     private let onLocalChange: (() -> Void)?
     private var hasActivated = false
@@ -64,8 +74,20 @@ final class CalendarWorkspaceModel: ObservableObject {
         CalendarAgendaBuilder.groupedCalendars(calendars)
     }
 
+    var writableCalendars: [CalendarSourceSummary] {
+        calendars.filter(\.allowsContentModifications)
+    }
+
     var activeCalendarCount: Int {
         calendars.filter { !preferences.excludedCalendarIDs.contains($0.id) }.count
+    }
+
+    var linkCountByEventKey: [CalendarEventLinkKey: Int] {
+        var counts: [CalendarEventLinkKey: Int] = [:]
+        for link in allLinks {
+            counts[link.key, default: 0] += 1
+        }
+        return counts
     }
 
     var selectedEvent: CalendarEventRecord? {
@@ -81,6 +103,26 @@ final class CalendarWorkspaceModel: ObservableObject {
             }
         }
         return nil
+    }
+
+    var matchedPeopleForSelectedEvent: [PersonRecord] {
+        guard let selectedEvent else { return [] }
+        return CalendarAgendaBuilder.matchedPeople(
+            for: selectedEvent,
+            people: people,
+            identitiesByPerson: identitiesByPerson
+        )
+    }
+
+    var dayStripDates: [Date] {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        let count = min(preferences.timeRange.dayCount, 14)
+        return (0..<count).compactMap { cal.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    var activeDayStarts: Set<Date> {
+        CalendarAgendaBuilder.daysWithActivity(snapshot: snapshot)
     }
 
     func activate(ready: Bool) {
@@ -102,7 +144,7 @@ final class CalendarWorkspaceModel: ObservableObject {
         permissionStatus = provider.authorizationStatus()
 
         if ready {
-            loadFollowUps(generation: gen)
+            loadStoreData(generation: gen)
         }
 
         guard preferences.enabled && permissionStatus.canReadEvents else {
@@ -210,25 +252,92 @@ final class CalendarWorkspaceModel: ObservableObject {
         }
     }
 
-    private func loadFollowUps(generation: Int) {
+    func unlinkAlert(_ alertID: Int64, from event: CalendarEventRecord, ready: Bool) {
         worker.withStore({ store in
-            try store.collapsedInbox(InboxQuery(scope: .followUps, limit: 200)).map(\.primary)
+            try store.unlinkObservationFromCalendarEvent(observationID: alertID, key: event.linkKey)
         }) { [weak self] result in
-            guard let self, self.refreshGeneration == generation else { return }
+            guard let self else { return }
             switch result {
-            case .success(let entries):
-                self.followUps = entries
-                self.rebuildSnapshot()
+            case .success:
+                self.onLocalChange?()
+                self.refresh(ready: ready)
             case .failure(let error):
                 self.errorMessage = error.localizedDescription
             }
         }
     }
 
+    func handleCreatedEvent(_ created: CalendarEventRecord, ready: Bool) {
+        showingNewEventSheet = false
+        selectedEventID = created.id
+        refresh(ready: ready)
+    }
+
+    private func loadStoreData(generation: Int) {
+        worker.withStore({ store in
+            let entries = try store.collapsedInbox(InboxQuery(scope: .followUps, limit: 200)).map(\.primary)
+            let links = try store.allCalendarLinks()
+            let allPeople = try store.people()
+            let allIdentities = try store.allIdentitiesByPerson()
+            return (entries, links, allPeople, allIdentities)
+        }) { [weak self] result in
+            guard let self, self.refreshGeneration == generation else { return }
+            switch result {
+            case .success(let payload):
+                self.followUps = payload.0
+                self.allLinks = payload.1
+                self.people = payload.2
+                self.identitiesByPerson = payload.3
+                self.rebuildSnapshot()
+                self.loadLinkedAlertsForSelectedEvent()
+            case .failure(let error):
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadLinkedAlertsForSelectedEvent() {
+        guard let event = selectedEvent else {
+            linkedAlertsForSelectedEvent = []
+            return
+        }
+        let key = event.linkKey
+        worker.withStore({ store in
+            try store.linkedObservations(for: key)
+        }) { [weak self] result in
+            guard let self, self.selectedEvent?.linkKey == key else { return }
+            if case .success(let entries) = result {
+                self.linkedAlertsForSelectedEvent = entries
+            }
+        }
+    }
+
     private func rebuildSnapshot() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let activeEvents: [CalendarEventRecord]
+        let activeFollowUps: [InboxEntry]
+        if query.isEmpty {
+            activeEvents = isConnected ? rawEvents : []
+            activeFollowUps = followUps
+        } else {
+            activeEvents = (isConnected ? rawEvents : []).filter { event in
+                event.displayTitle.lowercased().contains(query)
+                    || event.calendarTitle.lowercased().contains(query)
+                    || event.sourceTitle.lowercased().contains(query)
+                    || (event.location?.lowercased().contains(query) ?? false)
+                    || event.attendees.contains(where: { $0.name.lowercased().contains(query) })
+            }
+            activeFollowUps = followUps.filter { entry in
+                entry.title.lowercased().contains(query)
+                    || entry.body.lowercased().contains(query)
+                    || entry.app.lowercased().contains(query)
+                    || entry.personName.lowercased().contains(query)
+            }
+        }
+
         snapshot = CalendarAgendaBuilder.build(
-            events: isConnected ? rawEvents : [],
-            followUps: followUps,
+            events: activeEvents,
+            followUps: activeFollowUps,
             preferences: preferences
         )
         if selectedEventID != nil, selectedEvent == nil {
@@ -246,18 +355,21 @@ struct CalendarWorkspaceView: View {
     let ready: Bool
     let total: Int
     let onOpenAlert: (Int64) -> Void
+    let onOpenPerson: (String) -> Void
 
     init(
         appModel: AppModel,
         worker: CaptureWorker,
         ready: Bool,
         total: Int,
-        onOpenAlert: @escaping (Int64) -> Void
+        onOpenAlert: @escaping (Int64) -> Void,
+        onOpenPerson: @escaping (String) -> Void
     ) {
         self.appModel = appModel
         self.ready = ready
         self.total = total
         self.onOpenAlert = onOpenAlert
+        self.onOpenPerson = onOpenPerson
         _model = StateObject(wrappedValue: CalendarWorkspaceModel(
             worker: worker,
             onLocalChange: { [weak appModel] in
@@ -272,55 +384,76 @@ struct CalendarWorkspaceView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            VStack(alignment: .leading, spacing: 12) {
-                headerBar
-                if let error = model.errorMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(error)
-                            .font(.callout)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Button("Dismiss") { model.errorMessage = nil }
-                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+            ScrollViewReader { proxy in
+                VStack(alignment: .leading, spacing: 12) {
+                    headerBar
+
+                    if !model.isConnected {
+                        connectionCard
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .notifdexSurface(.card)
-                }
 
-                if !model.isConnected {
-                    connectionCard
-                }
-
-                if let nextUp = model.snapshot.nextUp {
-                    nextUpCard(nextUp)
-                }
-
-                if geometry.size.width >= 740, let selected = model.selectedEvent {
-                    HStack(alignment: .top, spacing: 14) {
-                        agendaScrollList
-                            .frame(minWidth: 320, maxWidth: .infinity)
-                        eventDetailPane(selected)
-                            .frame(width: min(360, max(280, geometry.size.width * 0.36)))
-                    }
-                } else if let selected = model.selectedEvent {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button {
-                            model.selectedEventID = nil
-                        } label: {
-                            Label("Back to agenda", systemImage: "chevron.left")
+                    if let error = model.errorMessage {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                            Text(error)
                                 .font(.callout)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Button("Dismiss") { model.errorMessage = nil }
+                                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                         }
-                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                        eventDetailPane(selected)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .notifdexSurface(.card)
                     }
-                } else {
-                    agendaScrollList
+
+                    if model.preferences.timeRange != .today {
+                        dayStripBar(scrollProxy: proxy)
+                    }
+
+                    if let nextUp = model.snapshot.nextUp {
+                        nextUpCard(nextUp)
+                    }
+
+                    if geometry.size.width >= 740, let selected = model.selectedEvent {
+                        HStack(alignment: .top, spacing: 14) {
+                            agendaScrollList
+                                .frame(minWidth: 320, maxWidth: .infinity)
+                            eventDetailPane(selected)
+                                .frame(width: min(370, max(290, geometry.size.width * 0.37)))
+                        }
+                    } else if let selected = model.selectedEvent {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Button {
+                                model.selectedEventID = nil
+                            } label: {
+                                Label("Back to agenda", systemImage: "chevron.left")
+                                    .font(.callout)
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                            eventDetailPane(selected)
+                        }
+                    } else {
+                        agendaScrollList
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .sheet(isPresented: $model.showingNewEventSheet) {
+            CalendarEventComposerSheet(
+                provider: model.provider,
+                calendars: model.writableCalendars,
+                initialDraft: CalendarEventDraft(
+                    calendarID: model.provider.defaultWritableCalendarID() ?? model.writableCalendars.first?.id ?? ""
+                ),
+                linkedAlert: nil,
+                onCancel: { model.showingNewEventSheet = false },
+                onSaved: { created, _ in
+                    model.handleCreatedEvent(created, ready: ready)
+                }
+            )
         }
         .onAppear {
             model.activate(ready: ready)
@@ -337,83 +470,168 @@ struct CalendarWorkspaceView: View {
     }
 
     private var headerBar: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text("Calendar")
-                        .font(.title3.weight(.semibold))
-                    if model.isConnected {
-                        Text("\(model.activeCalendarCount) of \(model.calendars.count) calendars")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text("Calendar")
+                            .font(.title3.weight(.semibold))
+                        if model.isConnected {
+                            Text("\(model.activeCalendarCount) of \(model.calendars.count) calendars")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(themeTokens.selectionFill))
+                        }
+                    }
+                    if let refreshed = model.lastRefreshedAt, model.isConnected {
+                        Text("Synced locally via Apple Calendar · updated \(refreshed, style: .time)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(themeTokens.selectionFill))
                     }
                 }
-                if let refreshed = model.lastRefreshedAt, model.isConnected {
-                    Text("Synced locally via Apple Calendar · updated \(refreshed, style: .time)")
-                        .font(.caption)
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5, weight: .light))
                         .foregroundStyle(.secondary)
+                    TextField("Filter events & follow-ups", text: $model.searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                    if !model.searchText.isEmpty {
+                        Button { model.searchText = "" } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 5)
+                .frame(minWidth: 140, maxWidth: 210)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(model.searchText.isEmpty ? themeTokens.hairline : themeTokens.hairlineStrong)
+                        .frame(height: 0.5)
+                }
+
+                if model.isConnected && !model.writableCalendars.isEmpty {
+                    Button {
+                        model.showingNewEventSheet = true
+                    } label: {
+                        Label("New Event", systemImage: "plus")
+                            .font(.callout)
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                 }
             }
 
-            Spacer(minLength: 8)
-
-            Picker("Range", selection: Binding(
-                get: { model.preferences.timeRange },
-                set: { model.setTimeRange($0, ready: ready) }
-            )) {
-                ForEach(CalendarTimeRange.allCases) { range in
-                    Text(range.displayTitle).tag(range)
+            HStack(spacing: 8) {
+                Picker("Range", selection: Binding(
+                    get: { model.preferences.timeRange },
+                    set: { model.setTimeRange($0, ready: ready) }
+                )) {
+                    ForEach(CalendarTimeRange.allCases) { range in
+                        Text(range.displayTitle).tag(range)
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
 
-            Button {
-                model.preferences.showFollowUps.toggle()
-            } label: {
-                Label("Follow-ups", systemImage: model.preferences.showFollowUps ? "checkmark.circle.fill" : "circle")
-                    .font(.callout)
-            }
-            .buttonStyle(NotifdexGlassButtonStyle(emphasis: model.preferences.showFollowUps ? .prominent : .subtle))
-            .help("Show or hide Notifdex follow-ups in the agenda")
-
-            if model.isConnected {
                 Button {
-                    model.showingCalendarFilterPopover.toggle()
+                    model.preferences.showFollowUps.toggle()
                 } label: {
-                    Label("Calendars", systemImage: "line.3.horizontal.decrease.circle")
+                    Label("Follow-ups", systemImage: model.preferences.showFollowUps ? "checkmark.circle.fill" : "circle")
                         .font(.callout)
                 }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: model.preferences.showFollowUps ? .prominent : .subtle))
+                .help("Show or hide Notifdex follow-ups in the agenda")
+
+                if model.isConnected {
+                    Button {
+                        model.showingCalendarFilterPopover.toggle()
+                    } label: {
+                        Label("Calendars", systemImage: "line.3.horizontal.decrease.circle")
+                            .font(.callout)
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    .popover(isPresented: $model.showingCalendarFilterPopover, arrowEdge: .bottom) {
+                        calendarsFilterPopover
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    EventKitCalendarProvider.openAppleCalendarApp()
+                } label: {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 12.5))
+                }
                 .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-                .popover(isPresented: $model.showingCalendarFilterPopover, arrowEdge: .bottom) {
-                    calendarsFilterPopover
+                .help("Open Apple Calendar")
+                .accessibilityLabel("Open Apple Calendar")
+
+                Button {
+                    model.refresh(ready: ready)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12.5))
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                .disabled(model.isLoading)
+                .help("Refresh calendar and follow-ups")
+                .accessibilityLabel("Refresh calendar")
+            }
+        }
+    }
+
+    private func dayStripBar(scrollProxy: ScrollViewProxy) -> some View {
+        let activeDays = model.activeDayStarts
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: Date())
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(model.dayStripDates, id: \.timeIntervalSince1970) { day in
+                    let isToday = cal.isDate(day, inSameDayAs: todayStart)
+                    let hasActivity = activeDays.contains(day)
+                    Button {
+                        if hasActivity {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                scrollProxy.scrollTo(day.timeIntervalSince1970, anchor: .top)
+                            }
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(day, format: .dateTime.weekday(.abbreviated))
+                                .font(.caption2)
+                                .foregroundStyle(isToday ? themeTokens.accent : .secondary)
+                            Text(day, format: .dateTime.day())
+                                .font(.callout.weight(isToday ? .bold : .medium).monospacedDigit())
+                                .foregroundStyle(isToday ? themeTokens.accent : (hasActivity ? .primary : .secondary))
+                            Circle()
+                                .fill(hasActivity ? themeTokens.accent : Color.clear)
+                                .frame(width: 4, height: 4)
+                        }
+                        .frame(width: 42, height: 46)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isToday ? themeTokens.selectionFill : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(isToday ? themeTokens.accent.opacity(0.45) : themeTokens.hairline, lineWidth: isToday ? 1 : 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!hasActivity)
                 }
             }
-
-            Button {
-                EventKitCalendarProvider.openAppleCalendarApp()
-            } label: {
-                Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 12.5))
-            }
-            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-            .help("Open Apple Calendar")
-            .accessibilityLabel("Open Apple Calendar")
-
-            Button {
-                model.refresh(ready: ready)
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12.5))
-            }
-            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
-            .disabled(model.isLoading)
-            .help("Refresh calendar and follow-ups")
-            .accessibilityLabel("Refresh calendar")
+            .padding(.vertical, 2)
         }
     }
 
@@ -465,6 +683,11 @@ struct CalendarWorkspaceView: View {
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             Spacer()
+                                            if !cal.allowsContentModifications {
+                                                Text("Read-only")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.tertiary)
+                                            }
                                         }
                                         .contentShape(Rectangle())
                                     }
@@ -496,7 +719,7 @@ struct CalendarWorkspaceView: View {
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 290)
     }
 
     private var connectionCard: some View {
@@ -512,14 +735,14 @@ struct CalendarWorkspaceView: View {
                 if model.permissionStatus == .denied || model.permissionStatus == .restricted {
                     Text("Apple Calendar access is turned off")
                         .font(.headline)
-                    Text("Enable Calendar access for Notifdex in System Settings → Privacy & Security → Calendars to see your iCloud, Google, and Outlook events alongside follow-ups.")
+                    Text("Enable Calendar access for Notifdex in System Settings → Privacy & Security → Calendars to sync your iCloud, Google, and Outlook events alongside follow-ups.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Connect Apple Calendar")
                         .font(.headline)
-                    Text("Read upcoming iCloud, Google Calendar, and Outlook events already configured on your Mac. Calendar data stays strictly on-device and is read-only.")
+                    Text("Sync iCloud, Google Calendar, and Outlook events already configured on your Mac. Calendar data stays strictly on-device.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -554,6 +777,7 @@ struct CalendarWorkspaceView: View {
     @ViewBuilder
     private func nextUpCard(_ nextUp: CalendarAgendaNextUp) -> some View {
         if let event = nextUp.event {
+            let linkedCount = model.linkCountByEventKey[event.linkKey] ?? 0
             HStack(alignment: .center, spacing: 12) {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(Color(hex: event.colorHex))
@@ -572,6 +796,11 @@ struct CalendarWorkspaceView: View {
                         Text("· \(event.calendarTitle)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if linkedCount > 0 {
+                            Text("· \(linkedCount) linked \(linkedCount == 1 ? "alert" : "alerts")")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(themeTokens.accent)
+                        }
                     }
                     Text(event.displayTitle)
                         .font(.headline)
@@ -683,6 +912,7 @@ struct CalendarWorkspaceView: View {
                                 }
                             }
                         }
+                        .id(section.id)
                     }
                 }
             }
@@ -697,10 +927,10 @@ struct CalendarWorkspaceView: View {
             Image(systemName: "calendar")
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("Nothing scheduled in this range")
+            Text(model.searchText.isEmpty ? "Nothing scheduled in this range" : "No matching events or follow-ups")
                 .font(.headline)
             Text(model.isConnected
-                 ? "No calendar events or open follow-ups fall within the selected window."
+                 ? "No calendar events or open follow-ups match the current range and filters."
                  : "Connect Apple Calendar above or schedule a follow-up from Inbox to populate your agenda.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -740,6 +970,7 @@ struct CalendarWorkspaceView: View {
 
     private func allDayEventRow(_ event: CalendarEventRecord) -> some View {
         let selected = model.selectedEventID == event.id
+        let linkedCount = model.linkCountByEventKey[event.linkKey] ?? 0
         return Button {
             model.selectedEventID = event.id
         } label: {
@@ -755,6 +986,11 @@ struct CalendarWorkspaceView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer()
+                if linkedCount > 0 {
+                    Label("\(linkedCount)", systemImage: "link")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(themeTokens.accent)
+                }
                 Text(event.calendarTitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -773,6 +1009,7 @@ struct CalendarWorkspaceView: View {
 
     private func eventRow(_ event: CalendarEventRecord) -> some View {
         let selected = model.selectedEventID == event.id
+        let linkedCount = model.linkCountByEventKey[event.linkKey] ?? 0
         return Button {
             model.selectedEventID = event.id
         } label: {
@@ -812,6 +1049,20 @@ struct CalendarWorkspaceView: View {
                 }
 
                 Spacer(minLength: 6)
+
+                if linkedCount > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "link")
+                            .font(.caption2)
+                        Text("\(linkedCount)")
+                            .font(.caption2.monospacedDigit().weight(.medium))
+                    }
+                    .foregroundStyle(themeTokens.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(themeTokens.selectionFill))
+                    .help("\(linkedCount) linked Notifdex \(linkedCount == 1 ? "alert" : "alerts")")
+                }
 
                 if let meetingURL = event.meetingURL {
                     Button {
@@ -923,7 +1174,8 @@ struct CalendarWorkspaceView: View {
     }
 
     private func eventDetailPane(_ event: CalendarEventRecord) -> some View {
-        ScrollView {
+        let matchedPeople = model.matchedPeopleForSelectedEvent
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 8) {
                     Circle()
@@ -989,6 +1241,77 @@ struct CalendarWorkspaceView: View {
                         Label("Open in Calendar", systemImage: "calendar")
                     }
                     .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                }
+
+                if !model.linkedAlertsForSelectedEvent.isEmpty {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Linked Alerts & Follow-ups (\(model.linkedAlertsForSelectedEvent.count))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        ForEach(model.linkedAlertsForSelectedEvent) { linked in
+                            HStack(spacing: 8) {
+                                Button {
+                                    onOpenAlert(linked.id)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(linked.title.isEmpty ? linked.body : linked.title)
+                                            .font(.callout.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Text("\(linked.app)\(linked.personName.isEmpty ? "" : " · \(linked.personName)")")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    model.unlinkAlert(linked.id, from: event, ready: ready)
+                                } label: {
+                                    Image(systemName: "xmark.circle")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Unlink alert from this event")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(themeTokens.selectionFill.opacity(0.6))
+                            )
+                        }
+                    }
+                }
+
+                if !matchedPeople.isEmpty {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("People in Notifdex")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        HStack(spacing: 6) {
+                            ForEach(matchedPeople) { person in
+                                Button {
+                                    onOpenPerson(person.id)
+                                } label: {
+                                    Label(person.name, systemImage: "person.fill")
+                                        .font(.caption.weight(.medium))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(themeTokens.selectionFill))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
 
                 if !event.attendees.isEmpty {
@@ -1059,6 +1382,385 @@ struct CalendarWorkspaceView: View {
         case .tentative: .orange
         case .pending, .unknown: .secondary
         }
+    }
+}
+
+// MARK: - Reusable Calendar Event Composer Sheet (macOS)
+
+@MainActor
+final class CalendarComposerModel: ObservableObject {
+    @Published var draft: CalendarEventDraft
+    @Published var calendars: [CalendarSourceSummary]
+    @Published var permissionStatus: CalendarPermissionStatus
+    @Published var isBusy = false
+    @Published var errorMessage: String?
+
+    private let provider: CalendarDataProviding
+
+    init(
+        provider: CalendarDataProviding,
+        calendars: [CalendarSourceSummary],
+        initialDraft: CalendarEventDraft
+    ) {
+        self.provider = provider
+        self.calendars = calendars
+        self.draft = initialDraft
+        self.permissionStatus = provider.authorizationStatus()
+    }
+
+    func ensureCalendarsLoaded() {
+        permissionStatus = provider.authorizationStatus()
+        guard permissionStatus.canReadEvents else { return }
+        if calendars.isEmpty {
+            let window = CalendarAgendaBuilder.window(for: .today)
+            let result = provider.fetchCalendarsAndEvents(from: window.start, to: window.end)
+            calendars = result.calendars.filter(\.allowsContentModifications)
+        }
+        if draft.calendarID.isEmpty {
+            draft.calendarID = provider.defaultWritableCalendarID() ?? calendars.first?.id ?? ""
+        }
+    }
+
+    func requestAccess() {
+        guard !isBusy else { return }
+        if permissionStatus == .denied || permissionStatus == .restricted {
+            EventKitCalendarProvider.openCalendarPrivacySettings()
+            return
+        }
+        isBusy = true
+        errorMessage = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let status = try await self.provider.requestFullAccess()
+                self.isBusy = false
+                self.permissionStatus = status
+                if status.canReadEvents {
+                    self.ensureCalendarsLoaded()
+                } else {
+                    self.errorMessage = "Calendar access was not granted."
+                }
+            } catch {
+                self.isBusy = false
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func save(completion: @escaping (CalendarEventRecord, Bool) -> Void) {
+        errorMessage = nil
+        do {
+            let created = try provider.createEvent(draft: draft)
+            completion(created, draft.alsoScheduleFollowUp)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+@MainActor
+struct CalendarEventComposerSheet: View {
+    @StateObject private var model: CalendarComposerModel
+    let linkedAlert: InboxEntry?
+    let onCancel: () -> Void
+    let onSaved: (CalendarEventRecord, Bool) -> Void
+
+    init(
+        provider: CalendarDataProviding = EventKitCalendarProvider(),
+        calendars: [CalendarSourceSummary] = [],
+        initialDraft: CalendarEventDraft,
+        linkedAlert: InboxEntry?,
+        onCancel: @escaping () -> Void,
+        onSaved: @escaping (CalendarEventRecord, Bool) -> Void
+    ) {
+        _model = StateObject(wrappedValue: CalendarComposerModel(
+            provider: provider,
+            calendars: calendars,
+            initialDraft: initialDraft
+        ))
+        self.linkedAlert = linkedAlert
+        self.onCancel = onCancel
+        self.onSaved = onSaved
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(linkedAlert == nil ? "New Calendar Event" : "Schedule Calendar Event")
+                .font(.headline)
+
+            if !model.permissionStatus.canReadEvents {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Connect Apple Calendar to save events directly to your iCloud, Google, or Outlook calendars.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button(model.permissionStatus == .denied ? "Open Privacy Settings" : "Connect Apple Calendar") {
+                        model.requestAccess()
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .disabled(model.isBusy)
+                }
+                .padding(.vertical, 8)
+            } else {
+                TextField("Event title", text: $model.draft.title)
+                    .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 12) {
+                    DatePicker("Starts", selection: $model.draft.startDate)
+                    Toggle("All day", isOn: $model.draft.isAllDay)
+                        .toggleStyle(.checkbox)
+                }
+
+                if !model.draft.isAllDay {
+                    Picker("Duration", selection: $model.draft.durationMinutes) {
+                        Text("15 min").tag(15)
+                        Text("30 min").tag(30)
+                        Text("45 min").tag(45)
+                        Text("1 hour").tag(60)
+                        Text("90 min").tag(90)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Picker("Calendar", selection: $model.draft.calendarID) {
+                    ForEach(model.calendars) { cal in
+                        Text("\(cal.title) (\(cal.sourceTitle))").tag(cal.id)
+                    }
+                }
+
+                TextField("Location or meeting link (optional)", text: $model.draft.location)
+                    .textFieldStyle(.roundedBorder)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Notes")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $model.draft.notes)
+                        .font(.callout)
+                        .frame(minHeight: 80, maxHeight: 110)
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
+                }
+
+                if linkedAlert != nil {
+                    Toggle("Also set Notifdex follow-up for this time", isOn: $model.draft.alsoScheduleFollowUp)
+                        .toggleStyle(.checkbox)
+                        .font(.callout)
+                }
+            }
+
+            if let error = model.errorMessage {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                if model.permissionStatus.canReadEvents {
+                    Button("Create Event") {
+                        model.save(completion: onSaved)
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .disabled(!model.draft.isValid || model.isBusy)
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear {
+            model.ensureCalendarsLoaded()
+        }
+    }
+}
+
+// MARK: - Link Existing Calendar Event Sheet (macOS)
+
+@MainActor
+final class LinkCalendarEventModel: ObservableObject {
+    @Published var permissionStatus: CalendarPermissionStatus
+    @Published var events: [CalendarEventRecord] = []
+    @Published var search = ""
+    @Published var isBusy = false
+    @Published var errorMessage: String?
+
+    private let provider: CalendarDataProviding
+    let alert: InboxEntry
+
+    init(alert: InboxEntry, provider: CalendarDataProviding = EventKitCalendarProvider()) {
+        self.alert = alert
+        self.provider = provider
+        self.permissionStatus = provider.authorizationStatus()
+    }
+
+    var suggestedEvents: [CalendarEventRecord] {
+        guard search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        return CalendarAgendaBuilder.suggestedEvents(for: alert, in: events, limit: 4)
+    }
+
+    var filteredEvents: [CalendarEventRecord] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return events }
+        return events.filter { event in
+            event.displayTitle.lowercased().contains(query)
+                || event.calendarTitle.lowercased().contains(query)
+                || (event.location?.lowercased().contains(query) ?? false)
+        }
+    }
+
+    func load() {
+        permissionStatus = provider.authorizationStatus()
+        guard permissionStatus.canReadEvents else { return }
+        isBusy = true
+        let window = CalendarAgendaBuilder.window(for: .next30Days)
+        let provider = self.provider
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = provider.fetchCalendarsAndEvents(from: window.start, to: window.end)
+            let sorted = result.events.sorted { $0.startDate < $1.startDate }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isBusy = false
+                self.permissionStatus = result.permissionStatus
+                self.events = sorted
+            }
+        }
+    }
+
+    func requestAccess() {
+        if permissionStatus == .denied || permissionStatus == .restricted {
+            EventKitCalendarProvider.openCalendarPrivacySettings()
+            return
+        }
+        isBusy = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let status = try await self.provider.requestFullAccess()
+                self.isBusy = false
+                self.permissionStatus = status
+                if status.canReadEvents { self.load() }
+            } catch {
+                self.isBusy = false
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+@MainActor
+struct LinkCalendarEventSheet: View {
+    @StateObject private var model: LinkCalendarEventModel
+    let onCancel: () -> Void
+    let onSelect: (CalendarEventRecord) -> Void
+
+    init(
+        alert: InboxEntry,
+        onCancel: @escaping () -> Void,
+        onSelect: @escaping (CalendarEventRecord) -> Void
+    ) {
+        _model = StateObject(wrappedValue: LinkCalendarEventModel(alert: alert))
+        self.onCancel = onCancel
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Link to Calendar Event")
+                .font(.headline)
+
+            if !model.permissionStatus.canReadEvents {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Connect Apple Calendar to link this alert to an upcoming iCloud, Google, or Outlook meeting.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button(model.permissionStatus == .denied ? "Open Privacy Settings" : "Connect Apple Calendar") {
+                        model.requestAccess()
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                }
+                .padding(.vertical, 8)
+            } else {
+                TextField("Search upcoming events (next 30 days)", text: $model.search)
+                    .textFieldStyle(.roundedBorder)
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        if !model.suggestedEvents.isEmpty {
+                            Text("Suggested matches")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                            ForEach(model.suggestedEvents) { event in
+                                pickerRow(event)
+                            }
+                            Divider().padding(.vertical, 4)
+                        }
+
+                        Text("Upcoming Events")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+
+                        if model.filteredEvents.isEmpty {
+                            Text(model.isBusy ? "Loading events…" : "No matching upcoming events found.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 12)
+                        } else {
+                            ForEach(model.filteredEvents.prefix(40)) { event in
+                                pickerRow(event)
+                            }
+                        }
+                    }
+                }
+                .frame(height: 280)
+            }
+
+            if let error = model.errorMessage {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button("Close", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .onAppear { model.load() }
+    }
+
+    private func pickerRow(_ event: CalendarEventRecord) -> some View {
+        Button {
+            onSelect(event)
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(Color(hex: event.colorHex))
+                    .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.displayTitle)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("\(event.startDate, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()) · \(event.calendarTitle)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "link.badge.plus")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

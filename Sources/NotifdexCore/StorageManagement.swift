@@ -1108,6 +1108,7 @@ public extension CaptureStore {
                 "flagged_observations",
                 "person_match_exclusions",
                 "observation_workspaces",
+                "observation_calendar_links",
                 "sync_observation_links"
             ]
             for table in childTables {

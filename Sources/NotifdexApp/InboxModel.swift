@@ -316,6 +316,9 @@ final class WorkflowModel: ObservableObject {
     @Published private(set) var entries: [InboxEntry] = []
     @Published private(set) var provenanceBadgesByID: [Int64: [String]] = [:]
     @Published private(set) var rules: [InboxFilter] = []
+    @Published private(set) var alertCalendarLinks: [CalendarEventLink] = []
+    @Published var calendarComposerAlert: InboxEntry?
+    @Published var calendarLinkAlert: InboxEntry?
     @Published private(set) var customRules: [CustomHideRule] = []
     @Published private(set) var lastHide: InboxHide?
     @Published private(set) var lastBulkRead: InboxBulkReadUndo?
@@ -718,6 +721,7 @@ final class WorkflowModel: ObservableObject {
             let unreadCount = countsUnread ? try store.countUnread(matching: query) : 0
             let inboxFilters = shouldReloadMetadata ? try store.inboxFilters() : cachedRules
             let customHideRules = shouldReloadMetadata ? try store.customHideRules() : cachedCustomRules
+            let alertCalendarLinks = try alert.map { try store.calendarLinks(forObservationID: $0.id) } ?? []
             let contactExtras = (
                 allIdentities: allIdentities,
                 inlineMatch: inlineMatch,
@@ -725,7 +729,8 @@ final class WorkflowModel: ObservableObject {
                 snapshot: snapshot,
                 unreadCount: unreadCount,
                 customHideRules: customHideRules,
-                frequentSenders: frequentSenders
+                frequentSenders: frequentSenders,
+                alertCalendarLinks: alertCalendarLinks
             )
             return (entries, allPeople, card, identities, timeline, inboxFilters,
                     matches, notes, alert, assignment, workspaceState, contactExtras)
@@ -737,6 +742,7 @@ final class WorkflowModel: ObservableObject {
                 if shouldReloadMetadata { self.hasLoadedMetadata = true }
                 if self.loadedQuery != query { self.loadedQuery = query }
                 if self.entries != value.0 { self.entries = value.0 }
+                if self.alertCalendarLinks != value.11.alertCalendarLinks { self.alertCalendarLinks = value.11.alertCalendarLinks }
                 if self.provenanceBadgesByID != value.11.badgesByID { self.provenanceBadgesByID = value.11.badgesByID }
                 if self.scopedUnreadCount != value.11.unreadCount { self.scopedUnreadCount = value.11.unreadCount }
                 if self.people != value.1 { self.people = value.1 }

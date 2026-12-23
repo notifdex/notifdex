@@ -321,4 +321,105 @@ final class CalendarAgendaTests: XCTestCase {
         XCTAssertEqual(groups.map(\.sourceTitle), ["Google", "iCloud", "Outlook"])
         XCTAssertEqual(groups[1].calendars.map(\.title), ["Family", "Personal"])
     }
+
+    func testCalendarEventLinksPersistRoundTripAndUnlinkInCaptureStore() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = try CaptureStore(path: dir.appendingPathComponent("calendar.db").path)
+        let obsID = try store.recordDirectObservation(
+            sourceID: "mac-test",
+            originDeviceID: "dev-mac",
+            appLabel: "Gmail",
+            title: "Q4 Architecture Review",
+            subtitle: "Alex Chen",
+            body: "Can we review the slides at 2pm?",
+            capturedAt: date(2026, 12, 21, 9, 0).timeIntervalSince1970,
+            origin: .mac,
+            channel: .manualTest
+        ).observationID
+
+        let event = makeEvent(
+            id: "ev-arch",
+            title: "Q4 Architecture Review",
+            start: date(2026, 12, 21, 14, 0),
+            end: date(2026, 12, 21, 15, 0),
+            calendarID: "cal-work",
+            calendarTitle: "Work",
+            sourceTitle: "Google",
+            colorHex: "#4285F4"
+        )
+        let link = CalendarEventLink(observationID: obsID, event: event)
+        try store.linkObservationToCalendarEvent(link)
+
+        let linksForObs = try store.calendarLinks(forObservationID: obsID)
+        XCTAssertEqual(linksForObs.count, 1)
+        XCTAssertEqual(linksForObs[0].externalEventUID, "uid-ev-arch")
+        XCTAssertEqual(linksForObs[0].eventTitle, "Q4 Architecture Review")
+        XCTAssertEqual(linksForObs[0].sourceTitle, "Google")
+
+        let linkedEntries = try store.linkedObservations(for: event.linkKey)
+        XCTAssertEqual(linkedEntries.map(\.id), [obsID])
+        XCTAssertEqual(try store.allCalendarLinks().count, 1)
+
+        try store.unlinkObservationFromCalendarEvent(observationID: obsID, key: event.linkKey)
+        XCTAssertTrue(try store.calendarLinks(forObservationID: obsID).isEmpty)
+        XCTAssertTrue(try store.linkedObservations(for: event.linkKey).isEmpty)
+    }
+
+    func testEventDraftSuggestionAndSmartMatching() {
+        let now = date(2026, 12, 21, 10, 15)
+        let alert = makeFollowUp(
+            id: 42,
+            app: "Slack",
+            title: "Budget signoff",
+            body: "Need final numbers for Q1 budget",
+            dueAt: date(2026, 12, 21, 15, 30),
+            personName: "Maya Lin"
+        )
+        let draft = CalendarEventDraft.suggested(
+            from: alert,
+            defaultCalendarID: "cal-work",
+            now: now,
+            calendar: utcCalendar
+        )
+        XCTAssertEqual(draft.title, "Maya Lin: Budget signoff")
+        XCTAssertEqual(draft.startDate, date(2026, 12, 21, 15, 30))
+        XCTAssertEqual(draft.calendarID, "cal-work")
+        XCTAssertTrue(draft.notes.contains("Contact: Maya Lin"))
+        XCTAssertTrue(draft.isValid)
+
+        let relevant = CalendarEventRecord(
+            id: "ev-budget",
+            externalUID: "uid-budget",
+            title: "Q1 Budget Review",
+            startDate: date(2026, 12, 21, 16, 0),
+            endDate: date(2026, 12, 21, 16, 30),
+            calendarID: "cal-work",
+            calendarTitle: "Work",
+            sourceTitle: "Google",
+            attendees: [CalendarAttendeeRecord(id: "a1", name: "Maya Lin", email: "maya@acme.com", status: .accepted)]
+        )
+        let unrelated = makeEvent(
+            id: "ev-dentist",
+            title: "Dentist Appointment",
+            start: date(2026, 12, 21, 11, 0),
+            end: date(2026, 12, 21, 12, 0)
+        )
+
+        let suggestions = CalendarAgendaBuilder.suggestedEvents(for: alert, in: [unrelated, relevant])
+        XCTAssertEqual(suggestions.map(\.id), ["ev-budget"])
+
+        let people = [
+            PersonRecord(id: "p1", name: "Maya Lin"),
+            PersonRecord(id: "p2", name: "Sam Patel")
+        ]
+        let identities: [String: [PersonIdentity]] = [
+            "p1": [PersonIdentity(id: "i1", platform: "Gmail", identifier: "maya@acme.com")],
+            "p2": [PersonIdentity(id: "i2", platform: "Gmail", identifier: "sam@acme.com")]
+        ]
+        let matched = CalendarAgendaBuilder.matchedPeople(for: relevant, people: people, identitiesByPerson: identities)
+        XCTAssertEqual(matched.map(\.id), ["p1"])
+    }
 }

@@ -113,7 +113,7 @@ public final class CaptureStore {
             try execute("PRAGMA query_only = ON")
             try execute("PRAGMA foreign_keys = ON")
             let version = try scalar("PRAGMA user_version")
-            guard (12...16).contains(version) else {
+            guard (12...17).contains(version) else {
                 throw StoreError(
                     description: "Unsupported or uninitialized read-only database version \(version)",
                     operation: "open_readonly_database"
@@ -167,14 +167,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...16).contains(version) else {
+            guard (0...17).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 16 {
+            if version < 17 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...16).contains(current) else {
+                    guard (0...17).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -224,7 +224,10 @@ public final class CaptureStore {
                     }
                     if current < 16 {
                         try migrateToV16InTransaction()
-                        try execute("PRAGMA user_version = 16")
+                    }
+                    if current < 17 {
+                        try execute(Self.schema(named: "calendar-links"))
+                        try execute("PRAGMA user_version = 17")
                     }
                 }
             }

@@ -314,4 +314,34 @@ final class AppleContactsSyncTests: XCTestCase {
         XCTAssertTrue(respOptIn.contains("Hidden Dentist"))
         _ = manualID
     }
+
+    func testSelfHealingMigrationRepairsV17DatabaseMissingAppleContactsSchema() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notifdex-v17-repair-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let dbPath = dir.appendingPathComponent("capture.db").path
+
+        // Create a valid store, then simulate a pre-existing v17 DB whose apple_contact_links table is missing.
+        do {
+            let initial = try CaptureStore(path: dbPath)
+            try initial.execute("DROP TABLE apple_contact_links")
+            XCTAssertFalse(try initial.tableExists("apple_contact_links"))
+        }
+
+        // Reopening must self-heal even though PRAGMA user_version is already 17.
+        let repaired = try CaptureStore(path: dbPath)
+        XCTAssertTrue(try repaired.tableExists("apple_contact_links"))
+
+        let contact = AppleContactRecord(id: "cn-repair", displayName: "Repaired Contact", phoneNumbers: ["+1 555-999-0000"])
+        let plan = AppleContactsSyncPlanner.plan(
+            contacts: [contact],
+            existingPeople: [],
+            identitiesByPerson: [:],
+            existingLinks: try repaired.appleContactLinks(),
+            scope: .all
+        )
+        let result = try repaired.applyAppleContactsSync(plan: plan, originLabel: "Mac")
+        XCTAssertEqual(result.createdCount, 1)
+    }
 }

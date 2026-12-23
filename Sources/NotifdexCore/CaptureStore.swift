@@ -234,6 +234,7 @@ public final class CaptureStore {
                 }
             }
             try ensureWatchPlatformAllowedInSyncDevices()
+            try ensureAppleContactsSchema()
             self.hasMatchModeColumn = true
             self.hasCustomHideRulesTable = true
             self.hasPeopleSourceColumns = true
@@ -387,6 +388,19 @@ public final class CaptureStore {
                 updated_at REAL NOT NULL DEFAULT 0
             );
             """)
+    }
+
+    private func ensureAppleContactsSchema() throws {
+        let hasPeopleSource = try tableHasColumn("people", column: "source")
+        let hasPeopleOrigin = try tableHasColumn("people", column: "source_origin")
+        let hasIdentitiesSource = try tableHasColumn("identities", column: "source")
+        let hasLinksTable = try tableExists("apple_contact_links")
+        guard !(hasPeopleSource && hasPeopleOrigin && hasIdentitiesSource && hasLinksTable) else {
+            return
+        }
+        try transaction {
+            try migrateToV17InTransaction()
+        }
     }
 
     private func migrateToV17InTransaction() throws {

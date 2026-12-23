@@ -44,21 +44,41 @@ public struct InboxSnapshot: @unchecked Sendable {
 /// Authoritative capture & workflow service shared by `CaptureNotificationIntent` and the SwiftUI app.
 /// Mirrors `spec/IOSCapture.tla` and `spec/HybridSync.tla`, backed by shared `NotifdexCore.CaptureStore`.
 public final class CaptureService: @unchecked Sendable {
-    public static let shared: CaptureService = {
+    private static let sharedLock = NSLock()
+    private static var cachedShared: CaptureService?
+
+    /// Resolves and caches the process-wide `CaptureService` without crashing on transient
+    /// initialization failures (e.g. device locked before first unlock or `SQLITE_BUSY`).
+    /// Failed attempts are not cached so subsequent Shortcuts invocations can recover cleanly.
+    public static func resolveShared() throws -> CaptureService {
+        sharedLock.lock()
+        defer { sharedLock.unlock() }
+        if let existing = cachedShared {
+            return existing
+        }
+        let legacyURL = try CaptureService.defaultDatabaseURL()
+        let coreURL = try CaptureService.defaultCoreDatabaseURL()
+        let legacyStore = try NotificationStore(databaseURL: legacyURL)
+        let coreStore = try CaptureStore(path: coreURL.path)
+        let created = CaptureService(store: legacyStore, coreStore: coreStore, coreDatabaseURL: coreURL)
+        cachedShared = created
+        return created
+    }
+
+    public static var shared: CaptureService {
         do {
-            let legacyURL = try CaptureService.defaultDatabaseURL()
-            let coreURL = try CaptureService.defaultCoreDatabaseURL()
-            let legacyStore = try NotificationStore(databaseURL: legacyURL)
-            let coreStore = try CaptureStore(path: coreURL.path)
-            return CaptureService(store: legacyStore, coreStore: coreStore)
+            return try resolveShared()
         } catch {
             fatalError("Failed to initialize Notifdex iOS CaptureService")
         }
-    }()
+    }
 
     public let store: NotificationStore
     public let coreStore: CaptureStore
     public let coreDatabaseURL: URL
+    /// Dedicated high-priority serial queue for Shortcuts notification ingestion so live captures
+    /// never wait behind heavy UI snapshot queries or database maintenance on `ingestQueue`.
+    private let captureQueue = DispatchQueue(label: "com.notifdex.ios.capture", qos: .userInitiated)
     private let ingestQueue = DispatchQueue(label: "com.notifdex.ios.ingest", qos: .userInitiated)
 
     public init(store: NotificationStore, coreStore: CaptureStore? = nil, coreDatabaseURL: URL? = nil) {
@@ -121,7 +141,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func ingest(_ payload: IncomingNotificationPayload) throws -> CaptureOutcome {
-        try ingestQueue.sync {
+        try captureQueue.sync {
             let now = payload.receivedAt.timeIntervalSince1970
             guard let normalized = CaptureNormalizer.normalize(payload) else {
                 let cleanedApp = CaptureNormalizer.normalizeAppLabel(payload.app)
@@ -1584,6 +1604,10 @@ public final class CaptureService: @unchecked Sendable {
             notifyChanged()
             return result
         }
+    }
+
+    internal func performMaintenanceBarrierForTesting(_ work: () -> Void) {
+        ingestQueue.sync(execute: work)
     }
 
     public static let darwinChangeNotificationName = "com.notifdex.ios.captureStoreDidChange"

@@ -939,20 +939,29 @@ public extension CaptureStore {
         guard time.isFinite else { throw StoreError(description: "Invalid note timestamp.") }
     }
 
-    func inbox(_ query: InboxQuery) throws -> [InboxEntry] {
-        try inboxRows(query, selectedID: nil, forceExcludeHidden: false)
+    func inbox(_ query: InboxQuery, pinnedUnreadIDs: Set<Int64> = []) throws -> [InboxEntry] {
+        try inboxRows(query, selectedID: nil, forceExcludeHidden: false, pinnedUnreadIDs: pinnedUnreadIDs)
     }
 
     /// Bounded, cross-device-collapsed inbox query using scoped provenance lookup.
     /// When `excludeHidden` is `true`, individually hidden and rule-hidden alerts are excluded
     /// across ALL scopes (including `.inbox(_, saved: true)`, `.followUps`, and `.person`).
-    func collapsedInbox(_ query: InboxQuery, excludeHidden: Bool = false) throws -> [HybridInboxItem] {
+    func collapsedInbox(
+        _ query: InboxQuery,
+        pinnedUnreadIDs: Set<Int64> = [],
+        excludeHidden: Bool = false
+    ) throws -> [HybridInboxItem] {
         let targetLimit = max(1, query.limit)
         var fetchLimit = targetLimit <= Int.max / 2 ? targetLimit * 2 : Int.max
         while true {
             var fetchQuery = query
             fetchQuery.limit = fetchLimit
-            let rawEntries = try inboxRows(fetchQuery, selectedID: nil, forceExcludeHidden: excludeHidden)
+            let rawEntries = try inboxRows(
+                fetchQuery,
+                selectedID: nil,
+                forceExcludeHidden: excludeHidden,
+                pinnedUnreadIDs: pinnedUnreadIDs
+            )
             guard !rawEntries.isEmpty else { return [] }
             let provenance = try provenanceByObservationID(
                 for: rawEntries.map(\.id),
@@ -1118,7 +1127,8 @@ public extension CaptureStore {
     private func inboxQueryParts(
         _ query: InboxQuery,
         selectedID: Int64?,
-        forceExcludeHidden: Bool
+        forceExcludeHidden: Bool,
+        pinnedUnreadIDs: Set<Int64> = []
     ) -> InboxQuerySQLParts {
         refreshCustomHideRulesCacheIfNeeded()
         var filters: [String] = []
@@ -1188,7 +1198,15 @@ public extension CaptureStore {
         }
         switch query.readFilter {
         case .all: break
-        case .unread: filters.append("NOT (\(read))")
+        case .unread:
+            if pinnedUnreadIDs.isEmpty {
+                filters.append("NOT (\(read))")
+            } else {
+                let boundedPinned = Array(pinnedUnreadIDs.sorted().prefix(500))
+                let placeholders = Array(repeating: "?", count: boundedPinned.count).joined(separator: ", ")
+                filters.append("(NOT (\(read)) OR o.id IN (\(placeholders)))")
+                arguments.append(contentsOf: boundedPinned.map(String.init))
+            }
         case .read: filters.append(read)
         }
         if let selectedID {
@@ -1242,9 +1260,15 @@ public extension CaptureStore {
         _ query: InboxQuery,
         selectedID: Int64?,
         forceExcludeHidden: Bool,
-        unbounded: Bool = false
+        unbounded: Bool = false,
+        pinnedUnreadIDs: Set<Int64> = []
     ) throws -> [InboxEntry] {
-        let parts = inboxQueryParts(query, selectedID: selectedID, forceExcludeHidden: forceExcludeHidden)
+        let parts = inboxQueryParts(
+            query,
+            selectedID: selectedID,
+            forceExcludeHidden: forceExcludeHidden,
+            pinnedUnreadIDs: pinnedUnreadIDs
+        )
         let limitClause = unbounded ? "" : " LIMIT ?"
         let numbers: [Double] = unbounded ? [] : [Double(max(1, query.limit))]
         return try readRows("""

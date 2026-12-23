@@ -304,13 +304,17 @@ public enum InboxSelectionState {
     }
 
     /// Removes marked-read alert IDs from selection when they leave the Unread view.
+    /// IDs present in `retainedIDs` stay visible in the current Unread session and keep selection.
     public static func pruningAfterMarkingRead(
         selection: Set<Int64>,
         markedReadIDs: [Int64],
-        readFilter: InboxQuery.ReadFilter
+        readFilter: InboxQuery.ReadFilter,
+        retainedIDs: Set<Int64> = []
     ) -> Set<Int64> {
         guard readFilter == .unread, !selection.isEmpty, !markedReadIDs.isEmpty else { return selection }
-        return selection.subtracting(markedReadIDs)
+        let removable = Set(markedReadIDs).subtracting(retainedIDs)
+        guard !removable.isEmpty else { return selection }
+        return selection.subtracting(removable)
     }
 
     /// Formats a concise, scope-aware label for the "Mark all read" header action.
@@ -379,5 +383,46 @@ public enum InboxSelectionState {
     ) -> [InboxEntry] {
         guard !ids.isEmpty else { return [] }
         return visibleEntries.filter { ids.contains($0.id) }
+    }
+}
+
+/// Tracks recently-read alert IDs that should remain visible in the Unread tab
+/// until the user navigates away or explicitly refreshes/clears the view.
+public struct UnreadSessionRetention: Equatable, Sendable {
+    public private(set) var pinnedIDs: Set<Int64>
+
+    public init(pinnedIDs: Set<Int64> = []) {
+        self.pinnedIDs = pinnedIDs
+    }
+
+    public var isEmpty: Bool { pinnedIDs.isEmpty }
+
+    /// Records an alert (and any cross-device twin IDs) as pinned when opened in the Unread tab.
+    public mutating func retainOpened(
+        _ ids: [Int64],
+        readFilter: InboxQuery.ReadFilter,
+        hasTriageControls: Bool
+    ) {
+        guard hasTriageControls, readFilter == .unread, !ids.isEmpty else { return }
+        pinnedIDs.formUnion(ids)
+    }
+
+    /// Returns the pinned IDs that apply to the current query.
+    public func activePinnedIDs(
+        readFilter: InboxQuery.ReadFilter,
+        hasTriageControls: Bool
+    ) -> Set<Int64> {
+        guard hasTriageControls, readFilter == .unread else { return [] }
+        return pinnedIDs
+    }
+
+    /// Removes specific IDs (e.g., after bulk-clearing an app section or multi-select mark-read).
+    public mutating func remove(_ ids: some Sequence<Int64>) {
+        pinnedIDs.subtract(ids)
+    }
+
+    /// Clears all pinned IDs (on tab switch, mode switch, manual refresh, or mark-all-read).
+    public mutating func clear() {
+        pinnedIDs.removeAll()
     }
 }

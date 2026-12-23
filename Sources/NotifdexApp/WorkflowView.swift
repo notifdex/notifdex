@@ -53,6 +53,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         appModel.dismissUtilityModal()
         switch link {
         case .inbox(let unreadOnly, let appFilter):
+            model.clearUnreadRetention()
             model.mode = .inbox
             model.app = appFilter
             model.readFilter = unreadOnly ? .unread : .all
@@ -333,6 +334,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             }
         }
         .onChange(of: model.mode) { previous, next in
+            model.clearUnreadRetention()
             model.inspectorPane.resetForModeChange()
             appModel.inspectorAvailable = !next.isLibrary
             model.isCheckboxSelectionMode = false

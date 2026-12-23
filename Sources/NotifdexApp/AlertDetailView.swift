@@ -239,7 +239,7 @@ extension WorkflowView {
                         .help("Open the app or its inbox")
                 }
                 Button(alert.isRead ? "Mark unread" : "Mark read") {
-                    model.edit { try $0.setRead(alert.id, read: !alert.isRead) }
+                    model.toggleOpenAlertRead(alert)
                 }
                 Menu("More") {
                     Button(alert.isFlagged ? "Remove flag" : "Flag alert") {

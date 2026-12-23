@@ -229,6 +229,12 @@ public final class EventKitCalendarProvider: CalendarDataProviding, @unchecked S
         }
     }
 
+    public static func openInternetAccountsSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     public static func openAppleCalendarApp() {
         if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
             let config = NSWorkspace.OpenConfiguration()

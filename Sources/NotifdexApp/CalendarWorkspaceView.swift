@@ -117,8 +117,30 @@ final class CalendarWorkspaceModel: ObservableObject {
     var dayStripDates: [Date] {
         let cal = Calendar.current
         let start = cal.startOfDay(for: Date())
-        let count = min(preferences.timeRange.dayCount, 14)
+        let count = max(1, preferences.timeRange.dayCount)
         return (0..<count).compactMap { cal.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    var activeRangeSummary: String {
+        let cal = Calendar.current
+        let start = snapshot.windowStart
+        let lastDay = cal.date(byAdding: .day, value: -1, to: snapshot.windowEnd) ?? start
+        let rangeText: String
+        if cal.isDate(start, inSameDayAs: lastDay) {
+            rangeText = start.formatted(.dateTime.month(.abbreviated).day())
+        } else {
+            rangeText = "\(start.formatted(.dateTime.month(.abbreviated).day())) – \(lastDay.formatted(.dateTime.month(.abbreviated).day()))"
+        }
+        let eventCount = snapshot.visibleEventCount
+        let followUpCount = snapshot.visibleFollowUpCount
+        var parts = [rangeText]
+        if isConnected {
+            parts.append("\(eventCount) \(eventCount == 1 ? "event" : "events")")
+        }
+        if preferences.showFollowUps {
+            parts.append("\(followUpCount) \(followUpCount == 1 ? "follow-up" : "follow-ups")")
+        }
+        return parts.joined(separator: " · ")
     }
 
     var activeDayStarts: Set<Date> {
@@ -486,7 +508,11 @@ struct CalendarWorkspaceView: View {
                         }
                     }
                     if let refreshed = model.lastRefreshedAt, model.isConnected {
-                        Text("Synced locally via Apple Calendar · updated \(refreshed, style: .time)")
+                        Text("\(model.activeRangeSummary) · updated \(refreshed, style: .time)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(model.activeRangeSummary)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -594,11 +620,21 @@ struct CalendarWorkspaceView: View {
         let activeDays = model.activeDayStarts
         let cal = Calendar.current
         let todayStart = cal.startOfDay(for: Date())
-        return ScrollView(.horizontal, showsIndicators: false) {
+        return ScrollView(.horizontal, showsIndicators: true) {
             HStack(spacing: 6) {
-                ForEach(model.dayStripDates, id: \.timeIntervalSince1970) { day in
+                ForEach(Array(model.dayStripDates.enumerated()), id: \.element.timeIntervalSince1970) { index, day in
                     let isToday = cal.isDate(day, inSameDayAs: todayStart)
                     let hasActivity = activeDays.contains(day)
+                    let isNewMonth = index > 0 && cal.component(.day, from: day) == 1
+                    if isNewMonth {
+                        Text(day, format: .dateTime.month(.abbreviated))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(themeTokens.selectionFill.opacity(0.6)))
+                    }
                     Button {
                         if hasActivity {
                             withAnimation(.easeInOut(duration: 0.2)) {
@@ -708,14 +744,23 @@ struct CalendarWorkspaceView: View {
 
             Divider()
 
-            HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    EventKitCalendarProvider.openInternetAccountsSettings()
+                } label: {
+                    Label("Add Google / Outlook Account…", systemImage: "person.crop.circle.badge.plus")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(themeTokens.accent)
+                }
+                .buttonStyle(.plain)
+                .help("Open macOS Internet Accounts to add Google Calendar, Outlook, or CalDAV accounts")
+
                 Button("Disconnect Apple Calendar") {
                     model.disconnectAppleCalendar()
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                Spacer()
             }
         }
         .padding(14)

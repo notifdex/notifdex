@@ -274,12 +274,12 @@ public struct MenuBarSnapshot: Equatable, Sendable {
 
 public extension CaptureStore {
     func menuBarCounts(now: Date = Date(), calendar: Calendar = .current) throws -> MenuBarCounts {
-        let unreadItems = try collapsedInbox(
-            InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000, readFilter: .unread),
+        let unreadCount = try countUnread(
+            matching: InboxQuery(scope: .inbox(app: nil, saved: false)),
             excludeHidden: true
         )
-        let flaggedItems = try collapsedInbox(
-            InboxQuery(scope: .flagged(app: nil), limit: 1000),
+        let flaggedCount = try countCollapsed(
+            matching: InboxQuery(scope: .flagged(app: nil)),
             excludeHidden: true
         )
         let followUpItems = try collapsedInbox(
@@ -294,9 +294,9 @@ public extension CaptureStore {
             }
         }
         return MenuBarCounts(
-            unread: unreadItems.count,
+            unread: unreadCount,
             today: todayCount,
-            flagged: flaggedItems.count
+            flagged: flaggedCount
         )
     }
 

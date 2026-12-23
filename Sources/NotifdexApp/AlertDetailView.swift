@@ -239,7 +239,7 @@ extension WorkflowView {
                         .help("Open the app or its inbox")
                 }
                 Button(alert.isRead ? "Mark unread" : "Mark read") {
-                    model.edit { try $0.setRead(alert.id, read: !alert.isRead) }
+                    model.toggleOpenAlertRead(alert)
                 }
                 Menu("More") {
                     Button(alert.isFlagged ? "Remove flag" : "Flag alert") {
@@ -301,6 +301,69 @@ extension WorkflowView {
                     }
                     Button("Mark done") { model.edit { try $0.complete(alert.id) } }
                 }
+            }
+            Divider()
+            HStack {
+                Text("Calendar").font(.headline)
+                Spacer()
+            }
+            if !model.alertCalendarLinks.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(model.alertCalendarLinks) { link in
+                        HStack(spacing: 8) {
+                            Image(systemName: "calendar")
+                                .font(.caption)
+                                .foregroundStyle(tokens.accent)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(link.eventTitle)
+                                    .font(.callout.weight(.medium))
+                                    .lineLimit(1)
+                                Text("\(link.startDate, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()) · \(link.calendarTitle)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Button {
+                                EventKitCalendarProvider.openAppleCalendarApp()
+                            } label: {
+                                Image(systemName: "arrow.up.forward.app")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open Apple Calendar")
+                            Button {
+                                model.edit {
+                                    try $0.unlinkObservationFromCalendarEvent(observationID: alert.id, key: link.key)
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Unlink calendar event")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tokens.subtleFill))
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Button {
+                    model.calendarComposerAlert = alert
+                } label: {
+                    Label("Schedule Event…", systemImage: "calendar.badge.plus")
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+
+                Button {
+                    model.calendarLinkAlert = alert
+                } label: {
+                    Label("Link to Event…", systemImage: "link")
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
             }
         }
     }

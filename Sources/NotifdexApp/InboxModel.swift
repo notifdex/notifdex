@@ -50,6 +50,7 @@ struct TemplateRemoval {
 enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
     case inbox = "Inbox"
     case today = "Today"
+    case calendar = "Calendar"
     case people = "People"
     case notes = "Notes"
     case docs = "Docs"
@@ -61,12 +62,13 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
 
     var id: String { rawValue }
     var hasTriageControls: Bool { self == .inbox || self == .flagged }
-    var isLibrary: Bool { self == .notes || self == .docs || self == .agents || self == .privacy }
+    var isLibrary: Bool { self == .calendar || self == .notes || self == .docs || self == .agents || self == .privacy }
 
     var symbol: String {
         switch self {
         case .inbox: "tray"
         case .today: "calendar"
+        case .calendar: "calendar.day.timeline.left"
         case .people: "person.2"
         case .notes: "note.text"
         case .docs: "doc.text"
@@ -252,7 +254,13 @@ final class WorkflowModel: ObservableObject {
     @Published var inboxPresentation: InboxPresentation {
         didSet { persistInboxSortPreferences() }
     }
-    @Published var readFilter: InboxQuery.ReadFilter = .all
+    @Published var readFilter: InboxQuery.ReadFilter = .all {
+        didSet {
+            if oldValue != readFilter {
+                unreadRetention.clear()
+            }
+        }
+    }
     @Published var captureOrder: InboxQuery.Order {
         didSet { persistInboxSortPreferences() }
     }
@@ -308,6 +316,9 @@ final class WorkflowModel: ObservableObject {
     @Published private(set) var entries: [InboxEntry] = []
     @Published private(set) var provenanceBadgesByID: [Int64: [String]] = [:]
     @Published private(set) var rules: [InboxFilter] = []
+    @Published private(set) var alertCalendarLinks: [CalendarEventLink] = []
+    @Published var calendarComposerAlert: InboxEntry?
+    @Published var calendarLinkAlert: InboxEntry?
     @Published private(set) var customRules: [CustomHideRule] = []
     @Published private(set) var lastHide: InboxHide?
     @Published private(set) var lastBulkRead: InboxBulkReadUndo?
@@ -394,6 +405,7 @@ final class WorkflowModel: ObservableObject {
     private let onLocalChange: (() -> Void)?
     private var generation = 0
     private var hasLoadedMetadata = false
+    private var unreadRetention = UnreadSessionRetention()
 
     init(worker: CaptureWorker, defaults: UserDefaults = .standard, onLocalChange: (() -> Void)? = nil) {
         self.worker = worker
@@ -423,7 +435,7 @@ final class WorkflowModel: ObservableObject {
         case .inbox, .flagged: inboxPresentation
         case .today: todayPresentation
         case .saved, .hidden: InboxPresentation(order: .byApp)
-        case .people, .notes, .docs, .agents, .privacy: InboxPresentation()
+        case .people, .calendar, .notes, .docs, .agents, .privacy: InboxPresentation()
         }
     }
 
@@ -431,7 +443,7 @@ final class WorkflowModel: ObservableObject {
         switch mode {
         case .inbox, .flagged, .saved, .today: true
         case .people: person != nil && peopleDisplayMode == .list
-        case .hidden, .notes, .docs, .agents, .privacy: false
+        case .hidden, .calendar, .notes, .docs, .agents, .privacy: false
         }
     }
 
@@ -470,7 +482,7 @@ final class WorkflowModel: ObservableObject {
                 app: personName,
                 search: ""
             )
-        case .hidden, .notes, .docs, .agents, .privacy:
+        case .hidden, .calendar, .notes, .docs, .agents, .privacy:
             return ""
         }
     }
@@ -481,7 +493,7 @@ final class WorkflowModel: ObservableObject {
         case .hidden: return .hidden(app: app)
         case .people: return .person(person ?? "")
         case .today: return .followUps
-        case .notes, .docs, .agents, .privacy: return .person("")
+        case .calendar, .notes, .docs, .agents, .privacy: return .person("")
         }
     }
 
@@ -642,11 +654,26 @@ final class WorkflowModel: ObservableObject {
         return entries.first { $0.id == single } ?? (loadedAlert?.id == single ? loadedAlert : nil)
     }
 
+    func selectReadFilter(_ filter: InboxQuery.ReadFilter) {
+        if readFilter == filter {
+            guard !unreadRetention.isEmpty else { return }
+            unreadRetention.clear()
+            load(query: query, reloadMetadata: false)
+        } else {
+            unreadRetention.clear()
+            readFilter = filter
+        }
+    }
+
+    func clearUnreadRetention() {
+        unreadRetention.clear()
+    }
+
     func load(query: InboxQuery, reloadMetadata: Bool = true) {
         guard self.query == query else { return }
         generation += 1
         let request = generation
-        guard mode != .docs else { return }
+        guard mode != .docs && mode != .calendar else { return }
         if mode == .notes {
             loadNotebook(request: request)
             return
@@ -656,6 +683,10 @@ final class WorkflowModel: ObservableObject {
         let person = person
         let isPeople = mode == .people
         let keepsOpenDetail = mode.hasTriageControls
+        let pinnedUnreadIDs = unreadRetention.activePinnedIDs(
+            readFilter: query.readFilter,
+            hasTriageControls: keepsOpenDetail
+        )
         let relationshipWindow = self.relationshipWindow
         let shouldReloadMetadata = reloadMetadata || !hasLoadedMetadata || isPeople || mode == .hidden || mode == .today
         let cachedPeople = self.people
@@ -664,7 +695,7 @@ final class WorkflowModel: ObservableObject {
         let cachedRules = self.rules
         let cachedCustomRules = self.customRules
         worker.withStore({ store in
-            let collapsed = try store.collapsedInbox(query)
+            let collapsed = try store.collapsedInbox(query, pinnedUnreadIDs: pinnedUnreadIDs)
             let entries = collapsed.map(\.primary)
             let badgesByID = Dictionary(uniqueKeysWithValues: collapsed.map { ($0.primary.id, $0.provenanceBadges) })
             var alert = entries.first { $0.id == selected }
@@ -699,6 +730,7 @@ final class WorkflowModel: ObservableObject {
             let customHideRules = shouldReloadMetadata ? try store.customHideRules() : cachedCustomRules
             let appleAvatars = (shouldReloadMetadata || isPeople) ? (try? store.appleContactAvatarsByPerson()) ?? [:] : nil
             let contactsStatus = (shouldReloadMetadata || isPeople) ? (try? store.appleContactsSyncStatus()) : nil
+            let alertCalendarLinks = try alert.map { try store.calendarLinks(forObservationID: $0.id) } ?? []
             let contactExtras = (
                 allIdentities: allIdentities,
                 inlineMatch: inlineMatch,
@@ -708,7 +740,8 @@ final class WorkflowModel: ObservableObject {
                 customHideRules: customHideRules,
                 frequentSenders: frequentSenders,
                 appleAvatars: appleAvatars,
-                contactsStatus: contactsStatus
+                contactsStatus: contactsStatus,
+                alertCalendarLinks: alertCalendarLinks
             )
             return (entries, allPeople, card, identities, timeline, inboxFilters,
                     matches, notes, alert, assignment, workspaceState, contactExtras)
@@ -720,6 +753,7 @@ final class WorkflowModel: ObservableObject {
                 if shouldReloadMetadata { self.hasLoadedMetadata = true }
                 if self.loadedQuery != query { self.loadedQuery = query }
                 if self.entries != value.0 { self.entries = value.0 }
+                if self.alertCalendarLinks != value.11.alertCalendarLinks { self.alertCalendarLinks = value.11.alertCalendarLinks }
                 if self.provenanceBadgesByID != value.11.badgesByID { self.provenanceBadgesByID = value.11.badgesByID }
                 if self.scopedUnreadCount != value.11.unreadCount { self.scopedUnreadCount = value.11.unreadCount }
                 if self.people != value.1 { self.people = value.1 }
@@ -981,15 +1015,43 @@ final class WorkflowModel: ObservableObject {
 
     func markOpened(_ alert: InboxEntry) {
         guard !alert.isRead else { return }
-        worker.withStore({ try $0.setRead(alert.id, read: true) }) { [weak self] result in
+        let activeMode = mode
+        let activeReadFilter = readFilter
+        unreadRetention.retainOpened(
+            [alert.id],
+            readFilter: activeReadFilter,
+            hasTriageControls: activeMode.hasTriageControls
+        )
+        worker.withStore({ try $0.setReadReturningTransitioned([alert.id], read: true) }) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success:
+            case .success(let transitioned):
+                if self.mode == activeMode, self.readFilter == activeReadFilter {
+                    self.unreadRetention.retainOpened(
+                        transitioned,
+                        readFilter: self.readFilter,
+                        hasTriageControls: self.mode.hasTriageControls
+                    )
+                }
                 self.load(query: self.query, reloadMetadata: false)
                 self.onLocalChange?()
             case .failure(let error): self.error = String(describing: error)
             }
         }
+    }
+
+    func toggleOpenAlertRead(_ alert: InboxEntry) {
+        let targetRead = !alert.isRead
+        let activeMode = mode
+        let activeReadFilter = readFilter
+        if targetRead {
+            unreadRetention.retainOpened(
+                [alert.id],
+                readFilter: activeReadFilter,
+                hasTriageControls: activeMode.hasTriageControls
+            )
+        }
+        edit({ try $0.setRead(alert.id, read: targetRead) }, reloadMetadata: false)
     }
 
     func open(_ alert: InboxEntry) {
@@ -1038,14 +1100,22 @@ final class WorkflowModel: ObservableObject {
             switch result {
             case .success(let transitioned):
                 if read, !transitioned.isEmpty {
+                    if ids.count > 1 {
+                        self.unreadRetention.remove(transitioned)
+                    }
+                    let retainedIDs = self.unreadRetention.activePinnedIDs(
+                        readFilter: activeReadFilter,
+                        hasTriageControls: self.mode.hasTriageControls
+                    )
                     let pruned = InboxSelectionState.pruningAfterMarkingRead(
                         selection: self.selectedIDs,
                         markedReadIDs: transitioned,
-                        readFilter: activeReadFilter
+                        readFilter: activeReadFilter,
+                        retainedIDs: retainedIDs
                     )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
                     if self.selectedIDs.isEmpty { self.isCheckboxSelectionMode = false }
-                    if ids.count > 1 || activeReadFilter == .unread {
+                    if ids.count > 1 || (activeReadFilter == .unread && !retainedIDs.isSuperset(of: transitioned)) {
                         self.lastBulkRead = InboxBulkReadUndo(
                             transitionedIDs: transitioned,
                             displayCount: min(ids.count, transitioned.count),
@@ -1079,21 +1149,28 @@ final class WorkflowModel: ObservableObject {
                     return
                 }
                 if targetRead {
+                    let retainedIDs = self.unreadRetention.activePinnedIDs(
+                        readFilter: activeReadFilter,
+                        hasTriageControls: self.mode.hasTriageControls
+                    )
                     let pruned = InboxSelectionState.pruningAfterMarkingRead(
                         selection: self.selectedIDs,
                         markedReadIDs: transitioned,
-                        readFilter: activeReadFilter
+                        readFilter: activeReadFilter,
+                        retainedIDs: retainedIDs
                     )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
                     if self.selectedIDs.isEmpty {
                         self.isCheckboxSelectionMode = false
                         self.lastCheckedAnchorID = nil
                     }
-                    self.lastBulkRead = InboxBulkReadUndo(
-                        transitionedIDs: transitioned,
-                        displayCount: 1,
-                        scopeLabel: nil
-                    )
+                    if !retainedIDs.contains(entry.id) {
+                        self.lastBulkRead = InboxBulkReadUndo(
+                            transitionedIDs: transitioned,
+                            displayCount: 1,
+                            scopeLabel: nil
+                        )
+                    }
                 }
                 self.load(query: self.query, reloadMetadata: false)
                 self.onLocalChange?()
@@ -1121,7 +1198,7 @@ final class WorkflowModel: ObservableObject {
             case .saved: return app ?? "Saved"
             case .today: return "Today"
             case .people: return visiblePeople.first(where: { $0.id == person })?.name
-            case .hidden, .notes, .docs, .agents, .privacy: return nil
+            case .hidden, .calendar, .notes, .docs, .agents, .privacy: return nil
             }
         }()
         let activeReadFilter = mode.hasTriageControls ? readFilter : .all
@@ -1133,9 +1210,11 @@ final class WorkflowModel: ObservableObject {
             switch result {
             case .success(let transitioned):
                 guard !transitioned.isEmpty else {
+                    self.unreadRetention.clear()
                     self.load(query: self.query)
                     return
                 }
+                self.unreadRetention.clear()
                 let pruned = InboxSelectionState.pruningAfterMarkingRead(
                     selection: self.selectedIDs,
                     markedReadIDs: transitioned,
@@ -1191,6 +1270,9 @@ final class WorkflowModel: ObservableObject {
             self.busy = false
             switch result {
             case .success(let value):
+                let appRowIDs = self.entries.filter { $0.app == appName }.map(\.id)
+                self.unreadRetention.remove(appRowIDs)
+                self.unreadRetention.remove(value.1)
                 guard !value.1.isEmpty else {
                     self.load(query: self.query)
                     return

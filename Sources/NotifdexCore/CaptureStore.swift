@@ -114,7 +114,7 @@ public final class CaptureStore {
             try execute("PRAGMA query_only = ON")
             try execute("PRAGMA foreign_keys = ON")
             let version = try scalar("PRAGMA user_version")
-            guard (12...17).contains(version) else {
+            guard (12...18).contains(version) else {
                 throw StoreError(
                     description: "Unsupported or uninitialized read-only database version \(version)",
                     operation: "open_readonly_database"
@@ -169,14 +169,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...17).contains(version) else {
+            guard (0...18).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 17 {
+            if version < 18 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...17).contains(current) else {
+                    guard (0...18).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -228,8 +228,11 @@ public final class CaptureStore {
                         try migrateToV16InTransaction()
                     }
                     if current < 17 {
-                        try migrateToV17InTransaction()
-                        try execute("PRAGMA user_version = 17")
+                        try execute(Self.schema(named: "calendar-links"))
+                    }
+                    if current < 18 {
+                        try migrateToV18InTransaction()
+                        try execute("PRAGMA user_version = 18")
                     }
                 }
             }
@@ -399,11 +402,11 @@ public final class CaptureStore {
             return
         }
         try transaction {
-            try migrateToV17InTransaction()
+            try migrateToV18InTransaction()
         }
     }
 
-    private func migrateToV17InTransaction() throws {
+    private func migrateToV18InTransaction() throws {
         if !(try tableHasColumn("people", column: "source")) {
             try execute("""
                 ALTER TABLE people ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'
@@ -988,26 +991,40 @@ public extension CaptureStore {
         guard time.isFinite else { throw StoreError(description: "Invalid note timestamp.") }
     }
 
-    func inbox(_ query: InboxQuery) throws -> [InboxEntry] {
-        try inboxRows(query, selectedID: nil, forceExcludeHidden: false)
+    func inbox(_ query: InboxQuery, pinnedUnreadIDs: Set<Int64> = []) throws -> [InboxEntry] {
+        try inboxRows(query, selectedID: nil, forceExcludeHidden: false, pinnedUnreadIDs: pinnedUnreadIDs)
     }
 
     /// Bounded, cross-device-collapsed inbox query using scoped provenance lookup.
     /// When `excludeHidden` is `true`, individually hidden and rule-hidden alerts are excluded
     /// across ALL scopes (including `.inbox(_, saved: true)`, `.followUps`, and `.person`).
-    func collapsedInbox(_ query: InboxQuery, excludeHidden: Bool = false) throws -> [HybridInboxItem] {
-        let clampedLimit = max(1, min(query.limit, 1000))
-        let fetchLimit = min(1001, clampedLimit * 2)
-        var fetchQuery = query
-        fetchQuery.limit = fetchLimit
-        let rawEntries = try inboxRows(fetchQuery, selectedID: nil, forceExcludeHidden: excludeHidden)
-        guard !rawEntries.isEmpty else { return [] }
-        let provenance = try provenanceByObservationID(
-            for: rawEntries.map(\.id),
-            computeMissingLogicalKeys: false
-        )
-        let collapsed = HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance)
-        return Array(collapsed.prefix(clampedLimit))
+    func collapsedInbox(
+        _ query: InboxQuery,
+        pinnedUnreadIDs: Set<Int64> = [],
+        excludeHidden: Bool = false
+    ) throws -> [HybridInboxItem] {
+        let targetLimit = max(1, query.limit)
+        var fetchLimit = targetLimit <= Int.max / 2 ? targetLimit * 2 : Int.max
+        while true {
+            var fetchQuery = query
+            fetchQuery.limit = fetchLimit
+            let rawEntries = try inboxRows(
+                fetchQuery,
+                selectedID: nil,
+                forceExcludeHidden: excludeHidden,
+                pinnedUnreadIDs: pinnedUnreadIDs
+            )
+            guard !rawEntries.isEmpty else { return [] }
+            let provenance = try provenanceByObservationID(
+                for: rawEntries.map(\.id),
+                computeMissingLogicalKeys: false
+            )
+            let collapsed = HybridInboxProjection.collapse(rawEntries, provenanceByID: provenance)
+            if collapsed.count >= targetLimit || rawEntries.count < fetchLimit || fetchLimit > Int.max / 2 {
+                return Array(collapsed.prefix(targetLimit))
+            }
+            fetchLimit *= 2
+        }
     }
 
     /// Keep an open alert available when reading or unflagging removes it from the filtered list.
@@ -1021,12 +1038,10 @@ public extension CaptureStore {
         return try inboxRows(lookup, selectedID: id, forceExcludeHidden: false).first
     }
 
-    /// Counts distinct (cross-device-collapsed) unread alerts matching `query`'s scope and search,
-    /// ignoring `query.limit` and `query.readFilter`.
-    func countUnread(matching query: InboxQuery, excludeHidden: Bool = false) throws -> Int {
-        var unreadQuery = query
-        unreadQuery.readFilter = .unread
-        let parts = inboxQueryParts(unreadQuery, selectedID: nil, forceExcludeHidden: excludeHidden)
+    /// Counts distinct (cross-device-collapsed) alerts matching `query`'s scope, readFilter,
+    /// workspace, and search, ignoring `query.limit`.
+    func countCollapsed(matching query: InboxQuery, excludeHidden: Bool = false) throws -> Int {
+        let parts = inboxQueryParts(query, selectedID: nil, forceExcludeHidden: excludeHidden)
         let summary = try readRows("""
             SELECT COUNT(*), COUNT(DISTINCT o.source_id)
             \(parts.fromClause)
@@ -1056,6 +1071,74 @@ public extension CaptureStore {
                 )
             }
         return HybridInboxProjection.countCollapsed(candidates)
+    }
+
+    /// Counts distinct (cross-device-collapsed) alerts grouped by normalized app category,
+    /// matching `query`'s scope, readFilter, workspace, and search, ignoring `query.limit`.
+    func countCollapsedByApp(matching query: InboxQuery, excludeHidden: Bool = false) throws -> [String: Int] {
+        let parts = inboxQueryParts(query, selectedID: nil, forceExcludeHidden: excludeHidden)
+        let groups = try readRows("""
+            SELECT \(parts.app), COUNT(*), COUNT(DISTINCT o.source_id)
+            \(parts.fromClause)
+            \(parts.whereClause)
+            GROUP BY \(parts.app)
+            """, strings: parts.arguments) { row in
+                (
+                    columnString(row, 0),
+                    Int(sqlite3_column_int64(row, 1)),
+                    Int(sqlite3_column_int64(row, 2))
+                )
+            }
+        guard !groups.isEmpty else { return [:] }
+
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(groups.count)
+        var multiSourceApps: [String] = []
+
+        for (app, rowCount, distinctSources) in groups {
+            if distinctSources <= 1 {
+                counts[app] = rowCount
+            } else {
+                multiSourceApps.append(app)
+            }
+        }
+
+        guard !multiSourceApps.isEmpty else { return counts }
+
+        let placeholders = Array(repeating: "?", count: multiSourceApps.count).joined(separator: ", ")
+        let appFilter = "\(parts.app) IN (\(placeholders))"
+        let combinedWhere = parts.whereClause.isEmpty
+            ? "WHERE \(appFilter)"
+            : "\(parts.whereClause) AND \(appFilter)"
+        let combinedArguments = parts.arguments + multiSourceApps.map { Optional($0) }
+
+        let candidates = try readRows("""
+            SELECT \(parts.app), o.title, o.subtitle, o.body, o.captured_at, o.source_id
+            \(parts.fromClause)
+            \(combinedWhere) ORDER BY \(parts.order)
+            """, strings: combinedArguments) { row in
+                HybridInboxProjection.CollapseCandidate(
+                    app: columnString(row, 0),
+                    title: columnString(row, 1),
+                    subtitle: columnString(row, 2),
+                    body: columnString(row, 3),
+                    capturedAt: sqlite3_column_double(row, 4),
+                    sourceID: columnString(row, 5)
+                )
+            }
+
+        for (app, count) in HybridInboxProjection.countCollapsedByApp(candidates) {
+            counts[app] = count
+        }
+        return counts
+    }
+
+    /// Counts distinct (cross-device-collapsed) unread alerts matching `query`'s scope and search,
+    /// ignoring `query.limit` and `query.readFilter`.
+    func countUnread(matching query: InboxQuery, excludeHidden: Bool = false) throws -> Int {
+        var unreadQuery = query
+        unreadQuery.readFilter = .unread
+        return try countCollapsed(matching: unreadQuery, excludeHidden: excludeHidden)
     }
 
     /// Atomically marks all unread alerts matching `query`'s scope and search as read (ignoring
@@ -1096,7 +1179,8 @@ public extension CaptureStore {
     private func inboxQueryParts(
         _ query: InboxQuery,
         selectedID: Int64?,
-        forceExcludeHidden: Bool
+        forceExcludeHidden: Bool,
+        pinnedUnreadIDs: Set<Int64> = []
     ) -> InboxQuerySQLParts {
         refreshCustomHideRulesCacheIfNeeded()
         var filters: [String] = []
@@ -1166,7 +1250,15 @@ public extension CaptureStore {
         }
         switch query.readFilter {
         case .all: break
-        case .unread: filters.append("NOT (\(read))")
+        case .unread:
+            if pinnedUnreadIDs.isEmpty {
+                filters.append("NOT (\(read))")
+            } else {
+                let boundedPinned = Array(pinnedUnreadIDs.sorted().prefix(500))
+                let placeholders = Array(repeating: "?", count: boundedPinned.count).joined(separator: ", ")
+                filters.append("(NOT (\(read)) OR o.id IN (\(placeholders)))")
+                arguments.append(contentsOf: boundedPinned.map(String.init))
+            }
         case .read: filters.append(read)
         }
         if let selectedID {
@@ -1220,11 +1312,17 @@ public extension CaptureStore {
         _ query: InboxQuery,
         selectedID: Int64?,
         forceExcludeHidden: Bool,
-        unbounded: Bool = false
+        unbounded: Bool = false,
+        pinnedUnreadIDs: Set<Int64> = []
     ) throws -> [InboxEntry] {
-        let parts = inboxQueryParts(query, selectedID: selectedID, forceExcludeHidden: forceExcludeHidden)
+        let parts = inboxQueryParts(
+            query,
+            selectedID: selectedID,
+            forceExcludeHidden: forceExcludeHidden,
+            pinnedUnreadIDs: pinnedUnreadIDs
+        )
         let limitClause = unbounded ? "" : " LIMIT ?"
-        let numbers: [Double] = unbounded ? [] : [Double(max(1, min(query.limit, 1001)))]
+        let numbers: [Double] = unbounded ? [] : [Double(max(1, query.limit))]
         return try readRows("""
             SELECT o.id, \(parts.app), o.title, o.subtitle, o.body, o.captured_at,
                    w.saved, w.due_at, w.done, p.id, p.display_name,

@@ -833,7 +833,7 @@ extension WorkflowView {
     private func readFilterTab(_ title: String, filter: InboxQuery.ReadFilter, tokens: ThemeTokens) -> some View {
         let active = model.readFilter == filter
         return Button {
-            model.readFilter = filter
+            model.selectReadFilter(filter)
         } label: {
             VStack(spacing: 5) {
                 Text(title)

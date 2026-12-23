@@ -2,8 +2,15 @@ import NotifdexCore
 import SwiftUI
 import UIKit
 
+enum TodayDisplaySegment: String, CaseIterable, Identifiable {
+    case followUps = "Follow-ups"
+    case calendar = "Calendar"
+    var id: String { rawValue }
+}
+
 struct TodayView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var segment: TodayDisplaySegment = .followUps
     @State private var inspectedItem: HybridInboxItem?
     @State private var completingIDs: Set<Int64> = []
     @State private var selectedIDs: Set<Int64> = []
@@ -37,47 +44,64 @@ struct TodayView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !showsHeaderControls && viewModel.followUps.isEmpty {
-                    ContentUnavailableView(
-                        "No Open Follow-ups",
-                        systemImage: "checkmark.circle",
-                        description: Text("Open any alert in Inbox and schedule a follow-up to track it here.")
-                    )
-                } else {
-                    List {
-                        if showsHeaderControls {
-                            todayHeaderControls
-                                .listRowInsets(EdgeInsets())
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
-                        }
-
-                        if viewModel.followUps.isEmpty {
-                            emptyFollowUpsState
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 36)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
-                        } else {
-                            ForEach(viewModel.todaySections) { section in
-                                if let app = section.app {
-                                    Section {
-                                        if section.expanded {
-                                            todayRows(section.items)
-                                        }
-                                    } header: {
-                                        appGroupHeader(app: app, count: section.items.count, expanded: section.expanded)
-                                    }
-                                } else {
-                                    todayRows(section.items)
-                                }
-                            }
+            VStack(spacing: 0) {
+                if !isInSelectionMode {
+                    Picker("Today View", selection: $segment) {
+                        ForEach(TodayDisplaySegment.allCases) { tab in
+                            Text(tab.rawValue).tag(tab)
                         }
                     }
-                    .listStyle(.plain)
-                    .refreshable { viewModel.reload() }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+
+                if segment == .calendar && !isInSelectionMode {
+                    IOSCalendarAgendaView(viewModel: viewModel)
+                } else {
+                    Group {
+                        if !showsHeaderControls && viewModel.followUps.isEmpty {
+                            ContentUnavailableView(
+                                "No Open Follow-ups",
+                                systemImage: "checkmark.circle",
+                                description: Text("Open any alert in Inbox and schedule a follow-up to track it here.")
+                            )
+                        } else {
+                            List {
+                                if showsHeaderControls {
+                                    todayHeaderControls
+                                        .listRowInsets(EdgeInsets())
+                                        .listRowSeparator(.hidden)
+                                        .listRowBackground(Color.clear)
+                                }
+
+                                if viewModel.followUps.isEmpty {
+                                    emptyFollowUpsState
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 36)
+                                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                        .listRowSeparator(.hidden)
+                                        .listRowBackground(Color.clear)
+                                } else {
+                                    ForEach(viewModel.todaySections) { section in
+                                        if let app = section.app {
+                                            Section {
+                                                if section.expanded {
+                                                    todayRows(section.items)
+                                                }
+                                            } header: {
+                                                appGroupHeader(app: app, count: section.items.count, expanded: section.expanded)
+                                            }
+                                        } else {
+                                            todayRows(section.items)
+                                        }
+                                    }
+                                }
+                            }
+                            .listStyle(.plain)
+                            .refreshable { viewModel.reload() }
+                        }
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {

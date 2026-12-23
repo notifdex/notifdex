@@ -76,6 +76,7 @@ cat > "$notifdex_app_dir/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>${notifdex_version}</string>
     <key>CFBundleVersion</key><string>${notifdex_build_number}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Notifdex reads your calendars on-device so you can view upcoming iCloud, Google, and Outlook events alongside your follow-ups.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSContactsUsageDescription</key><string>Notifdex optionally syncs contacts you choose into People to match notifications and keep contact details up to date locally.</string>

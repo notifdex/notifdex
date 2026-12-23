@@ -145,6 +145,118 @@ final class InboxPerformanceTests: XCTestCase {
         )
     }
 
+    func testCollapsedInboxSupportsPaginationBeyondOneThousand() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let run = try store.startRun(at: 1)
+
+        var batch: [Observation] = []
+        batch.reserveCapacity(1_050)
+        for i in 1...1_050 {
+            batch.append(Observation(
+                sourceID: "mac-local",
+                sourceEventID: "page-\(i)",
+                capturedAt: Double(10_000 + i),
+                description: "Messages, Sender \(i), Body \(i)",
+                title: "Sender \(i)",
+                body: "Body \(i)"
+            ))
+        }
+        _ = try store.recordBatch(batch, runID: run, at: 20_000)
+
+        let pageOver1k = try store.collapsedInbox(InboxQuery(limit: 1_050))
+        XCTAssertEqual(pageOver1k.count, 1_050)
+    }
+
+    func testCountCollapsedByAppHandlesSingleAndMultiSourceAndScopes() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let run = try store.startRun(at: 1)
+
+        // 1,010 Messages (single-source) + 15 Gmail (multi-source with 5 near twins + 2 far twins) + 5 Slack
+        var batch: [Observation] = []
+        for i in 1...1_010 {
+            batch.append(Observation(
+                sourceID: "mac-local",
+                sourceEventID: "msg-\(i)",
+                capturedAt: Double(20_000 + i),
+                description: "Messages, Sender \(i), Msg \(i)",
+                title: "Sender \(i)",
+                body: "Msg \(i)"
+            ))
+        }
+        for i in 1...15 {
+            batch.append(Observation(
+                sourceID: "mac-local",
+                sourceEventID: "gmail-mac-\(i)",
+                capturedAt: Double(10_000 + i * 10),
+                description: "Gmail, MailSender \(i), Subject \(i)",
+                title: "MailSender \(i)",
+                body: "Subject \(i)"
+            ))
+        }
+        // 5 near twins from iPhone (within 300s -> collapse with mac-local)
+        for i in 1...5 {
+            batch.append(Observation(
+                sourceID: "iphone-sync",
+                sourceEventID: "gmail-near-\(i)",
+                capturedAt: Double(10_000 + i * 10 + 30),
+                description: "Gmail, MailSender \(i), Subject \(i)",
+                title: "MailSender \(i)",
+                body: "Subject \(i)"
+            ))
+        }
+        // 2 far twins from iPhone (outside 300s -> remain distinct)
+        for i in 6...7 {
+            batch.append(Observation(
+                sourceID: "iphone-sync",
+                sourceEventID: "gmail-far-\(i)",
+                capturedAt: Double(10_000 + i * 10 + 600),
+                description: "Gmail, MailSender \(i), Subject \(i)",
+                title: "MailSender \(i)",
+                body: "Subject \(i)"
+            ))
+        }
+        for i in 1...5 {
+            batch.append(Observation(
+                sourceID: "mac-local",
+                sourceEventID: "slack-\(i)",
+                capturedAt: Double(5_000 + i),
+                description: "Slack, Bot \(i), Ping \(i)",
+                title: "Bot \(i)",
+                body: "Ping \(i)"
+            ))
+        }
+        _ = try store.recordBatch(batch, runID: run, at: 30_000)
+
+        // Mark 10 Messages read and hide 2 Slack alerts
+        let msgRows = try store.inbox(InboxQuery(scope: .inbox(app: "Messages", saved: false), limit: 10))
+        try store.setRead(msgRows.map(\.id), read: true)
+        let slackRows = try store.inbox(InboxQuery(scope: .inbox(app: "Slack", saved: false), limit: 2))
+        try store.hideAlerts(slackRows.map(\.id))
+
+        let allCounts = try store.countCollapsedByApp(
+            matching: InboxQuery(scope: .inbox(app: nil, saved: false), readFilter: .all)
+        )
+        XCTAssertEqual(allCounts["Messages"], 1_010)
+        XCTAssertEqual(allCounts["Gmail"], 17) // 15 + 2 far twins (5 near twins collapsed)
+        XCTAssertEqual(allCounts["Slack"], 3) // 5 - 2 hidden
+
+        let unreadCounts = try store.countCollapsedByApp(
+            matching: InboxQuery(scope: .inbox(app: nil, saved: false), readFilter: .unread)
+        )
+        XCTAssertEqual(unreadCounts["Messages"], 1_000)
+        XCTAssertEqual(unreadCounts["Gmail"], 17)
+        XCTAssertEqual(unreadCounts["Slack"], 3)
+        XCTAssertEqual(
+            unreadCounts.values.reduce(0, +),
+            try store.countUnread(matching: InboxQuery(scope: .inbox(app: nil, saved: false)))
+        )
+
+        let hiddenCounts = try store.countCollapsedByApp(
+            matching: InboxQuery(scope: .hidden(app: nil), readFilter: .all)
+        )
+        XCTAssertEqual(hiddenCounts, ["Slack": 2])
+    }
+
     func testCountCollapsedMatchesCollapseAcrossEdgeCases() {
         let fixtures: [(id: Int64, source: String, at: Double, title: String, body: String)] = [
             // Same-device duplicates stay distinct

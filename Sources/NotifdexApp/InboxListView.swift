@@ -157,6 +157,14 @@ extension WorkflowView {
                 .fixedSize()
                 .disabled(!ready || model.busy || model.person == nil || model.cardID != model.person)
                 Button {
+                    model.openAppleContactsSync()
+                } label: {
+                    Label("Sync Contacts", systemImage: "person.crop.circle.badge.checkmark")
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                .disabled(!ready || model.busy)
+                .help("Sync contacts from Apple Contacts")
+                Button {
                     model.openNewPersonPopover(for: nil, inPeopleBar: true)
                 } label: {
                     Label("New Person", systemImage: "person.badge.plus")

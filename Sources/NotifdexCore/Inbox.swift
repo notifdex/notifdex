@@ -137,14 +137,25 @@ public struct WorkspaceRecord: Identifiable, Equatable {
     public let name: String
 }
 
-public struct PersonRecord: Identifiable, Equatable {
+public struct PersonRecord: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
+    public let source: PersonSource
+    public let sourceOrigin: String
 
-    public init(id: String, name: String) {
+    public init(
+        id: String,
+        name: String,
+        source: PersonSource = .manual,
+        sourceOrigin: String = ""
+    ) {
         self.id = id
         self.name = name
+        self.source = source
+        self.sourceOrigin = sourceOrigin
     }
+
+    public var isAppleContact: Bool { source == .appleContacts }
 }
 
 public struct PersonIdentity: Identifiable, Codable, Equatable, Sendable {

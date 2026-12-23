@@ -776,7 +776,9 @@ public extension CaptureStore {
                        rp.manual_ring,
                        COALESCE(rp.category, ''),
                        COALESCE(rp.excluded_from_network, 0),
-                       COALESCE(rp.updated_at, 0)
+                       COALESCE(rp.updated_at, 0),
+                       COALESCE(p.source, 'manual'),
+                       COALESCE(p.source_origin, '')
                 FROM people p
                 LEFT JOIN person_relationship_profiles rp ON rp.person_id = p.id
                 ORDER BY p.id
@@ -789,7 +791,9 @@ public extension CaptureStore {
                     manualRing: optionalColumnString(row, 4),
                     relationshipCategory: columnString(row, 5),
                     excludedFromNetwork: sqlite3_column_int(row, 6) != 0,
-                    relationshipUpdatedAt: sqlite3_column_double(row, 7)
+                    relationshipUpdatedAt: sqlite3_column_double(row, 7),
+                    source: columnString(row, 8),
+                    sourceOrigin: columnString(row, 9)
                 )
             }.filter { !tombstonedPeople.contains($0.id) }
 
@@ -1162,12 +1166,19 @@ public extension CaptureStore {
             var appliedPeople = 0
             for person in batch.people {
                 if let tombAt = tombstoneTime["person"]?[person.id], person.updatedAt <= tombAt { continue }
+                let validSource = PersonSource(rawValue: person.source)?.rawValue ?? PersonSource.manual.rawValue
                 try execute("""
-                    INSERT INTO people (id, display_name, updated_at) VALUES (?, ?, ?)
+                    INSERT INTO people (id, display_name, updated_at)
+                    VALUES (?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         display_name = CASE WHEN excluded.updated_at >= people.updated_at THEN excluded.display_name ELSE people.display_name END,
                         updated_at = max(people.updated_at, excluded.updated_at)
                     """, strings: [person.id, person.displayName], numbers: [person.updatedAt])
+                try execute("""
+                    UPDATE people
+                    SET source = ?, source_origin = ?
+                    WHERE id = ? AND updated_at <= ?
+                    """, strings: [validSource, person.sourceOrigin, person.id], numbers: [person.updatedAt])
                 if person.relationshipUpdatedAt > 0 || person.pinned || person.manualRing != nil
                     || !person.relationshipCategory.isEmpty || person.excludedFromNetwork {
                     let validRing = person.manualRing.flatMap(RelationshipRing.init(rawValue:))?.rawValue

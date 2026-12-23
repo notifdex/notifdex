@@ -9,22 +9,36 @@ struct PersonMonogram: View {
     let size: CGFloat
     let tokens: ThemeTokens
     var prominent: Bool = false
+    var avatarData: Data? = nil
 
     var body: some View {
-        let letters = ContactSuggestions.initials(for: name)
-        Circle()
-            .fill(prominent ? tokens.accent : tokens.accent.opacity(0.16))
-            .overlay {
-                Circle()
-                    .strokeBorder(prominent ? Color.clear : tokens.accent.opacity(0.32), lineWidth: 0.75)
-            }
-            .overlay {
-                Text(letters)
-                    .font(.system(size: max(9, size * 0.40), weight: .semibold, design: .rounded))
-                    .foregroundStyle(prominent ? tokens.accentText : tokens.accent)
-            }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        if let avatarData, let image = NSImage(data: avatarData) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+                .overlay {
+                    Circle()
+                        .strokeBorder(prominent ? tokens.accent : tokens.hairline, lineWidth: prominent ? 1.5 : 0.75)
+                }
+                .accessibilityHidden(true)
+        } else {
+            let letters = ContactSuggestions.initials(for: name)
+            Circle()
+                .fill(prominent ? tokens.accent : tokens.accent.opacity(0.16))
+                .overlay {
+                    Circle()
+                        .strokeBorder(prominent ? Color.clear : tokens.accent.opacity(0.32), lineWidth: 0.75)
+                }
+                .overlay {
+                    Text(letters)
+                        .font(.system(size: max(9, size * 0.40), weight: .semibold, design: .rounded))
+                        .foregroundStyle(prominent ? tokens.accentText : tokens.accent)
+                }
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
     }
 }
 

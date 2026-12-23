@@ -259,6 +259,25 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
         .sheet(isPresented: $model.showingNewWorkspace) {
             workspaceEditor
         }
+        .sheet(isPresented: Binding(
+            get: { model.appleContactsSyncSheetModel != nil },
+            set: { if !$0 { model.appleContactsSyncSheetModel = nil } }
+        )) {
+            if let sheetModel = model.appleContactsSyncSheetModel {
+                MacAppleContactsSyncSheet(
+                    workflowModel: model,
+                    sheetModel: sheetModel,
+                    tokens: themeTokens
+                ) {
+                    model.appleContactsSyncSheetModel = nil
+                }
+            }
+        }
+        .sheet(item: $model.personPendingMerge) { source in
+            MacMergePersonSheet(model: model, sourcePerson: source, tokens: themeTokens) {
+                model.personPendingMerge = nil
+            }
+        }
         .alert("Remove template?", isPresented: Binding(
             get: { model.templateRemoval != nil },
             set: { if !$0 { model.templateRemoval = nil } }

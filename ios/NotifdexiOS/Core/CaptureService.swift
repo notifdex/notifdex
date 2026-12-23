@@ -906,6 +906,68 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func appleContactLinks() throws -> [String: AppleContactLinkRecord] {
+        try ingestQueue.sync {
+            try coreStore.appleContactLinks()
+        }
+    }
+
+    public func appleContactAvatarsByPerson() throws -> [String: Data] {
+        try ingestQueue.sync {
+            try coreStore.appleContactAvatarsByPerson()
+        }
+    }
+
+    public func appleContactsSyncStatus() throws -> AppleContactsSyncStatus {
+        try ingestQueue.sync {
+            try coreStore.appleContactsSyncStatus()
+        }
+    }
+
+    @discardableResult
+    public func applyAppleContactsSync(
+        plan: AppleContactsSyncPlan,
+        includedAutoLinkIDs: Set<String>,
+        nameMatchDecisions: [String: AppleContactMergeDecision],
+        includedNewContactIDs: Set<String>,
+        originLabel: String = "iPhone"
+    ) throws -> AppleContactsSyncResult {
+        try ingestQueue.sync {
+            let result = try coreStore.applyAppleContactsSync(
+                plan: plan,
+                includedAutoLinkIDs: includedAutoLinkIDs,
+                nameMatchDecisions: nameMatchDecisions,
+                includedNewContactIDs: includedNewContactIDs,
+                originLabel: originLabel
+            )
+            notifyChanged()
+            return result
+        }
+    }
+
+    public func unlinkAppleContact(for personID: String) throws {
+        try ingestQueue.sync {
+            try coreStore.unlinkAppleContact(for: personID)
+            notifyChanged()
+        }
+    }
+
+    @discardableResult
+    public func disconnectAppleContacts(removeUntouched: Bool) throws -> AppleContactsDisconnectResult {
+        try ingestQueue.sync {
+            let result = try coreStore.disconnectAppleContacts(removeUntouched: removeUntouched)
+            notifyChanged()
+            return result
+        }
+    }
+
+    public func mergePerson(sourceID: String, intoTargetID targetID: String) throws {
+        try ingestQueue.sync {
+            try coreStore.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+            notifyChanged()
+        }
+    }
+
     @discardableResult
     public func deleteObservations(_ ids: [Int64]) throws -> Int {
         try ingestQueue.sync {

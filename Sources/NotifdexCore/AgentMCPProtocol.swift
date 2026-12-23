@@ -363,7 +363,18 @@ public final class AgentMCPHandler {
             case "search_people":
                 let queryText = (arguments["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let workspaceID = arguments["workspace_id"] as? String
-                let people = try readService.people(in: workspaceID)
+                let allPeople = try readService.people(in: workspaceID)
+                let people: [PersonRecord]
+                let excludedSyncedCount: Int
+                if policy.includeSyncedContacts {
+                    people = allPeople
+                    excludedSyncedCount = 0
+                } else {
+                    let activePersonIDs = try store.personIDsWithObservations()
+                    let filtered = allPeople.filter { !$0.isAppleContact || activePersonIDs.contains($0.id) }
+                    excludedSyncedCount = allPeople.count - filtered.count
+                    people = filtered
+                }
                 let matched = queryText.isEmpty
                     ? people
                     : people.filter { $0.name.localizedCaseInsensitiveContains(queryText) }
@@ -373,13 +384,18 @@ public final class AgentMCPHandler {
                     let ids = redactHandles ? [] : try store.identities(for: person.id)
                     return AgentPersonDTO(id: person.id, name: person.name, workspaceIDs: ws, identities: ids)
                 }
+                var detailParts: [String] = ["Returned \(dtos.count) people"]
+                if redactHandles { detailParts.append("handles redacted") }
+                if excludedSyncedCount > 0 {
+                    detailParts.append("\(excludedSyncedCount) unlinked Apple Contacts excluded")
+                }
                 logAudit(
                     now: now, toolName: name, argsSummary: summarizeArgs(arguments),
                     events: [MCPAuditEventRecord(
                         appLabel: "People",
-                        decision: redactHandles ? .redacted : .shared,
-                        ruleID: redactHandles ? "redact:contacts" : "policy:allowlisted",
-                        detail: "Returned \(dtos.count) people\(redactHandles ? " (handles redacted)" : "")"
+                        decision: (redactHandles || excludedSyncedCount > 0) ? .redacted : .shared,
+                        ruleID: redactHandles ? "redact:contacts" : (excludedSyncedCount > 0 ? "policy:exclude_synced_contacts" : "policy:allowlisted"),
+                        detail: detailParts.joined(separator: " · ")
                     )]
                 )
                 return toolTextResult(try encodeEncodableToString(dtos), isError: false)

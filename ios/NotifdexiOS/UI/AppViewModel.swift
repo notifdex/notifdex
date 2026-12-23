@@ -96,6 +96,9 @@ final class AppViewModel: ObservableObject {
     @Published var identitiesByPerson: [String: [PersonIdentity]] = [:]
     @Published var relationshipSnapshot: RelationshipNetworkSnapshot? = nil
     @Published var frequentUnlinkedSenders: [FrequentUnlinkedSender] = []
+    @Published var peopleDirectoryFilter: PeopleDirectoryFilter = .all
+    @Published var appleContactAvatars: [String: Data] = [:]
+    @Published var appleContactsSyncStatus: AppleContactsSyncStatus = AppleContactsSyncStatus()
     @Published var personalNotes: [PersonalNote] = []
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
@@ -520,8 +523,73 @@ final class AppViewModel: ObservableObject {
             identitiesByPersonID: identitiesByPerson,
             workspacesByID: workspacesByID,
             query: peopleSearchText,
-            order: peopleDirectoryOrder
+            order: peopleDirectoryOrder,
+            filter: peopleDirectoryFilter
         )
+    }
+
+    func appleContactLinks() -> [String: AppleContactLinkRecord] {
+        (try? service.appleContactLinks()) ?? [:]
+    }
+
+    func applyAppleContactsSync(
+        plan: AppleContactsSyncPlan,
+        includedAutoLinkIDs: Set<String>,
+        nameMatchDecisions: [String: AppleContactMergeDecision],
+        includedNewContactIDs: Set<String>
+    ) {
+        do {
+            let result = try service.applyAppleContactsSync(
+                plan: plan,
+                includedAutoLinkIDs: includedAutoLinkIDs,
+                nameMatchDecisions: nameMatchDecisions,
+                includedNewContactIDs: includedNewContactIDs,
+                originLabel: "iPhone"
+            )
+            let total = result.createdCount + result.updatedCount + result.mergedCount
+            showToast(total == 1 ? "Synced 1 contact" : "Synced \(total) contacts")
+            reload()
+            triggerAutoSync(.localEdit)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func unlinkAppleContact(for personID: String) {
+        do {
+            try service.unlinkAppleContact(for: personID)
+            showToast("Unlinked from Apple Contacts")
+            reload()
+            triggerAutoSync(.localEdit)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func disconnectAppleContacts(removeUntouched: Bool) {
+        do {
+            let result = try service.disconnectAppleContacts(removeUntouched: removeUntouched)
+            if removeUntouched && result.removedUntouchedCount > 0 {
+                showToast("Disconnected · Removed \(result.removedUntouchedCount) untouched")
+            } else {
+                showToast("Disconnected Apple Contacts")
+            }
+            reload()
+            triggerAutoSync(.localEdit)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func mergePerson(sourceID: String, intoTargetID targetID: String) {
+        do {
+            try service.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+            showToast("Merged contacts")
+            reload()
+            triggerAutoSync(.localEdit)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func togglePinPerson(_ personID: String) {
@@ -1172,6 +1240,8 @@ final class AppViewModel: ObservableObject {
         identitiesByPerson = snapshot.identitiesByPerson
         workspaceIDsByPerson = snapshot.workspaceIDsByPerson
         frequentUnlinkedSenders = snapshot.frequentUnlinkedSenders
+        appleContactAvatars = (try? service.appleContactAvatarsByPerson()) ?? [:]
+        appleContactsSyncStatus = (try? service.appleContactsSyncStatus()) ?? AppleContactsSyncStatus()
 
         if let selectedWS = selectedWorkspaceID, !workspaces.contains(where: { $0.id == selectedWS }) {
             selectedWorkspaceID = nil

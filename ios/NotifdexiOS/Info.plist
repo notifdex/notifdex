@@ -28,6 +28,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSContactsUsageDescription</key>
+	<string>Notifdex optionally syncs contacts you choose into People to match notifications and keep contact details up to date locally.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Notifdex reads and creates calendar events on-device so you can view iCloud, Google, and Outlook meetings alongside your follow-ups.</string>
 	<key>UIBackgroundModes</key>

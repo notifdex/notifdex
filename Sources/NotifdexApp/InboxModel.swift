@@ -392,6 +392,13 @@ final class WorkflowModel: ObservableObject {
     @Published var mapDragStartOffset: CGSize = .zero
     @Published var hoveredMapPersonID: String?
     @Published var relationshipCategoryDraft = ""
+    @Published var peopleDirectoryFilter: PeopleDirectoryFilter = .all
+    @Published var appleContactAvatars: [String: Data] = [:]
+    @Published var appleContactsSyncStatus: AppleContactsSyncStatus = AppleContactsSyncStatus()
+    @Published var appleContactsSyncSheetModel: MacAppleContactsSyncSheetModel?
+    @Published var personPendingMerge: PersonRecord?
+    @Published var mergeTargetSelectionID: String = ""
+    @Published var dismissedMergeSuggestionPersonIDs: Set<String> = []
 
     private let worker: CaptureWorker
     private let defaults: UserDefaults
@@ -721,6 +728,8 @@ final class WorkflowModel: ObservableObject {
             let unreadCount = countsUnread ? try store.countUnread(matching: query) : 0
             let inboxFilters = shouldReloadMetadata ? try store.inboxFilters() : cachedRules
             let customHideRules = shouldReloadMetadata ? try store.customHideRules() : cachedCustomRules
+            let appleAvatars = (shouldReloadMetadata || isPeople) ? (try? store.appleContactAvatarsByPerson()) ?? [:] : nil
+            let contactsStatus = (shouldReloadMetadata || isPeople) ? (try? store.appleContactsSyncStatus()) : nil
             let alertCalendarLinks = try alert.map { try store.calendarLinks(forObservationID: $0.id) } ?? []
             let contactExtras = (
                 allIdentities: allIdentities,
@@ -730,6 +739,8 @@ final class WorkflowModel: ObservableObject {
                 unreadCount: unreadCount,
                 customHideRules: customHideRules,
                 frequentSenders: frequentSenders,
+                appleAvatars: appleAvatars,
+                contactsStatus: contactsStatus,
                 alertCalendarLinks: alertCalendarLinks
             )
             return (entries, allPeople, card, identities, timeline, inboxFilters,
@@ -791,6 +802,12 @@ final class WorkflowModel: ObservableObject {
                 }
                 if isPeople, self.frequentUnlinkedSenders != value.11.frequentSenders {
                     self.frequentUnlinkedSenders = value.11.frequentSenders
+                }
+                if let avatars = value.11.appleAvatars, self.appleContactAvatars != avatars {
+                    self.appleContactAvatars = avatars
+                }
+                if let cStatus = value.11.contactsStatus, self.appleContactsSyncStatus != cStatus {
+                    self.appleContactsSyncStatus = cStatus
                 }
                 if isPeople, person != nil, value.2 == nil { self.person = nil }
                 if isPeople, self.peopleDisplayMode == .list, self.person == nil,
@@ -1862,8 +1879,94 @@ final class WorkflowModel: ObservableObject {
             identitiesByPersonID: allIdentities,
             workspacesByID: workspacesByID,
             query: peopleDirectorySearch,
-            order: peopleDirectoryOrder
+            order: peopleDirectoryOrder,
+            filter: peopleDirectoryFilter
         )
+    }
+
+    func openAppleContactsSync() {
+        appleContactsSyncSheetModel = MacAppleContactsSyncSheetModel(workflowModel: self)
+    }
+
+    func loadAppleContactLinks(completion: @escaping ([String: AppleContactLinkRecord]) -> Void) {
+        worker.withStore({ store in
+            (try? store.appleContactLinks()) ?? [:]
+        }, completion: { result in
+            if case .success(let links) = result {
+                completion(links)
+            } else {
+                completion([:])
+            }
+        })
+    }
+
+    func applyAppleContactsSync(
+        plan: AppleContactsSyncPlan,
+        includedAutoLinkIDs: Set<String>,
+        nameMatchDecisions: [String: AppleContactMergeDecision],
+        includedNewContactIDs: Set<String>,
+        originLabel: String,
+        completion: @escaping (Result<AppleContactsSyncResult, Error>) -> Void
+    ) {
+        busy = true
+        worker.withStore({ store in
+            try store.applyAppleContactsSync(
+                plan: plan,
+                includedAutoLinkIDs: includedAutoLinkIDs,
+                nameMatchDecisions: nameMatchDecisions,
+                includedNewContactIDs: includedNewContactIDs,
+                originLabel: originLabel
+            )
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let summary):
+                self.hasLoadedMetadata = false
+                self.onLocalChange?()
+                self.load(query: self.query)
+                completion(.success(summary))
+            case .failure(let error):
+                self.error = error.localizedDescription
+                completion(.failure(error))
+            }
+        })
+    }
+
+    func disconnectAppleContacts(
+        removeUntouched: Bool,
+        completion: @escaping (Result<AppleContactsDisconnectResult, Error>) -> Void
+    ) {
+        busy = true
+        worker.withStore({ store in
+            try store.disconnectAppleContacts(removeUntouched: removeUntouched)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.busy = false
+            switch result {
+            case .success(let summary):
+                self.hasLoadedMetadata = false
+                self.onLocalChange?()
+                self.load(query: self.query)
+                completion(.success(summary))
+            case .failure(let error):
+                self.error = error.localizedDescription
+                completion(.failure(error))
+            }
+        })
+    }
+
+    func unlinkAppleContact(for personID: String) {
+        edit { try $0.unlinkAppleContact(for: personID) }
+    }
+
+    func mergePerson(sourceID: String, intoTargetID targetID: String) {
+        edit {
+            try $0.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+        }
+        if person == sourceID {
+            person = targetID
+        }
     }
 
     func selectPerson(_ id: String?) {

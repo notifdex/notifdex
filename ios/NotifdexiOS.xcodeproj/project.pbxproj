@@ -11,6 +11,8 @@
 		A10000020000000000000001 /* CaptureNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* CaptureNormalizer.swift */; };
 		A10000030000000000000001 /* NotificationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* NotificationStore.swift */; };
 		A10000040000000000000001 /* CaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* CaptureService.swift */; };
+		A10000910000000000000001 /* AppleContactsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000910000000000000001 /* AppleContactsService.swift */; };
+		A10000920000000000000001 /* AppleContactsSyncSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000920000000000000001 /* AppleContactsSyncSheet.swift */; };
 		A10000220000000000000001 /* AppLaunchResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000240000000000000001 /* AppLaunchResolver.swift */; };
 		A10000050000000000000001 /* CaptureNotificationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* CaptureNotificationIntent.swift */; };
 		A10000060000000000000001 /* NotifdexiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* NotifdexiOSApp.swift */; };
@@ -99,6 +101,8 @@
 		A20000020000000000000001 /* CaptureNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNormalizer.swift; sourceTree = "<group>"; };
 		A20000030000000000000001 /* NotificationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationStore.swift; sourceTree = "<group>"; };
 		A20000040000000000000001 /* CaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureService.swift; sourceTree = "<group>"; };
+		A20000910000000000000001 /* AppleContactsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleContactsService.swift; sourceTree = "<group>"; };
+		A20000920000000000000001 /* AppleContactsSyncSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleContactsSyncSheet.swift; sourceTree = "<group>"; };
 		A20000240000000000000001 /* AppLaunchResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunchResolver.swift; sourceTree = "<group>"; };
 		A20000050000000000000001 /* CaptureNotificationIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNotificationIntent.swift; sourceTree = "<group>"; };
 		A20000060000000000000001 /* NotifdexiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexiOSApp.swift; sourceTree = "<group>"; };
@@ -201,6 +205,7 @@
 				A20000020000000000000001 /* CaptureNormalizer.swift */,
 				A20000030000000000000001 /* NotificationStore.swift */,
 				A20000040000000000000001 /* CaptureService.swift */,
+				A20000910000000000000001 /* AppleContactsService.swift */,
 				A20000240000000000000001 /* AppLaunchResolver.swift */,
 			);
 			path = Core;
@@ -225,6 +230,7 @@
 				A20000180000000000000001 /* TodayView.swift */,
 				A20000270000000000000001 /* CalendarAgendaView.swift */,
 				A20000190000000000000001 /* PeopleView.swift */,
+				A20000920000000000000001 /* AppleContactsSyncSheet.swift */,
 				A20000230000000000000001 /* PeopleMapView.swift */,
 				A20000200000000000000001 /* NotesView.swift */,
 				A20000110000000000000001 /* CaptureSetupView.swift */,
@@ -449,6 +455,8 @@
 				A10000020000000000000001 /* CaptureNormalizer.swift in Sources */,
 				A10000030000000000000001 /* NotificationStore.swift in Sources */,
 				A10000040000000000000001 /* CaptureService.swift in Sources */,
+				A10000910000000000000001 /* AppleContactsService.swift in Sources */,
+				A10000920000000000000001 /* AppleContactsSyncSheet.swift in Sources */,
 				A10000220000000000000001 /* AppLaunchResolver.swift in Sources */,
 				A10000050000000000000001 /* CaptureNotificationIntent.swift in Sources */,
 				A10000060000000000000001 /* NotifdexiOSApp.swift in Sources */,

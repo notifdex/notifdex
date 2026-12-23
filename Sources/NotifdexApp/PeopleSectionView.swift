@@ -49,6 +49,17 @@ extension WorkflowView {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
+                if model.people.contains(where: \.isAppleContact) {
+                    Picker("Filter", selection: $model.peopleDirectoryFilter) {
+                        ForEach(PeopleDirectoryFilter.allCases) { filter in
+                            Text(filter.title).tag(filter)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
                 Text(model.peopleDirectoryOrder.title)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -112,7 +123,8 @@ extension WorkflowView {
                     name: entry.person.name,
                     size: 32,
                     tokens: tokens,
-                    prominent: isSelected || entry.pinned
+                    prominent: isSelected || entry.pinned,
+                    avatarData: model.appleContactAvatars[entry.person.id]
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -261,11 +273,19 @@ extension WorkflowView {
 
                     HStack(spacing: 10) {
                         Button {
+                            model.openAppleContactsSync()
+                        } label: {
+                            Label("Sync Apple Contacts", systemImage: "person.crop.circle.badge.checkmark")
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                        .disabled(!ready || model.busy)
+
+                        Button {
                             model.openNewPersonPopover(for: nil, inPeopleBar: true)
                         } label: {
                             Label("New Person", systemImage: "person.badge.plus")
                         }
-                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                         .disabled(!ready || model.busy)
 
                         Button {
@@ -704,6 +724,18 @@ extension WorkflowView {
 
                                 Menu {
                                     Button("Rename…") { model.startRename(personID: id, currentName: name) }
+                                    Button("Merge with…") {
+                                        if let current = model.people.first(where: { $0.id == id }) {
+                                            model.mergeTargetSelectionID = ""
+                                            model.personPendingMerge = current
+                                        }
+                                    }
+                                    if let current = model.people.first(where: { $0.id == id }),
+                                       current.isAppleContact || !current.sourceOrigin.isEmpty {
+                                        Button("Unlink from Apple Contacts") {
+                                            model.unlinkAppleContact(for: id)
+                                        }
+                                    }
                                     Button("Apply Founder Outreach") { model.applyFounderOutreach(to: id) }
                                     Divider()
                                     Button("Delete person…", role: .destructive) {
@@ -723,6 +755,55 @@ extension WorkflowView {
                 }
 
                 if model.cardID == id {
+                    if let currentPerson = model.people.first(where: { $0.id == id }) {
+                        if currentPerson.isAppleContact || !currentPerson.sourceOrigin.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "person.crop.circle.badge.checkmark")
+                                    .font(.caption2)
+                                    .foregroundStyle(tokens.accent)
+                                let originSuffix = currentPerson.sourceOrigin.isEmpty ? "" : " · \(currentPerson.sourceOrigin)"
+                                Text("Synced from Apple Contacts\(originSuffix)")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(tokens.subtleFill))
+                        }
+
+                        if !model.dismissedMergeSuggestionPersonIDs.contains(id),
+                           let candidate = AppleContactsSyncPlanner.suggestedMergeCandidate(
+                               for: currentPerson,
+                               allPeople: model.people,
+                               identitiesByPerson: model.allIdentities
+                           ) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.triangle.merge")
+                                    .font(.caption)
+                                    .foregroundStyle(tokens.accent)
+                                Text("Matches “\(candidate.name)” from Apple Contacts")
+                                    .font(.caption)
+                                Spacer()
+                                Button("Merge") {
+                                    model.mergePerson(sourceID: candidate.id, intoTargetID: currentPerson.id)
+                                }
+                                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                                .controlSize(.small)
+                                Button {
+                                    model.dismissedMergeSuggestionPersonIDs.insert(id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(tokens.subtleFill))
+                        }
+                    }
+
                     ContactWorkspacesControl(
                         model: model,
                         target: .personCard(id),

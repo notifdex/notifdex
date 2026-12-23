@@ -1653,6 +1653,21 @@ struct AgentsWorkspaceView: View {
                             )
                         )
 
+                        protectionRuleRow(
+                            id: "synced-contacts",
+                            title: "Exclude unlinked Apple Contacts from MCP",
+                            subtitle: "Keeps synced Apple Contacts with no linked alerts hidden from search_people",
+                            explanation: "When enabled (default), contacts synced from Apple Contacts that have no linked notifications are excluded from MCP search_people responses.",
+                            isOn: Binding(
+                                get: { !policy.includeSyncedContacts },
+                                set: { exclude in
+                                    var updated = policy
+                                    updated.includeSyncedContacts = !exclude
+                                    appModel.requestAgentAccessChange(updated, title: exclude ? "Exclude Unlinked Apple Contacts" : "Expose Synced Apple Contacts to MCP?")
+                                }
+                            )
+                        )
+
                         Text("Note: Local redaction is defense-in-depth, not a guarantee against PII leakage or prompt injection. Notifdex cannot detect whether your AI client runs locally or sends text to a cloud LLM API.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)

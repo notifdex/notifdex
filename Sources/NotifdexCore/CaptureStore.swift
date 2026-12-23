@@ -134,6 +134,9 @@ public final class CaptureStore {
 
     public init(path: String) throws {
         self.isReadOnly = false
+        #if os(iOS)
+        Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
+        #endif
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         let openStatus = sqlite3_open_v2(path, &database, flags, nil)
         guard openStatus == SQLITE_OK else {

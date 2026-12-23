@@ -2482,4 +2482,144 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(viewModel.scopedAppCounts, ["Gmail": 2])
         XCTAssertEqual(viewModel.scopedAllAppsCount, 2)
     }
+
+    // MARK: - Issue #380: Shortcuts Hardening, Failable Service Resolution & Zero-PII Diagnostics
+
+    func testCaptureNotificationIntentSurfacesServiceInitFailureAsCaptureIntentError() {
+        let secretApp = "PrivateMessengerApp99"
+        let secretTitle = "Top Secret Sender 4821"
+        let secretSubtitle = "Confidential Subject 9130"
+        let secretBody = "One-time passcode 654321"
+
+        var capturedDiagnostics: [String] = []
+        do {
+            _ = try CaptureNotificationIntent.execute(
+                app: secretApp,
+                title: secretTitle,
+                subtitle: secretSubtitle,
+                body: secretBody,
+                serviceProvider: {
+                    throw StoreError(
+                        description: "unable to open database file",
+                        operation: "open_database",
+                        sqliteCode: 14,
+                        sqliteExtendedCode: 14
+                    )
+                },
+                diagnosticSink: { line in
+                    capturedDiagnostics.append(line)
+                }
+            )
+            XCTFail("Expected CaptureNotificationIntent.execute to throw CaptureIntentError when service init fails")
+        } catch let intentError as CaptureIntentError {
+            XCTAssertTrue(intentError.message.contains("open_database"), "Got: \(intentError.message)")
+            XCTAssertTrue(intentError.message.contains("sqlite 14"), "Got: \(intentError.message)")
+            XCTAssertFalse(intentError.message.contains(secretApp))
+            XCTAssertFalse(intentError.message.contains(secretTitle))
+            XCTAssertFalse(intentError.message.contains(secretSubtitle))
+            XCTAssertFalse(intentError.message.contains(secretBody))
+        } catch {
+            XCTFail("Expected CaptureIntentError, got \(type(of: error)): \(error)")
+        }
+
+        XCTAssertEqual(capturedDiagnostics.count, 1)
+        let logLine = capturedDiagnostics[0]
+        XCTAssertTrue(logLine.contains("outcome=failed_init"), "Got: \(logLine)")
+        XCTAssertTrue(logLine.contains("op=open_database"), "Got: \(logLine)")
+        XCTAssertTrue(logLine.contains("sqlite=14/14"), "Got: \(logLine)")
+        XCTAssertFalse(logLine.contains(secretApp))
+        XCTAssertFalse(logLine.contains(secretTitle))
+        XCTAssertFalse(logLine.contains(secretSubtitle))
+        XCTAssertFalse(logLine.contains(secretBody))
+        XCTAssertFalse(logLine.contains("unable to open database file"), "Raw error description must not enter os.Logger")
+    }
+
+    func testCaptureIntentDiagnosticsNeverEmitUserDataOrRawErrorText() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+        let secretApp = "SuperPrivateBankApp"
+        let secretTitle = "Account Alert 8842"
+        let secretSubtitle = "Wire Transfer 5510"
+        let secretBody = "Balance $99,123.45"
+
+        var diagnostics: [String] = []
+        _ = try CaptureNotificationIntent.execute(
+            app: secretApp,
+            title: secretTitle,
+            subtitle: secretSubtitle,
+            body: secretBody,
+            receivedAt: Date(timeIntervalSince1970: 1_766_200_000),
+            serviceProvider: { service },
+            diagnosticSink: { diagnostics.append($0) }
+        )
+        _ = try CaptureNotificationIntent.execute(
+            app: "Mail",
+            title: secretTitle,
+            subtitle: secretSubtitle,
+            body: secretBody,
+            receivedAt: Date(timeIntervalSince1970: 1_766_200_010),
+            serviceProvider: { service },
+            diagnosticSink: { diagnostics.append($0) }
+        )
+        _ = try CaptureNotificationIntent.execute(
+            app: nil,
+            title: secretTitle,
+            subtitle: nil,
+            body: secretBody,
+            receivedAt: Date(timeIntervalSince1970: 1_766_200_020),
+            serviceProvider: { service },
+            diagnosticSink: { diagnostics.append($0) }
+        )
+
+        XCTAssertEqual(diagnostics.count, 3)
+        XCTAssertTrue(diagnostics[0].contains("outcome=skipped_unconfigured"), "Got: \(diagnostics[0])")
+        XCTAssertTrue(diagnostics[1].contains("outcome=captured"), "Got: \(diagnostics[1])")
+        XCTAssertTrue(diagnostics[2].contains("outcome=skipped_empty"), "Got: \(diagnostics[2])")
+
+        for line in diagnostics {
+            XCTAssertFalse(line.contains(secretApp), "Diagnostic log must never include app label: \(line)")
+            XCTAssertFalse(line.contains("Mail"), "Diagnostic log must never include app label: \(line)")
+            XCTAssertFalse(line.contains(secretTitle), "Diagnostic log must never include title: \(line)")
+            XCTAssertFalse(line.contains(secretSubtitle), "Diagnostic log must never include subtitle: \(line)")
+            XCTAssertFalse(line.contains(secretBody), "Diagnostic log must never include body: \(line)")
+        }
+    }
+
+    func testIngestDoesNotWaitBehindBlockedMaintenanceQueue() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: store)
+
+        let maintenanceEntered = expectation(description: "Maintenance queue occupied")
+        let releaseMaintenance = DispatchSemaphore(value: 0)
+        let ingestCompleted = expectation(description: "Shortcuts ingest completed without waiting for maintenance queue")
+
+        DispatchQueue.global(qos: .utility).async {
+            service.performMaintenanceBarrierForTesting {
+                maintenanceEntered.fulfill()
+                _ = releaseMaintenance.wait(timeout: .now() + 5)
+            }
+        }
+
+        wait(for: [maintenanceEntered], timeout: 2.0)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let message = try CaptureNotificationIntent.execute(
+                    app: "Mail",
+                    title: "Urgent Ping",
+                    subtitle: nil,
+                    body: "Should not stall behind UI/maintenance queue",
+                    receivedAt: Date(timeIntervalSince1970: 1_766_300_000),
+                    service: service
+                )
+                XCTAssertTrue(message.contains("Captured Mail"))
+                ingestCompleted.fulfill()
+            } catch {
+                XCTFail("Unexpected ingest error: \(error)")
+            }
+        }
+
+        wait(for: [ingestCompleted], timeout: 1.5)
+        releaseMaintenance.signal()
+    }
 }

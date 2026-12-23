@@ -1,6 +1,98 @@
 import AppIntents
 import Foundation
 import NotifdexCore
+import OSLog
+
+/// Privacy-strict structural diagnostics for `CaptureNotificationIntent`.
+/// Hard stop: NEVER logs app labels, notification titles/subtitles/bodies, sender names,
+/// file paths, or raw error descriptions that could contain user data.
+public enum CaptureIntentDiagnostics {
+    private static let logger = Logger(subsystem: "com.notifdex.ios", category: "CaptureIntent")
+
+    public enum OutcomeCode: String, Sendable {
+        case captured
+        case duplicate
+        case skippedEmpty = "skipped_empty"
+        case skippedPaused = "skipped_paused"
+        case skippedDisabled = "skipped_disabled"
+        case skippedUnconfigured = "skipped_unconfigured"
+        case failedInit = "failed_init"
+        case failedIngest = "failed_ingest"
+
+        static func from(_ outcome: CaptureOutcome) -> OutcomeCode {
+            switch outcome {
+            case .captured:
+                return .captured
+            case .duplicate:
+                return .duplicate
+            case .skipped(let reason):
+                switch reason {
+                case .emptyPayload:
+                    return .skippedEmpty
+                case .capturePaused:
+                    return .skippedPaused
+                case .appDisabled:
+                    return .skippedDisabled
+                case .appNotConfigured:
+                    return .skippedUnconfigured
+                }
+            }
+        }
+    }
+
+    public static func formatLogLine(
+        outcome: OutcomeCode,
+        durationMs: Int,
+        error: Error? = nil
+    ) -> String {
+        var fields: [String] = [
+            "outcome=\(outcome.rawValue)",
+            "duration_ms=\(max(0, durationMs))"
+        ]
+        if let error {
+            if let storeError = error as? StoreError {
+                if let op = storeError.operation, !op.isEmpty {
+                    let safeOp = op.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == ":") }
+                    if !safeOp.isEmpty {
+                        fields.append("op=\(safeOp)")
+                    }
+                }
+                if let code = storeError.sqliteCode {
+                    let ext = storeError.sqliteExtendedCode ?? code
+                    fields.append("sqlite=\(code)/\(ext)")
+                } else {
+                    fields.append("kind=store_error")
+                }
+            } else if error is CaptureStoreError {
+                fields.append("kind=capture_store")
+            } else {
+                let nsError = error as NSError
+                let safeDomain = nsError.domain.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-") }
+                fields.append("domain=\(safeDomain.isEmpty ? "unknown" : safeDomain)")
+                fields.append("code=\(nsError.code)")
+            }
+        }
+        return fields.joined(separator: " ")
+    }
+
+    public static func record(
+        outcome: OutcomeCode,
+        durationMs: Int,
+        error: Error? = nil,
+        sink: ((String) -> Void)? = nil
+    ) {
+        let line = formatLogLine(outcome: outcome, durationMs: durationMs, error: error)
+        if let sink {
+            sink(line)
+            return
+        }
+        if error != nil {
+            logger.error("\(line, privacy: .private)")
+        } else {
+            logger.info("\(line, privacy: .private)")
+        }
+    }
+}
 
 public struct CaptureIntentError: Error, LocalizedError, CustomLocalizedStringResourceConvertible, Equatable {
     public let message: String
@@ -78,7 +170,7 @@ public struct CaptureNotificationIntent: AppIntent {
                 title: titleValue,
                 subtitle: subtitleValue,
                 body: bodyValue,
-                service: .shared
+                serviceProvider: { try CaptureService.resolveShared() }
             )
         }.value
         return .result(value: message)
@@ -92,6 +184,46 @@ public struct CaptureNotificationIntent: AppIntent {
         receivedAt: Date = Date(),
         service: CaptureService
     ) throws -> String {
+        try execute(
+            app: app,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            receivedAt: receivedAt,
+            serviceProvider: { service },
+            diagnosticSink: nil
+        )
+    }
+
+    public static func execute(
+        app: String?,
+        title: String?,
+        subtitle: String?,
+        body: String?,
+        receivedAt: Date = Date(),
+        serviceProvider: () throws -> CaptureService,
+        diagnosticSink: ((String) -> Void)? = nil
+    ) throws -> String {
+        let startedAt = DispatchTime.now().uptimeNanoseconds
+        let elapsedMs: () -> Int = {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now >= startedAt else { return 0 }
+            return Int((now - startedAt) / 1_000_000)
+        }
+
+        let service: CaptureService
+        do {
+            service = try serviceProvider()
+        } catch {
+            CaptureIntentDiagnostics.record(
+                outcome: .failedInit,
+                durationMs: elapsedMs(),
+                error: error,
+                sink: diagnosticSink
+            )
+            throw CaptureIntentError.from(error)
+        }
+
         let payload = IncomingNotificationPayload(
             app: app ?? "",
             title: title,
@@ -103,8 +235,19 @@ public struct CaptureNotificationIntent: AppIntent {
         )
         do {
             let outcome = try service.ingest(payload)
+            CaptureIntentDiagnostics.record(
+                outcome: .from(outcome),
+                durationMs: elapsedMs(),
+                sink: diagnosticSink
+            )
             return outcome.summaryMessage
         } catch {
+            CaptureIntentDiagnostics.record(
+                outcome: .failedIngest,
+                durationMs: elapsedMs(),
+                error: error,
+                sink: diagnosticSink
+            )
             throw CaptureIntentError.from(error)
         }
     }

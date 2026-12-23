@@ -15,7 +15,7 @@ public final class NotificationStore: @unchecked Sendable {
         self.databaseURL = databaseURL
         let directory = databaseURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        Self.applyBackgroundFriendlyProtection(to: directory)
+        Self.applyBackgroundFriendlyProtection(toDatabaseAt: databaseURL)
 
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(databaseURL.path, &db, flags, nil) == SQLITE_OK else {

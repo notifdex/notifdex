@@ -26,8 +26,8 @@ final class NotifdexiOSAppDelegate: NSObject, UIApplicationDelegate {
             return
         }
         Task.detached(priority: .utility) {
-            let service = CaptureService.shared
             do {
+                let service = try CaptureService.resolveShared()
                 let paired = try service.isSyncPaired()
                 let autoEnabled = try service.isAutoSyncEnabled()
                 guard paired && autoEnabled else {

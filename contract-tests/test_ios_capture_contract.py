@@ -304,11 +304,17 @@ class IOSCaptureContractTests(unittest.TestCase):
         # while native segmented scopePicker lives in a VStack(spacing: 0) directly above List so List
         # clips cleanly below scopePicker (preventing overlap or bleed-through) while avoiding
         # UISegmentedControl-in-UICollectionViewCell touch contention and preserving native Liquid Glass.
+        # Scrolling down collapses scopePicker via .onScrollGeometryChange, and scrolling up, reaching
+        # the top, or re-tapping the Inbox tab reveals it cleanly.
         self.assertGreater(header_idx, list_idx, "inboxHeaderControls must be inside List")
         self.assertLess(header_idx, items_idx, "inboxHeaderControls must precede notification rows")
         self.assertNotIn("filterBar", body[:list_idx], "filterBar must not be pinned above List")
         self.assertIn("VStack(spacing: 0)", body[:list_idx], "scopePicker and List must be stacked in VStack(spacing: 0)")
         self.assertIn("scopePicker", body[:list_idx], "scopePicker must sit directly above List")
+        self.assertIn("if !isScopeBarCollapsed", body[:list_idx], "scopePicker must collapse when scrolled down")
+        self.assertIn(".onScrollGeometryChange(for: InboxScrollMetrics.self", body, "List must drive scopePicker collapse from scroll geometry")
+        self.assertIn("revealScopeBar()", body, "Jump-to-top and reset paths must reveal scopePicker")
+        self.assertIn("struct InboxScopeBarScrollState", inbox_view, "InboxView must define InboxScopeBarScrollState")
         self.assertNotIn(".safeAreaInset(edge: .top", body, "scopePicker must not float over List via safeAreaInset")
 
         # Compact inline navigation title, search, pull-to-refresh, top-anchor ScrollViewReader jump-to-top

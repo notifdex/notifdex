@@ -764,6 +764,77 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(coordinator.inboxScrollToTopToken, 2)
     }
 
+    func testInboxScopeBarScrollStateCollapsesOnScrollDownAndRevealsCleanly() {
+        var state = InboxScopeBarScrollState()
+        let viewportHeight: CGFloat = 700
+        let longContentHeight: CGFloat = 1800
+
+        XCTAssertFalse(state.isCollapsed)
+
+        // Initial rest position at top keeps scope bar visible.
+        state.update(with: InboxScrollMetrics(offsetY: 0, contentHeight: longContentHeight, containerHeight: viewportHeight))
+        XCTAssertFalse(state.isCollapsed)
+
+        // Pull-to-refresh / top overscroll bounce never collapses scope bar.
+        state.update(with: InboxScrollMetrics(offsetY: -36, contentHeight: longContentHeight, containerHeight: viewportHeight))
+        XCTAssertFalse(state.isCollapsed)
+        state.update(with: InboxScrollMetrics(offsetY: 8, contentHeight: longContentHeight, containerHeight: viewportHeight))
+        XCTAssertFalse(state.isCollapsed)
+
+        // Small downward nudge below threshold does not collapse.
+        state.update(with: InboxScrollMetrics(offsetY: 22, contentHeight: longContentHeight, containerHeight: viewportHeight))
+        XCTAssertFalse(state.isCollapsed)
+
+        // Scrolling down past threshold collapses scope bar.
+        state.update(with: InboxScrollMetrics(offsetY: 48, contentHeight: longContentHeight, containerHeight: viewportHeight))
+        XCTAssertTrue(state.isCollapsed)
+
+        // Container height growth from collapsing scopePicker must not flicker it back open.
+        let expandedViewport: CGFloat = 744
+        state.update(with: InboxScrollMetrics(offsetY: 30, contentHeight: longContentHeight, containerHeight: expandedViewport))
+        XCTAssertTrue(state.isCollapsed)
+
+        // Tiny upward jitter (< revealTravelThreshold) stays collapsed.
+        state.update(with: InboxScrollMetrics(offsetY: 18, contentHeight: longContentHeight, containerHeight: expandedViewport))
+        XCTAssertTrue(state.isCollapsed)
+
+        // Deliberate upward scroll reveals scope bar.
+        state.update(with: InboxScrollMetrics(offsetY: 160, contentHeight: longContentHeight, containerHeight: expandedViewport))
+        XCTAssertTrue(state.isCollapsed)
+        state.update(with: InboxScrollMetrics(offsetY: 132, contentHeight: longContentHeight, containerHeight: expandedViewport))
+        XCTAssertFalse(state.isCollapsed)
+    }
+
+    func testInboxScopeBarScrollStateGuardsShortListsBottomBounceAndRevealReset() {
+        var state = InboxScopeBarScrollState()
+        let viewportHeight: CGFloat = 700
+
+        // Short list (scrollableDistance = 80 < minScrollableDistanceToCollapse) never collapses.
+        state.update(with: InboxScrollMetrics(offsetY: 0, contentHeight: 780, containerHeight: viewportHeight))
+        state.update(with: InboxScrollMetrics(offsetY: 60, contentHeight: 780, containerHeight: viewportHeight))
+        XCTAssertFalse(state.isCollapsed)
+
+        // Empty list always stays revealed.
+        state.update(with: InboxScrollMetrics(offsetY: 0, contentHeight: 0, containerHeight: viewportHeight))
+        XCTAssertFalse(state.isCollapsed)
+
+        // Scroll down a long list to collapse, then verify bottom overscroll bounce does not falsely reveal.
+        let longContent: CGFloat = 1500
+        let maxOffset: CGFloat = longContent - viewportHeight // 800
+        state.update(with: InboxScrollMetrics(offsetY: 0, contentHeight: longContent, containerHeight: viewportHeight))
+        state.update(with: InboxScrollMetrics(offsetY: 80, contentHeight: longContent, containerHeight: viewportHeight))
+        XCTAssertTrue(state.isCollapsed)
+
+        state.update(with: InboxScrollMetrics(offsetY: maxOffset, contentHeight: longContent, containerHeight: viewportHeight))
+        state.update(with: InboxScrollMetrics(offsetY: maxOffset + 45, contentHeight: longContent, containerHeight: viewportHeight))
+        state.update(with: InboxScrollMetrics(offsetY: maxOffset, contentHeight: longContent, containerHeight: viewportHeight))
+        XCTAssertTrue(state.isCollapsed, "Bottom rubber-band bounce-back must not reveal scope bar")
+
+        // Explicit reveal (e.g. Inbox tab re-tap / scrollToTopToken) restores scope bar immediately.
+        state.reveal()
+        XCTAssertFalse(state.isCollapsed)
+    }
+
     func testScreenshotDemoSeedIsDeterministicAndBrandClean() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("notifdex-demo-test-\(UUID().uuidString)", isDirectory: true)

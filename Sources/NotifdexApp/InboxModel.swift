@@ -50,6 +50,7 @@ struct TemplateRemoval {
 enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
     case inbox = "Inbox"
     case today = "Today"
+    case calendar = "Calendar"
     case people = "People"
     case notes = "Notes"
     case docs = "Docs"
@@ -61,12 +62,13 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
 
     var id: String { rawValue }
     var hasTriageControls: Bool { self == .inbox || self == .flagged }
-    var isLibrary: Bool { self == .notes || self == .docs || self == .agents || self == .privacy }
+    var isLibrary: Bool { self == .calendar || self == .notes || self == .docs || self == .agents || self == .privacy }
 
     var symbol: String {
         switch self {
         case .inbox: "tray"
         case .today: "calendar"
+        case .calendar: "calendar.day.timeline.left"
         case .people: "person.2"
         case .notes: "note.text"
         case .docs: "doc.text"
@@ -314,6 +316,9 @@ final class WorkflowModel: ObservableObject {
     @Published private(set) var entries: [InboxEntry] = []
     @Published private(set) var provenanceBadgesByID: [Int64: [String]] = [:]
     @Published private(set) var rules: [InboxFilter] = []
+    @Published private(set) var alertCalendarLinks: [CalendarEventLink] = []
+    @Published var calendarComposerAlert: InboxEntry?
+    @Published var calendarLinkAlert: InboxEntry?
     @Published private(set) var customRules: [CustomHideRule] = []
     @Published private(set) var lastHide: InboxHide?
     @Published private(set) var lastBulkRead: InboxBulkReadUndo?
@@ -423,7 +428,7 @@ final class WorkflowModel: ObservableObject {
         case .inbox, .flagged: inboxPresentation
         case .today: todayPresentation
         case .saved, .hidden: InboxPresentation(order: .byApp)
-        case .people, .notes, .docs, .agents, .privacy: InboxPresentation()
+        case .people, .calendar, .notes, .docs, .agents, .privacy: InboxPresentation()
         }
     }
 
@@ -431,7 +436,7 @@ final class WorkflowModel: ObservableObject {
         switch mode {
         case .inbox, .flagged, .saved, .today: true
         case .people: person != nil && peopleDisplayMode == .list
-        case .hidden, .notes, .docs, .agents, .privacy: false
+        case .hidden, .calendar, .notes, .docs, .agents, .privacy: false
         }
     }
 
@@ -470,7 +475,7 @@ final class WorkflowModel: ObservableObject {
                 app: personName,
                 search: ""
             )
-        case .hidden, .notes, .docs, .agents, .privacy:
+        case .hidden, .calendar, .notes, .docs, .agents, .privacy:
             return ""
         }
     }
@@ -481,7 +486,7 @@ final class WorkflowModel: ObservableObject {
         case .hidden: return .hidden(app: app)
         case .people: return .person(person ?? "")
         case .today: return .followUps
-        case .notes, .docs, .agents, .privacy: return .person("")
+        case .calendar, .notes, .docs, .agents, .privacy: return .person("")
         }
     }
 
@@ -661,7 +666,7 @@ final class WorkflowModel: ObservableObject {
         guard self.query == query else { return }
         generation += 1
         let request = generation
-        guard mode != .docs else { return }
+        guard mode != .docs && mode != .calendar else { return }
         if mode == .notes {
             loadNotebook(request: request)
             return
@@ -716,6 +721,7 @@ final class WorkflowModel: ObservableObject {
             let unreadCount = countsUnread ? try store.countUnread(matching: query) : 0
             let inboxFilters = shouldReloadMetadata ? try store.inboxFilters() : cachedRules
             let customHideRules = shouldReloadMetadata ? try store.customHideRules() : cachedCustomRules
+            let alertCalendarLinks = try alert.map { try store.calendarLinks(forObservationID: $0.id) } ?? []
             let contactExtras = (
                 allIdentities: allIdentities,
                 inlineMatch: inlineMatch,
@@ -723,7 +729,8 @@ final class WorkflowModel: ObservableObject {
                 snapshot: snapshot,
                 unreadCount: unreadCount,
                 customHideRules: customHideRules,
-                frequentSenders: frequentSenders
+                frequentSenders: frequentSenders,
+                alertCalendarLinks: alertCalendarLinks
             )
             return (entries, allPeople, card, identities, timeline, inboxFilters,
                     matches, notes, alert, assignment, workspaceState, contactExtras)
@@ -735,6 +742,7 @@ final class WorkflowModel: ObservableObject {
                 if shouldReloadMetadata { self.hasLoadedMetadata = true }
                 if self.loadedQuery != query { self.loadedQuery = query }
                 if self.entries != value.0 { self.entries = value.0 }
+                if self.alertCalendarLinks != value.11.alertCalendarLinks { self.alertCalendarLinks = value.11.alertCalendarLinks }
                 if self.provenanceBadgesByID != value.11.badgesByID { self.provenanceBadgesByID = value.11.badgesByID }
                 if self.scopedUnreadCount != value.11.unreadCount { self.scopedUnreadCount = value.11.unreadCount }
                 if self.people != value.1 { self.people = value.1 }
@@ -1173,7 +1181,7 @@ final class WorkflowModel: ObservableObject {
             case .saved: return app ?? "Saved"
             case .today: return "Today"
             case .people: return visiblePeople.first(where: { $0.id == person })?.name
-            case .hidden, .notes, .docs, .agents, .privacy: return nil
+            case .hidden, .calendar, .notes, .docs, .agents, .privacy: return nil
             }
         }()
         let activeReadFilter = mode.hasTriageControls ? readFilter : .all

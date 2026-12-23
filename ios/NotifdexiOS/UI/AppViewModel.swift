@@ -1447,6 +1447,34 @@ final class AppViewModel: ObservableObject {
         completeFollowUps([entry])
     }
 
+    func calendarLinks(forObservationID observationID: Int64) -> [CalendarEventLink] {
+        (try? service.coreStore.calendarLinks(forObservationID: observationID)) ?? []
+    }
+
+    func allCalendarLinks() -> [CalendarEventLink] {
+        (try? service.coreStore.allCalendarLinks()) ?? []
+    }
+
+    func linkedObservations(for eventKey: CalendarEventLinkKey) -> [InboxEntry] {
+        (try? service.coreStore.linkedObservations(for: eventKey)) ?? []
+    }
+
+    func linkCalendarEvent(_ event: CalendarEventRecord, to observationID: Int64, alsoScheduleFollowUp: Bool = false) {
+        performAction(toast: "Linked to \(event.displayTitle).") {
+            let link = CalendarEventLink(observationID: observationID, event: event)
+            try service.coreStore.linkObservationToCalendarEvent(link)
+            if alsoScheduleFollowUp {
+                try service.scheduleFollowUp(observationID, dueAt: event.startDate.timeIntervalSince1970)
+            }
+        }
+    }
+
+    func unlinkCalendarEvent(_ key: CalendarEventLinkKey, from observationID: Int64) {
+        performAction(toast: "Calendar event unlinked.") {
+            try service.coreStore.unlinkObservationFromCalendarEvent(observationID: observationID, key: key)
+        }
+    }
+
     func completeFollowUps(_ entries: [InboxEntry]) {
         guard !entries.isEmpty else { return }
         let restorePoints = entries.compactMap { entry in

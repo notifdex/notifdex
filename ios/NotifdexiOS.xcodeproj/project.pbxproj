@@ -26,6 +26,7 @@
 		A10000140000000000000001 /* NotifdexCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000140000000000000001 /* NotifdexCaptureTests.swift */; };
 		A10000240000000000000001 /* NotifdexPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000260000000000000001 /* NotifdexPrivacyTests.swift */; };
 		A10000150000000000000001 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000180000000000000001 /* TodayView.swift */; };
+		A10000250000000000000001 /* CalendarAgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000270000000000000001 /* CalendarAgendaView.swift */; };
 		A10000160000000000000001 /* PeopleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* PeopleView.swift */; };
 		A10000210000000000000001 /* PeopleMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000230000000000000001 /* PeopleMapView.swift */; };
 		A10000170000000000000001 /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000200000000000000001 /* NotesView.swift */; };
@@ -116,6 +117,7 @@
 		A20000160000000000000001 /* NotifdexiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NotifdexiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000170000000000000001 /* NotifdexiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NotifdexiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000180000000000000001 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
+		A20000270000000000000001 /* CalendarAgendaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarAgendaView.swift; sourceTree = "<group>"; };
 		A20000190000000000000001 /* PeopleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleView.swift; sourceTree = "<group>"; };
 		A20000230000000000000001 /* PeopleMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleMapView.swift; sourceTree = "<group>"; };
 		A20000200000000000000001 /* NotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesView.swift; sourceTree = "<group>"; };
@@ -221,6 +223,7 @@
 				A20000090000000000000001 /* RootTabView.swift */,
 				A20000100000000000000001 /* InboxView.swift */,
 				A20000180000000000000001 /* TodayView.swift */,
+				A20000270000000000000001 /* CalendarAgendaView.swift */,
 				A20000190000000000000001 /* PeopleView.swift */,
 				A20000230000000000000001 /* PeopleMapView.swift */,
 				A20000200000000000000001 /* NotesView.swift */,
@@ -454,6 +457,7 @@
 				A10000090000000000000001 /* RootTabView.swift in Sources */,
 				A10000100000000000000001 /* InboxView.swift in Sources */,
 				A10000150000000000000001 /* TodayView.swift in Sources */,
+				A10000250000000000000001 /* CalendarAgendaView.swift in Sources */,
 				A10000160000000000000001 /* PeopleView.swift in Sources */,
 				A10000210000000000000001 /* PeopleMapView.swift in Sources */,
 				A10000170000000000000001 /* NotesView.swift in Sources */,

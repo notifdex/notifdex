@@ -1047,6 +1047,9 @@ struct HybridNotificationDetailSheet: View {
     @State private var followUpFeedbackTask: Task<Void, Never>?
     @State private var openAppFailureMessage: String?
     @State private var openAppFailureTask: Task<Void, Never>?
+    @State private var showingScheduleEventSheet = false
+    @State private var showingLinkEventSheet = false
+    @StateObject private var detailCalendarModel = IOSCalendarStoreModel()
 
     init(item: HybridInboxItem, viewModel: AppViewModel) {
         self.item = item
@@ -1161,6 +1164,40 @@ struct HybridNotificationDetailSheet: View {
                 }
                 .animation(.snappy(duration: 0.25), value: hasActiveFollowUp)
                 .animation(.spring(response: 0.32, dampingFraction: 0.72), value: followUpJustScheduled)
+
+                Section("Calendar") {
+                    let links = viewModel.calendarLinks(forObservationID: entry.id)
+                    ForEach(links) { link in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(link.eventTitle)
+                                    .font(.subheadline.weight(.medium))
+                                Text("\(link.startDate, style: .date) · \(link.startDate, style: .time) · \(link.calendarTitle)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                viewModel.unlinkCalendarEvent(link.key, from: entry.id)
+                            } label: {
+                                Image(systemName: "xmark.circle")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+
+                    Button {
+                        showingScheduleEventSheet = true
+                    } label: {
+                        Label("Schedule Calendar Event…", systemImage: "calendar.badge.plus")
+                    }
+
+                    Button {
+                        showingLinkEventSheet = true
+                    } label: {
+                        Label("Link to Calendar Event…", systemImage: "link")
+                    }
+                }
 
                 Section("Workflow Actions") {
                     Button {
@@ -1349,6 +1386,23 @@ struct HybridNotificationDetailSheet: View {
             }
             .sheet(isPresented: $showingLinkExisting) {
                 LinkExistingPersonSheet(entry: entry, viewModel: viewModel)
+            }
+            .sheet(isPresented: $showingScheduleEventSheet) {
+                IOSCalendarEventComposerSheet(
+                    calendarModel: detailCalendarModel,
+                    initialDraft: CalendarEventDraft.suggested(from: entry, defaultCalendarID: ""),
+                    linkedAlert: entry
+                ) { created, alsoFollowUp in
+                    viewModel.linkCalendarEvent(created, to: entry.id, alsoScheduleFollowUp: alsoFollowUp)
+                }
+            }
+            .sheet(isPresented: $showingLinkEventSheet) {
+                IOSLinkCalendarEventSheet(
+                    calendarModel: detailCalendarModel,
+                    alert: entry
+                ) { selected in
+                    viewModel.linkCalendarEvent(selected, to: entry.id)
+                }
             }
             .sheet(isPresented: $showingLinkedWorkspaces) {
                 if let personID = entry.personID {

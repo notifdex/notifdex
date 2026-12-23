@@ -112,7 +112,28 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                         VStack(alignment: .leading, spacing: 12) {
                             globalBanners
                             workflowHeader(compact: !showsSidebar)
-                            if model.mode == .notes {
+                            if model.mode == .calendar {
+                                CalendarWorkspaceView(
+                                    appModel: appModel,
+                                    worker: worker,
+                                    ready: ready,
+                                    total: total,
+                                    onOpenAlert: { alertID in
+                                        model.mode = .inbox
+                                        model.app = nil
+                                        model.readFilter = .all
+                                        model.person = nil
+                                        model.search = ""
+                                        model.selectedIDs = [alertID]
+                                        model.inspectorPane.isDismissed = false
+                                    },
+                                    onOpenPerson: { personID in
+                                        model.mode = .people
+                                        model.person = personID
+                                        model.inspectorPane.isDismissed = false
+                                    }
+                                )
+                            } else if model.mode == .notes {
                                 notebook
                             } else if model.mode == .docs {
                                 UserGuideView(onShowSetupChecklist: {
@@ -246,6 +267,36 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             Button("Remove template", role: .destructive) { model.removeTemplate(removal) }
         } message: { removal in
             Text("Removing \(removal.definition.name) clears this person's stage and milestones.")
+        }
+        .sheet(item: $model.calendarComposerAlert) { alert in
+            CalendarEventComposerSheet(
+                initialDraft: CalendarEventDraft.suggested(from: alert, defaultCalendarID: ""),
+                linkedAlert: alert,
+                onCancel: { model.calendarComposerAlert = nil },
+                onSaved: { created, alsoFollowUp in
+                    model.calendarComposerAlert = nil
+                    model.edit { store in
+                        let link = CalendarEventLink(observationID: alert.id, event: created)
+                        try store.linkObservationToCalendarEvent(link)
+                        if alsoFollowUp {
+                            try store.schedule(alert.id, dueAt: created.startDate.timeIntervalSince1970)
+                        }
+                    }
+                }
+            )
+        }
+        .sheet(item: $model.calendarLinkAlert) { alert in
+            LinkCalendarEventSheet(
+                alert: alert,
+                onCancel: { model.calendarLinkAlert = nil },
+                onSelect: { event in
+                    model.calendarLinkAlert = nil
+                    model.edit { store in
+                        let link = CalendarEventLink(observationID: alert.id, event: event)
+                        try store.linkObservationToCalendarEvent(link)
+                    }
+                }
+            )
         }
         .alert("Delete person?", isPresented: Binding(
             get: { model.personToDelete != nil },

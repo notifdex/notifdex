@@ -672,6 +672,8 @@ public struct SyncedPersonRecord: Codable, Equatable, Sendable {
     public let relationshipCategory: String
     public let excludedFromNetwork: Bool
     public let relationshipUpdatedAt: Double
+    public let source: String
+    public let sourceOrigin: String
 
     public init(
         id: String,
@@ -681,7 +683,9 @@ public struct SyncedPersonRecord: Codable, Equatable, Sendable {
         manualRing: String? = nil,
         relationshipCategory: String = "",
         excludedFromNetwork: Bool = false,
-        relationshipUpdatedAt: Double = 0
+        relationshipUpdatedAt: Double = 0,
+        source: String = PersonSource.manual.rawValue,
+        sourceOrigin: String = ""
     ) {
         self.id = id
         self.displayName = displayName
@@ -691,6 +695,8 @@ public struct SyncedPersonRecord: Codable, Equatable, Sendable {
         self.relationshipCategory = relationshipCategory
         self.excludedFromNetwork = excludedFromNetwork
         self.relationshipUpdatedAt = relationshipUpdatedAt
+        self.source = source
+        self.sourceOrigin = sourceOrigin
     }
 
     public init(from decoder: Decoder) throws {
@@ -703,6 +709,8 @@ public struct SyncedPersonRecord: Codable, Equatable, Sendable {
         relationshipCategory = try c.decodeIfPresent(String.self, forKey: .relationshipCategory) ?? ""
         excludedFromNetwork = try c.decodeIfPresent(Bool.self, forKey: .excludedFromNetwork) ?? false
         relationshipUpdatedAt = try c.decodeIfPresent(Double.self, forKey: .relationshipUpdatedAt) ?? 0
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? PersonSource.manual.rawValue
+        sourceOrigin = try c.decodeIfPresent(String.self, forKey: .sourceOrigin) ?? ""
     }
 }
 

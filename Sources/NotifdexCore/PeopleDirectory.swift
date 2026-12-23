@@ -1,5 +1,22 @@
 import Foundation
 
+/// Filter mode for the People contact-book directory.
+public enum PeopleDirectoryFilter: String, CaseIterable, Identifiable, Codable, Sendable {
+    case all
+    case active
+    case appleContacts
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: "All"
+        case .active: "Active"
+        case .appleContacts: "Apple Contacts"
+        }
+    }
+}
+
 /// Ordering mode for the People contact-book directory.
 public enum PeopleDirectoryOrder: String, CaseIterable, Identifiable, Codable, Sendable {
     case alphabetical
@@ -135,13 +152,30 @@ public enum PeopleDirectory {
         identitiesByPersonID: [String: [PersonIdentity]],
         workspacesByID: [String: WorkspaceRecord],
         query: String,
-        order: PeopleDirectoryOrder
+        order: PeopleDirectoryOrder,
+        filter: PeopleDirectoryFilter = .all
     ) -> [PeopleDirectorySection] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let entries: [PeopleDirectoryEntry] = people.compactMap { person in
             let node = nodesByPersonID[person.id]
             let identities = identitiesByPersonID[person.id] ?? []
+            let interactionCount = node?.interactionCount ?? 0
+            let lastInteractionAt = node?.lastInteractionAt
+            let isPinned = node?.pinned ?? false
+
+            switch filter {
+            case .all:
+                break
+            case .active:
+                guard isPinned || interactionCount > 0 || lastInteractionAt != nil else {
+                    return nil
+                }
+            case .appleContacts:
+                guard person.isAppleContact else {
+                    return nil
+                }
+            }
             let workspaceNames: [String] = (node?.workspaceIDs ?? [])
                 .compactMap { workspacesByID[$0]?.name }
                 .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }

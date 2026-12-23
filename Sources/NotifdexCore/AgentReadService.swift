@@ -17,6 +17,8 @@ public struct AgentReadPolicy: Codable, Equatable, Sendable {
     public var blockedWords: [String]
     /// Per-app field visibility and optional redaction/blocked-word overrides keyed by canonical app name.
     public var appOverrides: [String: AgentAppPolicyOverride]
+    /// When `false` (default), Apple Contacts imported without linked notifications are excluded from MCP `search_people`.
+    public var includeSyncedContacts: Bool
 
     public init(
         schemaVersion: Int = AgentReadPolicy.currentSchemaVersion,
@@ -27,7 +29,8 @@ public struct AgentReadPolicy: Codable, Equatable, Sendable {
         maxLookbackHours: Int? = nil,
         protections: AgentProtectionFlags = AgentProtectionFlags(),
         blockedWords: [String] = [],
-        appOverrides: [String: AgentAppPolicyOverride] = [:]
+        appOverrides: [String: AgentAppPolicyOverride] = [:],
+        includeSyncedContacts: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.enabled = enabled
@@ -49,6 +52,7 @@ public struct AgentReadPolicy: Codable, Equatable, Sendable {
             }
         }
         self.appOverrides = normalizedOverrides
+        self.includeSyncedContacts = includeSyncedContacts
     }
 
     /// Secure default-deny v2 policy for fresh installations:
@@ -77,6 +81,7 @@ public struct AgentReadPolicy: Codable, Equatable, Sendable {
         case protections
         case blockedWords
         case appOverrides
+        case includeSyncedContacts
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,6 +108,7 @@ public struct AgentReadPolicy: Codable, Equatable, Sendable {
             if !key.isEmpty { normalized[key] = ov }
         }
         self.appOverrides = normalized
+        self.includeSyncedContacts = try c.decodeIfPresent(Bool.self, forKey: .includeSyncedContacts) ?? false
     }
 
     public var canonicalAllowedApps: Set<String>? {

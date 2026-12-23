@@ -78,6 +78,7 @@ cat > "$notifdex_app_dir/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSContactsUsageDescription</key><string>Notifdex optionally syncs contacts you choose into People to match notifications and keep contact details up to date locally.</string>
 </dict></plist>
 PLIST
 
@@ -160,7 +161,17 @@ PY
         codesign_extra_args+=(--entitlements "$effective_entitlements")
         echo "Signing $notifdex_app_dir with CloudKit provisioning profile + entitlements"
     else
-        echo "Signing $notifdex_app_dir with Developer ID identity (hardened runtime + timestamp)"
+        effective_entitlements="$(mktemp -t notifdex-hardened-entitlements).plist"
+        trap 'rm -f "${effective_entitlements:-}"' EXIT
+        cat > "$effective_entitlements" <<'ENT'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>com.apple.security.personal-information.addressbook</key><true/>
+</dict></plist>
+ENT
+        codesign_extra_args+=(--entitlements "$effective_entitlements")
+        echo "Signing $notifdex_app_dir with Developer ID identity (hardened runtime + contacts entitlement + timestamp)"
     fi
     # Sign bundled CLI / MCP helpers inside-out before signing the outer .app bundle.
     for helper in "$notifdex_app_dir/Contents/Helpers/notifdex" "$notifdex_app_dir/Contents/Helpers/notifdex-mcp"; do

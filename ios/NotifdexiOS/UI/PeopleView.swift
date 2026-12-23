@@ -6,6 +6,7 @@ struct PeopleView: View {
     @ObservedObject var viewModel: AppViewModel
     @State private var navigationPath = NavigationPath()
     @State private var showingNewPersonSheet = false
+    @State private var showingAppleContactsSyncSheet = false
     @State private var showingNewWorkspaceAlert = false
     @State private var newWorkspaceName = ""
     @State private var personPendingRename: PersonRecord?
@@ -61,6 +62,11 @@ struct PeopleView: View {
 
                     Menu {
                         Button {
+                            showingAppleContactsSyncSheet = true
+                        } label: {
+                            Label("Sync Apple Contacts…", systemImage: "person.crop.circle.badge.checkmark")
+                        }
+                        Button {
                             showingNewPersonSheet = true
                         } label: {
                             Label("New Person…", systemImage: "person.badge.plus")
@@ -85,6 +91,9 @@ struct PeopleView: View {
                         isPeopleMode: true
                     )
                 )
+            }
+            .sheet(isPresented: $showingAppleContactsSyncSheet) {
+                IOSAppleContactsSyncSheet(viewModel: viewModel)
             }
             .alert("New Workspace", isPresented: $showingNewWorkspaceAlert) {
                 TextField("Workspace Name (e.g. Work, Friends)", text: $newWorkspaceName)
@@ -254,12 +263,19 @@ struct PeopleView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
             Button {
+                showingAppleContactsSyncSheet = true
+            } label: {
+                Label("Sync Apple Contacts", systemImage: "person.crop.circle.badge.checkmark")
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 4)
+
+            Button {
                 showingNewPersonSheet = true
             } label: {
                 Label("New Person", systemImage: "person.badge.plus")
             }
-            .buttonStyle(.borderedProminent)
-            .padding(.top, 4)
+            .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
@@ -503,6 +519,8 @@ struct PersonProfileView: View {
     @State private var inspectedAlert: HybridInboxItem?
     @State private var confirmingDeletePerson = false
     @State private var showingRelationshipSettings = false
+    @State private var showingMergeSheet = false
+    @State private var dismissedMergeSuggestion = false
 
     @State private var workspaces: [WorkspaceRecord] = []
     @State private var identities: [PersonIdentity] = []
@@ -535,6 +553,44 @@ struct PersonProfileView: View {
             relationshipSection
 
             Section {
+                if livePerson.isAppleContact || !livePerson.sourceOrigin.isEmpty {
+                    let originSuffix = livePerson.sourceOrigin.isEmpty ? "" : " · \(livePerson.sourceOrigin)"
+                    Label("Synced from Apple Contacts\(originSuffix)", systemImage: "person.crop.circle.badge.checkmark")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Button("Unlink from Apple Contacts") {
+                        viewModel.unlinkAppleContact(for: livePerson.id)
+                    }
+                }
+
+                if !dismissedMergeSuggestion,
+                   let candidate = AppleContactsSyncPlanner.suggestedMergeCandidate(
+                       for: livePerson,
+                       allPeople: viewModel.people,
+                       identitiesByPerson: viewModel.identitiesByPerson
+                   ) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Matches “\(candidate.name)” from Apple Contacts")
+                                .font(.subheadline.weight(.medium))
+                            Text("Combine notes, alerts, and handles into one profile.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Merge") {
+                            viewModel.mergePerson(sourceID: candidate.id, intoTargetID: livePerson.id)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+                Button {
+                    showingMergeSheet = true
+                } label: {
+                    Label("Merge with another person…", systemImage: "arrow.triangle.merge")
+                }
+
                 Button(role: .destructive) {
                     confirmingDeletePerson = true
                 } label: {
@@ -593,6 +649,11 @@ struct PersonProfileView: View {
                 personName: livePerson.name,
                 viewModel: viewModel
             )
+        }
+        .sheet(isPresented: $showingMergeSheet) {
+            IOSMergePersonSheet(sourcePerson: livePerson, viewModel: viewModel) { _ in
+                dismiss()
+            }
         }
         .sheet(isPresented: $showingAddHandleSheet) {
             AddPersonHandleSheet(

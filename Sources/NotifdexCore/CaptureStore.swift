@@ -86,6 +86,7 @@ public final class CaptureStore {
     public let isReadOnly: Bool
     internal var hasMatchModeColumn: Bool = false
     internal var hasCustomHideRulesTable: Bool = false
+    internal var hasPeopleSourceColumns: Bool = false
     private let customHideRuleCache = CustomHideRuleCache()
     private var lastCustomRulesDataVersion: Int = -1
 
@@ -113,7 +114,7 @@ public final class CaptureStore {
             try execute("PRAGMA query_only = ON")
             try execute("PRAGMA foreign_keys = ON")
             let version = try scalar("PRAGMA user_version")
-            guard (12...16).contains(version) else {
+            guard (12...17).contains(version) else {
                 throw StoreError(
                     description: "Unsupported or uninitialized read-only database version \(version)",
                     operation: "open_readonly_database"
@@ -121,6 +122,7 @@ public final class CaptureStore {
             }
             self.hasMatchModeColumn = try tableHasColumn("person_match_rules", column: "match_mode")
             self.hasCustomHideRulesTable = try tableExists("custom_hide_rules")
+            self.hasPeopleSourceColumns = try tableHasColumn("people", column: "source")
             registerCustomHideRuleFunction()
             try reloadCustomHideRulesCache()
         } catch {
@@ -167,14 +169,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...16).contains(version) else {
+            guard (0...17).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 16 {
+            if version < 17 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...16).contains(current) else {
+                    guard (0...17).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -224,13 +226,17 @@ public final class CaptureStore {
                     }
                     if current < 16 {
                         try migrateToV16InTransaction()
-                        try execute("PRAGMA user_version = 16")
+                    }
+                    if current < 17 {
+                        try migrateToV17InTransaction()
+                        try execute("PRAGMA user_version = 17")
                     }
                 }
             }
             try ensureWatchPlatformAllowedInSyncDevices()
             self.hasMatchModeColumn = true
             self.hasCustomHideRulesTable = true
+            self.hasPeopleSourceColumns = true
             registerCustomHideRuleFunction()
             try reloadCustomHideRulesCache()
         } catch {
@@ -380,6 +386,35 @@ public final class CaptureStore {
                 enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
                 updated_at REAL NOT NULL DEFAULT 0
             );
+            """)
+    }
+
+    private func migrateToV17InTransaction() throws {
+        if !(try tableHasColumn("people", column: "source")) {
+            try execute("""
+                ALTER TABLE people ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'
+                    CHECK (source IN ('manual', 'apple_contacts'));
+                """)
+        }
+        if !(try tableHasColumn("people", column: "source_origin")) {
+            try execute("ALTER TABLE people ADD COLUMN source_origin TEXT NOT NULL DEFAULT '';")
+        }
+        if !(try tableHasColumn("identities", column: "source")) {
+            try execute("""
+                ALTER TABLE identities ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'
+                    CHECK (source IN ('manual', 'apple_contacts'));
+                """)
+        }
+        // Device-local Apple Contacts mapping & cached thumbnail avatar. Never synced to CloudKit.
+        try execute("""
+            CREATE TABLE IF NOT EXISTS apple_contact_links (
+                device_contact_id TEXT PRIMARY KEY NOT NULL CHECK (length(device_contact_id) > 0),
+                person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                content_hash TEXT NOT NULL DEFAULT '',
+                last_synced_at REAL NOT NULL DEFAULT 0,
+                avatar_data BLOB
+            );
+            CREATE INDEX IF NOT EXISTS apple_contact_links_by_person ON apple_contact_links(person_id);
             """)
     }
 
@@ -1650,8 +1685,24 @@ public extension CaptureStore {
         let membership = workspace == nil ? "" : """
             WHERE EXISTS (SELECT 1 FROM person_workspaces pw WHERE pw.person_id = people.id AND pw.workspace_id = ?)
             """
+        if hasPeopleSourceColumns {
+            return try readRows("""
+                SELECT id, display_name, source, source_origin
+                FROM people \(membership)
+                ORDER BY display_name COLLATE NOCASE, id
+                """, strings: workspace.map { [$0] } ?? []) { row in
+                    PersonRecord(
+                        id: columnString(row, 0),
+                        name: columnString(row, 1),
+                        source: PersonSource(rawValue: columnString(row, 2)) ?? .manual,
+                        sourceOrigin: columnString(row, 3)
+                    )
+                }
+        }
         return try readRows("""
-            SELECT id, display_name FROM people \(membership) ORDER BY display_name COLLATE NOCASE, id
+            SELECT id, display_name
+            FROM people \(membership)
+            ORDER BY display_name COLLATE NOCASE, id
             """, strings: workspace.map { [$0] } ?? []) { row in
                 PersonRecord(id: columnString(row, 0), name: columnString(row, 1))
             }
@@ -1846,6 +1897,7 @@ public extension CaptureStore {
             try execute("DELETE FROM person_workspaces WHERE person_id = ?", strings: [person])
             try execute("DELETE FROM person_notes WHERE person_id = ?", strings: [person])
             try execute("DELETE FROM person_templates WHERE person_id = ?", strings: [person])
+            try execute("DELETE FROM apple_contact_links WHERE person_id = ?", strings: [person])
             try execute("DELETE FROM people WHERE id = ?", strings: [person])
             guard sqlite3_changes(database) == 1 else {
                 throw StoreError(description: "That person no longer exists.")

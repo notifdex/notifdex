@@ -28,6 +28,8 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSContactsUsageDescription</key>
+	<string>Notifdex optionally syncs contacts you choose into People to match notifications and keep contact details up to date locally.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

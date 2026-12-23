@@ -744,23 +744,14 @@ struct CalendarWorkspaceView: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    EventKitCalendarProvider.openInternetAccountsSettings()
-                } label: {
-                    Label("Add Google / Outlook Account…", systemImage: "person.crop.circle.badge.plus")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(themeTokens.accent)
-                }
-                .buttonStyle(.plain)
-                .help("Open macOS Internet Accounts to add Google Calendar, Outlook, or CalDAV accounts")
-
+            HStack {
                 Button("Disconnect Apple Calendar") {
                     model.disconnectAppleCalendar()
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                Spacer()
             }
         }
         .padding(14)

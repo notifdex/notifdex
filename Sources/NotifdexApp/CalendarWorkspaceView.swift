@@ -25,6 +25,8 @@ final class CalendarWorkspaceModel: ObservableObject {
     @Published var searchText = "" {
         didSet { rebuildSnapshot() }
     }
+    @Published var displayedMonth: Date
+    @Published var selectedDate: Date
     @Published var selectedEventID: String? {
         didSet { loadLinkedAlertsForSelectedEvent() }
     }
@@ -53,6 +55,9 @@ final class CalendarWorkspaceModel: ObservableObject {
         self.defaults = defaults
         self.onLocalChange = onLocalChange
         let loadedPrefs = CalendarAgendaPreferences.load(from: defaults)
+        let todayStart = Calendar.current.startOfDay(for: Date())
+        self.displayedMonth = todayStart
+        self.selectedDate = todayStart
         self.preferences = loadedPrefs
         self.permissionStatus = provider.authorizationStatus()
         self.snapshot = CalendarAgendaBuilder.build(
@@ -114,11 +119,57 @@ final class CalendarWorkspaceModel: ObservableObject {
         )
     }
 
-    var dayStripDates: [Date] {
+    var isSelectedToday: Bool {
+        Calendar.current.isDateInToday(selectedDate)
+    }
+
+    var monthGridDays: [CalendarMonthGridDay] {
+        CalendarAgendaBuilder.monthGridDays(for: displayedMonth)
+    }
+
+    var weekdaySymbols: [String] {
         let cal = Calendar.current
-        let start = cal.startOfDay(for: Date())
-        let count = max(1, preferences.timeRange.dayCount)
-        return (0..<count).compactMap { cal.date(byAdding: .day, value: $0, to: start) }
+        let symbols = cal.veryShortWeekdaySymbols
+        let first = max(0, cal.firstWeekday - 1)
+        return Array(symbols[first...]) + Array(symbols[..<first])
+    }
+
+    /// Days in the visible month grid that have at least one visible calendar event.
+    var eventDayStarts: Set<Date> {
+        guard isConnected else { return [] }
+        let cal = Calendar.current
+        var days: Set<Date> = []
+        for event in rawEvents {
+            if preferences.excludedCalendarIDs.contains(event.calendarID) { continue }
+            if !preferences.showDeclinedEvents && event.participationStatus == .declined { continue }
+            days.insert(cal.startOfDay(for: event.startDate))
+        }
+        return days
+    }
+
+    /// Days in the visible month grid that have at least one open follow-up.
+    var followUpDayStarts: Set<Date> {
+        guard preferences.showFollowUps else { return [] }
+        let cal = Calendar.current
+        var days: Set<Date> = []
+        for entry in followUps where !entry.done {
+            guard let dueAt = entry.dueAt else { continue }
+            days.insert(cal.startOfDay(for: Date(timeIntervalSince1970: dueAt)))
+        }
+        return days
+    }
+
+    var selectedDayHasItems: Bool {
+        let cal = Calendar.current
+        return snapshot.daySections.contains { cal.isDate($0.dayStart, inSameDayAs: selectedDate) }
+    }
+
+    var defaultNewEventStartDate: Date {
+        let cal = Calendar.current
+        if cal.isDateInToday(selectedDate) {
+            return CalendarEventDraft.nextRoundedHour(from: Date(), calendar: cal)
+        }
+        return cal.date(bySettingHour: 9, minute: 0, second: 0, of: selectedDate) ?? selectedDate
     }
 
     var activeRangeSummary: String {
@@ -143,8 +194,28 @@ final class CalendarWorkspaceModel: ObservableObject {
         return parts.joined(separator: " · ")
     }
 
-    var activeDayStarts: Set<Date> {
-        CalendarAgendaBuilder.daysWithActivity(snapshot: snapshot)
+    func selectDate(_ day: Date, ready: Bool) {
+        let cal = Calendar.current
+        let normalized = cal.startOfDay(for: day)
+        selectedDate = normalized
+        if !cal.isDate(normalized, equalTo: displayedMonth, toGranularity: .month) {
+            displayedMonth = normalized
+        }
+        refresh(ready: ready)
+    }
+
+    func shiftMonth(by months: Int, ready: Bool) {
+        let cal = Calendar.current
+        guard let next = cal.date(byAdding: .month, value: months, to: displayedMonth) else { return }
+        displayedMonth = next
+        refresh(ready: ready)
+    }
+
+    func jumpToToday(ready: Bool) {
+        let today = Calendar.current.startOfDay(for: Date())
+        displayedMonth = today
+        selectedDate = today
+        refresh(ready: ready)
     }
 
     func activate(ready: Bool) {
@@ -177,10 +248,16 @@ final class CalendarWorkspaceModel: ObservableObject {
         }
 
         isLoading = true
-        let window = CalendarAgendaBuilder.window(for: preferences.timeRange)
+        let cal = Calendar.current
+        let agendaWindow = CalendarAgendaBuilder.window(for: preferences.timeRange, referenceDate: selectedDate, calendar: cal)
+        let gridDays = CalendarAgendaBuilder.monthGridDays(for: displayedMonth, calendar: cal)
+        let gridStart = gridDays.first?.date ?? agendaWindow.start
+        let gridEnd = gridDays.last.flatMap { cal.date(byAdding: .day, value: 1, to: $0.date) } ?? agendaWindow.end
+        let fetchStart = min(agendaWindow.start, gridStart)
+        let fetchEnd = max(agendaWindow.end, gridEnd)
         let provider = self.provider
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = provider.fetchCalendarsAndEvents(from: window.start, to: window.end)
+            let result = provider.fetchCalendarsAndEvents(from: fetchStart, to: fetchEnd)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.refreshGeneration == gen else { return }
                 self.isLoading = false
@@ -360,7 +437,9 @@ final class CalendarWorkspaceModel: ObservableObject {
         snapshot = CalendarAgendaBuilder.build(
             events: activeEvents,
             followUps: activeFollowUps,
-            preferences: preferences
+            preferences: preferences,
+            referenceDate: Date(),
+            anchorDate: selectedDate
         )
         if selectedEventID != nil, selectedEvent == nil {
             self.selectedEventID = nil
@@ -406,47 +485,71 @@ struct CalendarWorkspaceView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            ScrollViewReader { proxy in
-                VStack(alignment: .leading, spacing: 12) {
-                    headerBar
+            let isWide = geometry.size.width >= 760
+            VStack(alignment: .leading, spacing: 12) {
+                headerBar
 
-                    if !model.isConnected {
-                        connectionCard
+                if !model.isConnected {
+                    connectionCard
+                }
+
+                if let error = model.errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                        Text(error)
+                            .font(.callout)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Button("Dismiss") { model.errorMessage = nil }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .notifdexSurface(.card)
+                }
 
-                    if let error = model.errorMessage {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(error)
-                                .font(.callout)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Button("Dismiss") { model.errorMessage = nil }
-                                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                if isWide {
+                    HStack(alignment: .top, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            miniMonthCalendarCard
+                            if let nextUp = model.snapshot.nextUp {
+                                compactNextUpCard(nextUp)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .notifdexSurface(.card)
-                    }
+                        .frame(width: 256)
 
-                    if model.preferences.timeRange != .today {
-                        dayStripBar(scrollProxy: proxy)
-                    }
-
-                    if let nextUp = model.snapshot.nextUp {
-                        nextUpCard(nextUp)
-                    }
-
-                    if geometry.size.width >= 740, let selected = model.selectedEvent {
-                        HStack(alignment: .top, spacing: 14) {
+                        if let selected = model.selectedEvent, geometry.size.width >= 1040 {
                             agendaScrollList
-                                .frame(minWidth: 320, maxWidth: .infinity)
+                                .frame(minWidth: 300, maxWidth: .infinity)
                             eventDetailPane(selected)
-                                .frame(width: min(370, max(290, geometry.size.width * 0.37)))
+                                .frame(width: min(350, max(280, geometry.size.width * 0.30)))
+                        } else if let selected = model.selectedEvent {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Button {
+                                    model.selectedEventID = nil
+                                } label: {
+                                    Label("Back to agenda", systemImage: "chevron.left")
+                                        .font(.callout)
+                                }
+                                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                                eventDetailPane(selected)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            agendaScrollList
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                    } else if let selected = model.selectedEvent {
-                        VStack(alignment: .leading, spacing: 10) {
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        miniMonthCalendarCard
+                        if let nextUp = model.snapshot.nextUp {
+                            nextUpCard(nextUp)
+                        }
+                        if let selected = model.selectedEvent {
                             Button {
                                 model.selectedEventID = nil
                             } label: {
@@ -455,19 +558,21 @@ struct CalendarWorkspaceView: View {
                             }
                             .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                             eventDetailPane(selected)
+                        } else {
+                            agendaScrollList
                         }
-                    } else {
-                        agendaScrollList
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .sheet(isPresented: $model.showingNewEventSheet) {
             CalendarEventComposerSheet(
                 provider: model.provider,
                 calendars: model.writableCalendars,
                 initialDraft: CalendarEventDraft(
+                    startDate: model.defaultNewEventStartDate,
                     calendarID: model.provider.defaultWritableCalendarID() ?? model.writableCalendars.first?.id ?? ""
                 ),
                 linkedAlert: nil,
@@ -616,58 +721,189 @@ struct CalendarWorkspaceView: View {
         }
     }
 
-    private func dayStripBar(scrollProxy: ScrollViewProxy) -> some View {
-        let activeDays = model.activeDayStarts
+    private var miniMonthCalendarCard: some View {
         let cal = Calendar.current
         let todayStart = cal.startOfDay(for: Date())
-        return ScrollView(.horizontal, showsIndicators: true) {
+        let eventDays = model.eventDayStarts
+        let followUpDays = model.followUpDayStarts
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 7)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                ForEach(Array(model.dayStripDates.enumerated()), id: \.element.timeIntervalSince1970) { index, day in
-                    let isToday = cal.isDate(day, inSameDayAs: todayStart)
-                    let hasActivity = activeDays.contains(day)
-                    let isNewMonth = index > 0 && cal.component(.day, from: day) == 1
-                    if isNewMonth {
-                        Text(day, format: .dateTime.month(.abbreviated))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(themeTokens.selectionFill.opacity(0.6)))
-                    }
+                Text(model.displayedMonth, format: .dateTime.month(.wide).year())
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    model.shiftMonth(by: -1, ready: ready)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Previous month")
+
+                Button("Today") {
+                    model.jumpToToday(ready: ready)
+                }
+                .buttonStyle(.plain)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(model.isSelectedToday ? Color.secondary : themeTokens.accent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(themeTokens.selectionFill.opacity(0.6)))
+                .help("Jump to today")
+
+                Button {
+                    model.shiftMonth(by: 1, ready: ready)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Next month")
+            }
+
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+
+                ForEach(model.monthGridDays) { cell in
+                    let isSelected = cal.isDate(cell.date, inSameDayAs: model.selectedDate)
+                    let isToday = cal.isDate(cell.date, inSameDayAs: todayStart)
+                    let hasEvent = eventDays.contains(cell.date)
+                    let hasFollowUp = followUpDays.contains(cell.date)
+
                     Button {
-                        if hasActivity {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                scrollProxy.scrollTo(day.timeIntervalSince1970, anchor: .top)
-                            }
-                        }
+                        model.selectDate(cell.date, ready: ready)
                     } label: {
                         VStack(spacing: 2) {
-                            Text(day, format: .dateTime.weekday(.abbreviated))
-                                .font(.caption2)
-                                .foregroundStyle(isToday ? themeTokens.accent : .secondary)
-                            Text(day, format: .dateTime.day())
-                                .font(.callout.weight(isToday ? .bold : .medium).monospacedDigit())
-                                .foregroundStyle(isToday ? themeTokens.accent : (hasActivity ? .primary : .secondary))
-                            Circle()
-                                .fill(hasActivity ? themeTokens.accent : Color.clear)
-                                .frame(width: 4, height: 4)
+                            Text(cell.date, format: .dateTime.day())
+                                .font(.system(size: 12, weight: (isSelected || isToday) ? .semibold : .regular).monospacedDigit())
+                                .foregroundStyle(
+                                    isSelected
+                                        ? Color.white
+                                        : (isToday
+                                            ? themeTokens.accent
+                                            : (cell.isInDisplayedMonth ? Color.primary : Color.secondary.opacity(0.45)))
+                                )
+                            HStack(spacing: 2.5) {
+                                if hasEvent {
+                                    Circle()
+                                        .fill(isSelected ? Color.white.opacity(0.9) : themeTokens.accent)
+                                        .frame(width: 3.5, height: 3.5)
+                                }
+                                if hasFollowUp {
+                                    Circle()
+                                        .fill(isSelected ? Color.white.opacity(0.75) : Color.orange)
+                                        .frame(width: 3.5, height: 3.5)
+                                }
+                                if !hasEvent && !hasFollowUp {
+                                    Color.clear.frame(width: 3.5, height: 3.5)
+                                }
+                            }
                         }
-                        .frame(width: 42, height: 46)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isToday ? themeTokens.selectionFill : Color.clear)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? themeTokens.accent : (isToday ? themeTokens.selectionFill : Color.clear))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(isToday ? themeTokens.accent.opacity(0.45) : themeTokens.hairline, lineWidth: isToday ? 1 : 0.5)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isToday && !isSelected ? themeTokens.accent.opacity(0.55) : Color.clear, lineWidth: 1)
                         )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!hasActivity)
                 }
             }
-            .padding(.vertical, 2)
+        }
+        .padding(12)
+        .notifdexSurface(.card)
+    }
+
+    @ViewBuilder
+    private func compactNextUpCard(_ nextUp: CalendarAgendaNextUp) -> some View {
+        if let event = nextUp.event {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(hex: event.colorHex))
+                        .frame(width: 7, height: 7)
+                    Text(nextUp.state == .inProgress ? "IN PROGRESS" : "UP NEXT")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(nextUp.state == .inProgress ? Color.red : themeTokens.accent)
+                    Spacer()
+                    Text(event.startDate, style: .time)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                Text(event.displayTitle)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(2)
+
+                Text("\(event.startDate, style: .time) – \(event.endDate, style: .time) · \(event.calendarTitle)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                HStack(spacing: 8) {
+                    if let meetingURL = event.meetingURL {
+                        Button {
+                            NSWorkspace.shared.open(meetingURL)
+                        } label: {
+                            Label("Join", systemImage: "video.fill")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    }
+                    Button("Details") {
+                        model.selectedEventID = event.id
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    Spacer()
+                }
+            }
+            .padding(12)
+            .notifdexSurface(.card)
+        } else if let followUp = nextUp.followUp {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bell.badge.fill")
+                        .font(.caption)
+                        .foregroundStyle(themeTokens.accent)
+                    Text("NEXT FOLLOW-UP")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(themeTokens.accent)
+                    Spacer()
+                }
+                Text(followUp.title.isEmpty ? followUp.body : followUp.title)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(2)
+                HStack {
+                    if let dueAt = followUp.dueAt {
+                        Text("\(Date(timeIntervalSince1970: dueAt), style: .time) · \(followUp.app)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Open") {
+                        onOpenAlert(followUp.id)
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                }
+            }
+            .padding(12)
+            .notifdexSurface(.card)
         }
     }
 
@@ -907,7 +1143,28 @@ struct CalendarWorkspaceView: View {
     private var agendaScrollList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                if !model.snapshot.overdueFollowUps.isEmpty {
+                if !model.isSelectedToday {
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar")
+                            .font(.caption)
+                            .foregroundStyle(themeTokens.accent)
+                        Text("Starting \(model.selectedDate, format: .dateTime.weekday(.wide).month(.abbreviated).day())")
+                            .font(.callout.weight(.medium))
+                        Spacer()
+                        Button("Back to Today") {
+                            model.jumpToToday(ready: ready)
+                        }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(themeTokens.selectionFill.opacity(0.55))
+                    )
+                }
+
+                if model.isSelectedToday && !model.snapshot.overdueFollowUps.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.circle.fill")
@@ -926,8 +1183,40 @@ struct CalendarWorkspaceView: View {
                     }
                 }
 
-                if model.snapshot.daySections.isEmpty && model.snapshot.overdueFollowUps.isEmpty {
-                    emptyAgendaView
+                if !model.selectedDayHasItems && model.searchText.isEmpty {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.isSelectedToday
+                                 ? "Nothing scheduled today"
+                                 : "Open day · \(model.selectedDate.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))")
+                                .font(.callout.weight(.medium))
+                            Text("No calendar events or follow-ups on this date.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if model.isConnected && !model.writableCalendars.isEmpty {
+                            Button {
+                                model.showingNewEventSheet = true
+                            } label: {
+                                Label("New Event", systemImage: "plus")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(themeTokens.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    )
+                }
+
+                if model.snapshot.daySections.isEmpty && (!model.isSelectedToday || model.snapshot.overdueFollowUps.isEmpty) {
+                    if !model.searchText.isEmpty || !model.isConnected {
+                        emptyAgendaView
+                    }
                 } else {
                     ForEach(model.snapshot.daySections) { section in
                         VStack(alignment: .leading, spacing: 6) {

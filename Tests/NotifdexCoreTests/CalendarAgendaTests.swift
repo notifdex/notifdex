@@ -422,4 +422,31 @@ final class CalendarAgendaTests: XCTestCase {
         let matched = CalendarAgendaBuilder.matchedPeople(for: relevant, people: people, identitiesByPerson: identities)
         XCTAssertEqual(matched.map(\.id), ["p1"])
     }
+
+    func testMonthGridCoversFullWeeksAndAnchoredAgendaStartsAtSelectedDay() {
+        // Dec 2026 starts on Tuesday (weekday 3) and has 31 days -> 2 leading days + 31 + 2 trailing = 35 cells (5 rows)
+        let dec2026 = date(2026, 12, 23, 10, 0)
+        let grid = CalendarAgendaBuilder.monthGridDays(for: dec2026, calendar: utcCalendar)
+        XCTAssertEqual(grid.count % 7, 0)
+        XCTAssertEqual(grid.filter(\.isInDisplayedMonth).count, 31)
+        XCTAssertEqual(grid.count, 35)
+
+        // Anchoring on Dec 28 shows events from Dec 28 onward, not Dec 23
+        let events = [
+            makeEvent(id: "ev-23", title: "Today Call", start: date(2026, 12, 23, 14, 0), end: date(2026, 12, 23, 15, 0)),
+            makeEvent(id: "ev-28", title: "Future Sync", start: date(2026, 12, 28, 10, 0), end: date(2026, 12, 28, 11, 0))
+        ]
+        let prefs = CalendarAgendaPreferences(enabled: true, timeRange: .next7Days)
+        let anchored = CalendarAgendaBuilder.build(
+            events: events,
+            followUps: [],
+            preferences: prefs,
+            referenceDate: dec2026,
+            anchorDate: date(2026, 12, 28, 0, 0),
+            calendar: utcCalendar
+        )
+        XCTAssertEqual(anchored.daySections.count, 1)
+        XCTAssertEqual(anchored.daySections[0].items.map(\.stableID), ["event:ev-28"])
+        XCTAssertFalse(anchored.daySections[0].isToday)
+    }
 }

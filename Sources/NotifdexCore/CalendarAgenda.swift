@@ -575,6 +575,18 @@ public enum CalendarMeetingLinkExtractor {
     }
 }
 
+public struct CalendarMonthGridDay: Identifiable, Equatable, Sendable {
+    public let date: Date
+    public let isInDisplayedMonth: Bool
+
+    public var id: Double { date.timeIntervalSince1970 }
+
+    public init(date: Date, isInDisplayedMonth: Bool) {
+        self.date = date
+        self.isInDisplayedMonth = isInDisplayedMonth
+    }
+}
+
 public enum CalendarAgendaBuilder {
     public static func window(
         for timeRange: CalendarTimeRange,
@@ -585,6 +597,36 @@ public enum CalendarAgendaBuilder {
         let windowEnd = calendar.date(byAdding: .day, value: timeRange.dayCount, to: startOfToday)
             ?? startOfToday.addingTimeInterval(Double(timeRange.dayCount) * 86_400)
         return (startOfToday, windowEnd)
+    }
+
+    /// Returns a complete 7-column grid of days covering the calendar month of `monthDate`,
+    /// padded with leading/trailing days so every row has 7 cells aligned to `calendar.firstWeekday`.
+    public static func monthGridDays(
+        for monthDate: Date,
+        calendar: Calendar = .current
+    ) -> [CalendarMonthGridDay] {
+        let comps = calendar.dateComponents([.year, .month], from: monthDate)
+        guard let monthStart = calendar.date(from: comps),
+              let dayRange = calendar.range(of: .day, in: .month, for: monthStart) else {
+            return []
+        }
+
+        let firstWeekdayOfMonth = calendar.component(.weekday, from: monthStart)
+        let leadingPad = (firstWeekdayOfMonth - calendar.firstWeekday + 7) % 7
+        let totalMonthDays = dayRange.count
+        let totalCells = ((leadingPad + totalMonthDays + 6) / 7) * 7
+
+        guard let gridStart = calendar.date(byAdding: .day, value: -leadingPad, to: monthStart) else {
+            return []
+        }
+
+        return (0..<totalCells).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: gridStart) else { return nil }
+            let dayStart = calendar.startOfDay(for: day)
+            let inMonth = calendar.component(.month, from: dayStart) == comps.month
+                && calendar.component(.year, from: dayStart) == comps.year
+            return CalendarMonthGridDay(date: dayStart, isInDisplayedMonth: inMonth)
+        }
     }
 
     public static func groupedCalendars(_ calendars: [CalendarSourceSummary]) -> [CalendarSourceGroup] {
@@ -609,15 +651,18 @@ public enum CalendarAgendaBuilder {
         followUps: [InboxEntry],
         preferences: CalendarAgendaPreferences,
         referenceDate: Date = Date(),
+        anchorDate: Date? = nil,
         calendar: Calendar = .current
     ) -> CalendarAgendaSnapshot {
+        let effectiveAnchor = anchorDate ?? referenceDate
         let (windowStart, windowEnd) = window(
             for: preferences.timeRange,
-            referenceDate: referenceDate,
+            referenceDate: effectiveAnchor,
             calendar: calendar
         )
-        let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: windowStart)
-            ?? windowStart.addingTimeInterval(86_400)
+        let todayStart = calendar.startOfDay(for: referenceDate)
+        let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: todayStart)
+            ?? todayStart.addingTimeInterval(86_400)
 
         let filteredEvents = events.filter { event in
             if preferences.excludedCalendarIDs.contains(event.calendarID) {
@@ -646,9 +691,9 @@ public enum CalendarAgendaBuilder {
         for entry in openFollowUps {
             guard let dueAt = entry.dueAt else { continue }
             let dueDate = Date(timeIntervalSince1970: dueAt)
-            if dueDate < windowStart {
+            if dueDate < todayStart {
                 overdueFollowUps.append(entry)
-            } else if dueDate < windowEnd {
+            } else if dueDate >= windowStart && dueDate < windowEnd {
                 scheduledFollowUps.append(entry)
             }
         }
@@ -690,7 +735,7 @@ public enum CalendarAgendaBuilder {
             }
             return CalendarAgendaDaySection(
                 dayStart: dayStart,
-                isToday: calendar.isDate(dayStart, inSameDayAs: windowStart),
+                isToday: calendar.isDate(dayStart, inSameDayAs: todayStart),
                 isTomorrow: calendar.isDate(dayStart, inSameDayAs: tomorrowStart),
                 allDayEvents: allDay,
                 items: timedItems

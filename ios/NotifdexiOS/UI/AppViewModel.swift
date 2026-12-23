@@ -99,12 +99,17 @@ final class AppViewModel: ObservableObject {
     @Published var personalNotes: [PersonalNote] = []
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
+    @Published var scopedAppCounts: [String: Int] = [:]
     @Published var hideRules: [InboxFilter] = []
     @Published var customHideRules: [CustomHideRule] = []
     @Published var scopedUnreadCount: Int = 0
+    @Published private(set) var inboxLimit: Int = CaptureService.defaultInboxPageSize
+    @Published private(set) var hasMoreInboxItems: Bool = false
+    @Published private(set) var isLoadingMoreInboxItems: Bool = false
     @Published var inboxCaptureOrder: InboxQuery.Order = .newestFirst {
         didSet {
             if inboxCaptureOrder != oldValue {
+                inboxLimit = CaptureService.defaultInboxPageSize
                 persistInboxSortPreferences()
                 reloadInboxOnly()
             }
@@ -140,6 +145,7 @@ final class AppViewModel: ObservableObject {
     @Published var inboxFilter: InboxTabFilter = .all {
         didSet {
             if inboxFilter != oldValue {
+                inboxLimit = CaptureService.defaultInboxPageSize
                 reloadInboxOnly()
             }
         }
@@ -147,6 +153,7 @@ final class AppViewModel: ObservableObject {
     @Published var selectedAppFilter: String? = nil {
         didSet {
             if selectedAppFilter != oldValue {
+                inboxLimit = CaptureService.defaultInboxPageSize
                 reloadInboxOnly()
             }
         }
@@ -154,6 +161,7 @@ final class AppViewModel: ObservableObject {
     @Published var searchText: String = "" {
         didSet {
             if searchText != oldValue {
+                inboxLimit = CaptureService.defaultInboxPageSize
                 reloadInboxOnly(debounced: !searchText.isEmpty)
             }
         }
@@ -426,12 +434,40 @@ final class AppViewModel: ObservableObject {
     }
 
     var availableAppsInInbox: [String] {
-        coreAppCounts.keys.sorted { lhs, rhs in
-            let lCount = coreAppCounts[lhs] ?? 0
-            let rCount = coreAppCounts[rhs] ?? 0
+        var apps = scopedAppCounts.keys.sorted { lhs, rhs in
+            let lCount = scopedAppCounts[lhs] ?? 0
+            let rCount = scopedAppCounts[rhs] ?? 0
             if lCount != rCount { return lCount > rCount }
             return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
         }
+        if let selected = selectedAppFilter,
+           !apps.contains(where: { $0.caseInsensitiveCompare(selected) == .orderedSame }) {
+            apps.append(selected)
+        }
+        return apps
+    }
+
+    var scopedAllAppsCount: Int {
+        scopedAppCounts.values.reduce(0, +)
+    }
+
+    var scopedMatchingCount: Int {
+        if let selected = selectedAppFilter {
+            if let exact = scopedAppCounts[selected] {
+                return exact
+            }
+            return scopedAppCounts.first(where: { $0.key.caseInsensitiveCompare(selected) == .orderedSame })?.value ?? 0
+        }
+        return scopedAllAppsCount
+    }
+
+    func loadMoreInboxItems() {
+        guard hasMoreInboxItems, !isLoadingMoreInboxItems else { return }
+        inboxLimit += CaptureService.defaultInboxPageSize
+        if !synchronousReloads {
+            isLoadingMoreInboxItems = true
+        }
+        reloadInboxOnly()
     }
 
     static func filterPeople(_ people: [PersonRecord], query: String) -> [PersonRecord] {
@@ -1056,6 +1092,7 @@ final class AppViewModel: ObservableObject {
         let (scope, readFilter) = currentInboxScopeAndReadFilter
         let search = searchText
         let order = inboxCaptureOrder
+        let limit = inboxLimit
         let includeUnreadCount = supportsScopedMarkAllRead
         let window = mapActivityWindow
         let todayWorkspaceID = selectedTodayWorkspaceID
@@ -1078,6 +1115,7 @@ final class AppViewModel: ObservableObject {
                     inboxReadFilter: readFilter,
                     inboxSearch: search,
                     inboxOrder: order,
+                    inboxLimit: limit,
                     includeUnreadCount: includeUnreadCount
                 )
                 applyFullSnapshot(
@@ -1103,6 +1141,7 @@ final class AppViewModel: ObservableObject {
                     inboxReadFilter: readFilter,
                     inboxSearch: search,
                     inboxOrder: order,
+                    inboxLimit: limit,
                     includeUnreadCount: includeUnreadCount
                 )
                 guard let self, !Task.isCancelled, self.fullReloadGeneration == fullGen else { return }
@@ -1167,7 +1206,10 @@ final class AppViewModel: ObservableObject {
 
         if applyInbox {
             hybridItems = snapshot.hybridItems
+            hasMoreInboxItems = snapshot.hasMoreInboxItems
             scopedUnreadCount = snapshot.scopedUnreadCount
+            scopedAppCounts = snapshot.scopedAppCounts
+            isLoadingMoreInboxItems = false
         }
 
         dataRevision &+= 1
@@ -1224,6 +1266,7 @@ final class AppViewModel: ObservableObject {
         let (scope, readFilter) = currentInboxScopeAndReadFilter
         let search = searchText
         let order = inboxCaptureOrder
+        let limit = inboxLimit
         let includeUnreadCount = supportsScopedMarkAllRead
 
         inboxQueryGeneration &+= 1
@@ -1232,17 +1275,22 @@ final class AppViewModel: ObservableObject {
 
         if synchronousReloads {
             do {
-                hybridItems = try service.hybridInbox(
+                let snapshot = try service.loadInboxSnapshot(
                     scope: scope,
                     readFilter: readFilter,
                     search: search,
-                    order: order
+                    order: order,
+                    limit: limit,
+                    includeUnreadCount: includeUnreadCount
                 )
-                scopedUnreadCount = includeUnreadCount
-                    ? try service.countUnread(scope: scope, search: search, excludeHidden: false)
-                    : 0
+                hybridItems = snapshot.items
+                hasMoreInboxItems = snapshot.hasMore
+                scopedUnreadCount = snapshot.unreadCount
+                scopedAppCounts = snapshot.appCounts
+                isLoadingMoreInboxItems = false
                 errorMessage = nil
             } catch {
+                isLoadingMoreInboxItems = false
                 errorMessage = error.localizedDescription
             }
             return
@@ -1260,14 +1308,19 @@ final class AppViewModel: ObservableObject {
                     readFilter: readFilter,
                     search: search,
                     order: order,
+                    limit: limit,
                     includeUnreadCount: includeUnreadCount
                 )
                 guard let self, !Task.isCancelled, self.inboxQueryGeneration == generation else { return }
                 self.hybridItems = snapshot.items
+                self.hasMoreInboxItems = snapshot.hasMore
                 self.scopedUnreadCount = snapshot.unreadCount
+                self.scopedAppCounts = snapshot.appCounts
+                self.isLoadingMoreInboxItems = false
                 self.errorMessage = nil
             } catch {
                 guard let self, !Task.isCancelled, self.inboxQueryGeneration == generation else { return }
+                self.isLoadingMoreInboxItems = false
                 self.errorMessage = error.localizedDescription
             }
         }

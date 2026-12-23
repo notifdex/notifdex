@@ -234,6 +234,32 @@ final class MenuBarSummaryTests: XCTestCase {
         XCTAssertEqual(readout.formattedCount, "99+")
     }
 
+    func testMenuBarCountsDoNotCapAtOneThousand() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let nowTs = now.timeIntervalSince1970
+        let run = try store.startRun(at: nowTs - 3600)
+
+        var batch: [Observation] = []
+        batch.reserveCapacity(1_050)
+        for i in 1...1_050 {
+            batch.append(Observation(
+                sourceID: "mac",
+                sourceEventID: "over-1k-\(i)",
+                capturedAt: nowTs - Double(i),
+                description: "Messages, Sender \(i), Message \(i)",
+                title: "Sender \(i)",
+                body: "Message \(i)"
+            ))
+        }
+        _ = try store.recordBatch(batch, runID: run, at: nowTs)
+
+        let counts = try store.menuBarCounts(now: now)
+        XCTAssertEqual(counts.unread, 1_050)
+    }
+
     func testMarkAllMenuBarUnreadReadMarksVisibleUnreadExcludesHiddenAndSyncsCounts() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -9,6 +9,7 @@ public struct AppReloadSnapshot: @unchecked Sendable {
     public let settings: CaptureSettingsState
     public let stats: CaptureStats
     public let coreAppCounts: [String: Int]
+    public let scopedAppCounts: [String: Int]
     public let people: [PersonRecord]
     public let workspaces: [WorkspaceRecord]
     public let identitiesByPerson: [String: [PersonIdentity]]
@@ -28,8 +29,16 @@ public struct AppReloadSnapshot: @unchecked Sendable {
     public let syncDevices: [SyncDeviceRecord]
     public let localPrunedBefore: Double?
     public let hybridItems: [HybridInboxItem]
+    public let hasMoreInboxItems: Bool
     public let scopedUnreadCount: Int
     public let frequentUnlinkedSenders: [FrequentUnlinkedSender]
+}
+
+public struct InboxSnapshot: @unchecked Sendable {
+    public let items: [HybridInboxItem]
+    public let hasMore: Bool
+    public let unreadCount: Int
+    public let appCounts: [String: Int]
 }
 
 /// Authoritative capture & workflow service shared by `CaptureNotificationIntent` and the SwiftUI app.
@@ -229,14 +238,41 @@ public final class CaptureService: @unchecked Sendable {
 
     // MARK: - Core Store Workflows (Shared with macOS)
 
+    public static let defaultInboxPageSize = 200
+
+    private static func scopeWithoutAppFilter(_ scope: InboxQuery.Scope) -> InboxQuery.Scope {
+        switch scope {
+        case .inbox(_, let saved):
+            return .inbox(app: nil, saved: saved)
+        case .flagged(_):
+            return .flagged(app: nil)
+        case .hidden(_):
+            return .hidden(app: nil)
+        case .person(let id):
+            return .person(id)
+        case .followUps:
+            return .followUps
+        }
+    }
+
+    private static func appFilter(in scope: InboxQuery.Scope) -> String? {
+        switch scope {
+        case .inbox(let app, _), .flagged(let app), .hidden(let app):
+            return app
+        case .person, .followUps:
+            return nil
+        }
+    }
+
     public func hybridInbox(
         scope: InboxQuery.Scope = .inbox(app: nil, saved: false),
         readFilter: InboxQuery.ReadFilter = .all,
         search: String = "",
-        order: InboxQuery.Order = .newestFirst
+        order: InboxQuery.Order = .newestFirst,
+        limit: Int = CaptureService.defaultInboxPageSize
     ) throws -> [HybridInboxItem] {
         try ingestQueue.sync {
-            let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: order)
+            let query = InboxQuery(scope: scope, search: search, limit: max(1, limit), readFilter: readFilter, order: order)
             return try coreStore.collapsedInbox(query)
         }
     }
@@ -252,28 +288,87 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    /// Executes both the collapsed inbox fetch and optional unread count off the main thread,
+    /// Must be called on `ingestQueue`.
+    private func loadInboxSnapshotLocked(
+        scope: InboxQuery.Scope,
+        readFilter: InboxQuery.ReadFilter,
+        search: String,
+        order: InboxQuery.Order,
+        limit: Int,
+        includeUnreadCount: Bool
+    ) throws -> InboxSnapshot {
+        let pageLimit = max(1, limit)
+        let query = InboxQuery(scope: scope, search: search, limit: pageLimit + 1, readFilter: readFilter, order: order)
+        let fetched = try coreStore.collapsedInbox(query)
+        let hasMore = fetched.count > pageLimit
+        let items = hasMore ? Array(fetched.prefix(pageLimit)) : fetched
+
+        let appCountScope = Self.scopeWithoutAppFilter(scope)
+        let appCounts = try coreStore.countCollapsedByApp(
+            matching: InboxQuery(scope: appCountScope, search: search, readFilter: readFilter)
+        )
+
+        let unreadCount: Int
+        if includeUnreadCount {
+            if readFilter == .unread {
+                if let app = Self.appFilter(in: scope) {
+                    unreadCount = appCounts[app] ?? 0
+                } else {
+                    unreadCount = appCounts.values.reduce(0, +)
+                }
+            } else {
+                let unreadQuery = InboxQuery(scope: scope, search: search, limit: 1, readFilter: .unread)
+                unreadCount = try coreStore.countUnread(matching: unreadQuery, excludeHidden: false)
+            }
+        } else {
+            unreadCount = 0
+        }
+        return InboxSnapshot(items: items, hasMore: hasMore, unreadCount: unreadCount, appCounts: appCounts)
+    }
+
+    /// Synchronous inbox page + scoped counts snapshot on `ingestQueue` (used by unit tests & screenshot demos).
+    public func loadInboxSnapshot(
+        scope: InboxQuery.Scope,
+        readFilter: InboxQuery.ReadFilter,
+        search: String,
+        order: InboxQuery.Order,
+        limit: Int = CaptureService.defaultInboxPageSize,
+        includeUnreadCount: Bool
+    ) throws -> InboxSnapshot {
+        try ingestQueue.sync {
+            try loadInboxSnapshotLocked(
+                scope: scope,
+                readFilter: readFilter,
+                search: search,
+                order: order,
+                limit: limit,
+                includeUnreadCount: includeUnreadCount
+            )
+        }
+    }
+
+    /// Executes the collapsed inbox page, scoped per-app counts, and optional unread count off the main thread,
     /// serialized on `ingestQueue` so reads never block `@MainActor` or race with background writes.
     public func fetchInboxSnapshot(
         scope: InboxQuery.Scope,
         readFilter: InboxQuery.ReadFilter,
         search: String,
         order: InboxQuery.Order,
+        limit: Int = CaptureService.defaultInboxPageSize,
         includeUnreadCount: Bool
-    ) async throws -> (items: [HybridInboxItem], unreadCount: Int) {
+    ) async throws -> InboxSnapshot {
         try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [coreStore] in
+            ingestQueue.async { [self] in
                 do {
-                    let query = InboxQuery(scope: scope, search: search, limit: 200, readFilter: readFilter, order: order)
-                    let items = try coreStore.collapsedInbox(query)
-                    let unreadCount: Int
-                    if includeUnreadCount {
-                        let unreadQuery = InboxQuery(scope: scope, search: search, limit: 1, readFilter: .unread)
-                        unreadCount = try coreStore.countUnread(matching: unreadQuery, excludeHidden: false)
-                    } else {
-                        unreadCount = 0
-                    }
-                    continuation.resume(returning: (items, unreadCount))
+                    let snapshot = try self.loadInboxSnapshotLocked(
+                        scope: scope,
+                        readFilter: readFilter,
+                        search: search,
+                        order: order,
+                        limit: limit,
+                        includeUnreadCount: includeUnreadCount
+                    )
+                    continuation.resume(returning: snapshot)
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -327,6 +422,7 @@ public final class CaptureService: @unchecked Sendable {
         inboxReadFilter: InboxQuery.ReadFilter,
         inboxSearch: String,
         inboxOrder: InboxQuery.Order,
+        inboxLimit: Int = CaptureService.defaultInboxPageSize,
         includeUnreadCount: Bool
     ) throws -> AppReloadSnapshot {
         try ingestQueue.sync {
@@ -338,6 +434,7 @@ public final class CaptureService: @unchecked Sendable {
                 inboxReadFilter: inboxReadFilter,
                 inboxSearch: inboxSearch,
                 inboxOrder: inboxOrder,
+                inboxLimit: inboxLimit,
                 includeUnreadCount: includeUnreadCount
             )
         }
@@ -353,6 +450,7 @@ public final class CaptureService: @unchecked Sendable {
         inboxReadFilter: InboxQuery.ReadFilter,
         inboxSearch: String,
         inboxOrder: InboxQuery.Order,
+        inboxLimit: Int = CaptureService.defaultInboxPageSize,
         includeUnreadCount: Bool
     ) async throws -> AppReloadSnapshot {
         try await withCheckedThrowingContinuation { continuation in
@@ -366,6 +464,7 @@ public final class CaptureService: @unchecked Sendable {
                         inboxReadFilter: inboxReadFilter,
                         inboxSearch: inboxSearch,
                         inboxOrder: inboxOrder,
+                        inboxLimit: inboxLimit,
                         includeUnreadCount: includeUnreadCount
                     )
                     continuation.resume(returning: snapshot)
@@ -385,6 +484,7 @@ public final class CaptureService: @unchecked Sendable {
         inboxReadFilter: InboxQuery.ReadFilter,
         inboxSearch: String,
         inboxOrder: InboxQuery.Order,
+        inboxLimit: Int,
         includeUnreadCount: Bool
     ) throws -> AppReloadSnapshot {
         let settings = try store.loadOrCreateSettings()
@@ -410,11 +510,9 @@ public final class CaptureService: @unchecked Sendable {
             lastCapturedByApp: lastCapturedByApp
         )
 
-        let collapsedForCounts = try coreStore.collapsedInbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
-        var coreAppCounts: [String: Int] = [:]
-        for item in collapsedForCounts {
-            coreAppCounts[item.primary.app, default: 0] += 1
-        }
+        let coreAppCounts = try coreStore.countCollapsedByApp(
+            matching: InboxQuery(scope: .inbox(app: nil, saved: false), readFilter: .all)
+        )
 
         let people = try coreStore.people(in: nil)
         let workspaces = try coreStore.workspaces()
@@ -464,18 +562,40 @@ public final class CaptureService: @unchecked Sendable {
         let syncDevices = try coreStore.syncDevices()
         let localPrunedBefore = try coreStore.localPrunedBeforeTimestamp()
 
+        let pageLimit = max(1, inboxLimit)
         let inboxQuery = InboxQuery(
             scope: inboxScope,
             search: inboxSearch,
-            limit: 200,
+            limit: pageLimit + 1,
             readFilter: inboxReadFilter,
             order: inboxOrder
         )
-        let hybridItems = try coreStore.collapsedInbox(inboxQuery)
+        let fetchedItems = try coreStore.collapsedInbox(inboxQuery)
+        let hasMoreInboxItems = fetchedItems.count > pageLimit
+        let hybridItems = hasMoreInboxItems ? Array(fetchedItems.prefix(pageLimit)) : fetchedItems
+
+        let appCountScope = Self.scopeWithoutAppFilter(inboxScope)
+        let scopedAppCounts: [String: Int]
+        if appCountScope == .inbox(app: nil, saved: false), inboxReadFilter == .all, inboxSearch.isEmpty {
+            scopedAppCounts = coreAppCounts
+        } else {
+            scopedAppCounts = try coreStore.countCollapsedByApp(
+                matching: InboxQuery(scope: appCountScope, search: inboxSearch, readFilter: inboxReadFilter)
+            )
+        }
+
         let scopedUnreadCount: Int
         if includeUnreadCount {
-            let unreadQuery = InboxQuery(scope: inboxScope, search: inboxSearch, limit: 1, readFilter: .unread)
-            scopedUnreadCount = try coreStore.countUnread(matching: unreadQuery, excludeHidden: false)
+            if inboxReadFilter == .unread {
+                if let app = Self.appFilter(in: inboxScope) {
+                    scopedUnreadCount = scopedAppCounts[app] ?? 0
+                } else {
+                    scopedUnreadCount = scopedAppCounts.values.reduce(0, +)
+                }
+            } else {
+                let unreadQuery = InboxQuery(scope: inboxScope, search: inboxSearch, limit: 1, readFilter: .unread)
+                scopedUnreadCount = try coreStore.countUnread(matching: unreadQuery, excludeHidden: false)
+            }
         } else {
             scopedUnreadCount = 0
         }
@@ -484,6 +604,7 @@ public final class CaptureService: @unchecked Sendable {
             settings: settings,
             stats: stats,
             coreAppCounts: coreAppCounts,
+            scopedAppCounts: scopedAppCounts,
             people: people,
             workspaces: workspaces,
             identitiesByPerson: identitiesByPerson,
@@ -503,6 +624,7 @@ public final class CaptureService: @unchecked Sendable {
             syncDevices: syncDevices,
             localPrunedBefore: localPrunedBefore,
             hybridItems: hybridItems,
+            hasMoreInboxItems: hasMoreInboxItems,
             scopedUnreadCount: scopedUnreadCount,
             frequentUnlinkedSenders: frequentUnlinkedSenders
         )
@@ -541,12 +663,9 @@ public final class CaptureService: @unchecked Sendable {
 
     public func coreAppCounts() throws -> [String: Int] {
         try ingestQueue.sync {
-            let collapsed = try coreStore.collapsedInbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 1000))
-            var counts: [String: Int] = [:]
-            for item in collapsed {
-                counts[item.primary.app, default: 0] += 1
-            }
-            return counts
+            try coreStore.countCollapsedByApp(
+                matching: InboxQuery(scope: .inbox(app: nil, saved: false), readFilter: .all)
+            )
         }
     }
 

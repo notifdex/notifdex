@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -11,27 +11,19 @@
 		A10000020000000000000001 /* CaptureNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* CaptureNormalizer.swift */; };
 		A10000030000000000000001 /* NotificationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* NotificationStore.swift */; };
 		A10000040000000000000001 /* CaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* CaptureService.swift */; };
+		A10000940000000000000001 /* StoreChangeDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000940000000000000001 /* StoreChangeDomain.swift */; };
+		A10000950000000000000001 /* CaptureIngestService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000950000000000000001 /* CaptureIngestService.swift */; };
+		A10000960000000000000001 /* DatabaseCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000960000000000000001 /* DatabaseCoordinator.swift */; };
+		A10000970000000000000001 /* AppUIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000970000000000000001 /* AppUIModels.swift */; };
+		A10000980000000000000001 /* AppDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000980000000000000001 /* AppDependencies.swift */; };
 		A10000910000000000000001 /* AppleContactsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000910000000000000001 /* AppleContactsService.swift */; };
-		A10000920000000000000001 /* AppleContactsSyncSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000920000000000000001 /* AppleContactsSyncSheet.swift */; };
+		A10000930000000000000001 /* ContactAvatarCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000930000000000000001 /* ContactAvatarCache.swift */; };
 		A10000220000000000000001 /* AppLaunchResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000240000000000000001 /* AppLaunchResolver.swift */; };
 		A10000050000000000000001 /* CaptureNotificationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* CaptureNotificationIntent.swift */; };
 		A10000060000000000000001 /* NotifdexiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* NotifdexiOSApp.swift */; };
 		A10000070000000000000001 /* NotifdexTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000070000000000000001 /* NotifdexTheme.swift */; };
-		A10000080000000000000001 /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000080000000000000001 /* AppViewModel.swift */; };
 		A10000090000000000000001 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000090000000000000001 /* RootTabView.swift */; };
-		A10000100000000000000001 /* InboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* InboxView.swift */; };
-		A10000110000000000000001 /* CaptureSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* CaptureSetupView.swift */; };
-		A10000120000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* SettingsView.swift */; };
-		A10000200000000000000001 /* StorageManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000220000000000000001 /* StorageManagementView.swift */; };
-		A10000230000000000000001 /* PrivacyControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000250000000000000001 /* PrivacyControlView.swift */; };
 		A10000130000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* Assets.xcassets */; };
-		A10000140000000000000001 /* NotifdexCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000140000000000000001 /* NotifdexCaptureTests.swift */; };
-		A10000240000000000000001 /* NotifdexPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000260000000000000001 /* NotifdexPrivacyTests.swift */; };
-		A10000150000000000000001 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000180000000000000001 /* TodayView.swift */; };
-		A10000250000000000000001 /* CalendarAgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000270000000000000001 /* CalendarAgendaView.swift */; };
-		A10000160000000000000001 /* PeopleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* PeopleView.swift */; };
-		A10000210000000000000001 /* PeopleMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000230000000000000001 /* PeopleMapView.swift */; };
-		A10000170000000000000001 /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000200000000000000001 /* NotesView.swift */; };
 		A10000180000000000000001 /* NotifdexCore in Frameworks */ = {isa = PBXBuildFile; productRef = AB0000020000000000000001 /* NotifdexCore */; };
 		A10000190000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000210000000000000001 /* PrivacyInfo.xcprivacy */; };
 		B10000010000000000000001 /* NotifdexWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* NotifdexWatchApp.swift */; };
@@ -101,30 +93,22 @@
 		A20000020000000000000001 /* CaptureNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNormalizer.swift; sourceTree = "<group>"; };
 		A20000030000000000000001 /* NotificationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationStore.swift; sourceTree = "<group>"; };
 		A20000040000000000000001 /* CaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureService.swift; sourceTree = "<group>"; };
+		A20000940000000000000001 /* StoreChangeDomain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreChangeDomain.swift; sourceTree = "<group>"; };
+		A20000950000000000000001 /* CaptureIngestService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureIngestService.swift; sourceTree = "<group>"; };
+		A20000960000000000000001 /* DatabaseCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseCoordinator.swift; sourceTree = "<group>"; };
+		A20000970000000000000001 /* AppUIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUIModels.swift; sourceTree = "<group>"; };
+		A20000980000000000000001 /* AppDependencies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDependencies.swift; sourceTree = "<group>"; };
 		A20000910000000000000001 /* AppleContactsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleContactsService.swift; sourceTree = "<group>"; };
-		A20000920000000000000001 /* AppleContactsSyncSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleContactsSyncSheet.swift; sourceTree = "<group>"; };
+		A20000930000000000000001 /* ContactAvatarCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactAvatarCache.swift; sourceTree = "<group>"; };
 		A20000240000000000000001 /* AppLaunchResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunchResolver.swift; sourceTree = "<group>"; };
 		A20000050000000000000001 /* CaptureNotificationIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNotificationIntent.swift; sourceTree = "<group>"; };
 		A20000060000000000000001 /* NotifdexiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexiOSApp.swift; sourceTree = "<group>"; };
 		A20000070000000000000001 /* NotifdexTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexTheme.swift; sourceTree = "<group>"; };
-		A20000080000000000000001 /* AppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModel.swift; sourceTree = "<group>"; };
 		A20000090000000000000001 /* RootTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTabView.swift; sourceTree = "<group>"; };
-		A20000100000000000000001 /* InboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxView.swift; sourceTree = "<group>"; };
-		A20000110000000000000001 /* CaptureSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSetupView.swift; sourceTree = "<group>"; };
-		A20000120000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		A20000220000000000000001 /* StorageManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageManagementView.swift; sourceTree = "<group>"; };
-		A20000250000000000000001 /* PrivacyControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyControlView.swift; sourceTree = "<group>"; };
 		A20000130000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		A20000140000000000000001 /* NotifdexCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexCaptureTests.swift; sourceTree = "<group>"; };
-		A20000260000000000000001 /* NotifdexPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexPrivacyTests.swift; sourceTree = "<group>"; };
 		A20000150000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000160000000000000001 /* NotifdexiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NotifdexiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000170000000000000001 /* NotifdexiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NotifdexiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		A20000180000000000000001 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
-		A20000270000000000000001 /* CalendarAgendaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarAgendaView.swift; sourceTree = "<group>"; };
-		A20000190000000000000001 /* PeopleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleView.swift; sourceTree = "<group>"; };
-		A20000230000000000000001 /* PeopleMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleMapView.swift; sourceTree = "<group>"; };
-		A20000200000000000000001 /* NotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesView.swift; sourceTree = "<group>"; };
 		A20000210000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B20000010000000000000001 /* NotifdexWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotifdexWatchApp.swift; sourceTree = "<group>"; };
 		B20000020000000000000001 /* WatchAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAppModel.swift; sourceTree = "<group>"; };
@@ -138,6 +122,24 @@
 		B20000100000000000000001 /* NotifdexWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotifdexWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000110000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A50000060000000000000001 /* NotifdexiOSTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NotifdexiOSTests;
+			sourceTree = "<group>";
+		};
+		A50000080000000000000001 /* Features */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Features;
+			sourceTree = "<group>";
+		};
+		A50000090000000000000001 /* Repositories */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Repositories;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A40000010000000000000001 /* Frameworks */ = {
@@ -189,6 +191,7 @@
 			isa = PBXGroup;
 			children = (
 				A50000030000000000000001 /* Core */,
+				A50000080000000000000001 /* Features */,
 				A50000040000000000000001 /* Intents */,
 				A50000050000000000000001 /* UI */,
 				A20000130000000000000001 /* Assets.xcassets */,
@@ -201,11 +204,18 @@
 		A50000030000000000000001 /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				A50000090000000000000001 /* Repositories */,
 				A20000010000000000000001 /* CaptureModels.swift */,
 				A20000020000000000000001 /* CaptureNormalizer.swift */,
 				A20000030000000000000001 /* NotificationStore.swift */,
 				A20000040000000000000001 /* CaptureService.swift */,
+				A20000940000000000000001 /* StoreChangeDomain.swift */,
+				A20000950000000000000001 /* CaptureIngestService.swift */,
+				A20000960000000000000001 /* DatabaseCoordinator.swift */,
+				A20000970000000000000001 /* AppUIModels.swift */,
+				A20000980000000000000001 /* AppDependencies.swift */,
 				A20000910000000000000001 /* AppleContactsService.swift */,
+				A20000930000000000000001 /* ContactAvatarCache.swift */,
 				A20000240000000000000001 /* AppLaunchResolver.swift */,
 			);
 			path = Core;
@@ -224,30 +234,9 @@
 			children = (
 				A20000060000000000000001 /* NotifdexiOSApp.swift */,
 				A20000070000000000000001 /* NotifdexTheme.swift */,
-				A20000080000000000000001 /* AppViewModel.swift */,
 				A20000090000000000000001 /* RootTabView.swift */,
-				A20000100000000000000001 /* InboxView.swift */,
-				A20000180000000000000001 /* TodayView.swift */,
-				A20000270000000000000001 /* CalendarAgendaView.swift */,
-				A20000190000000000000001 /* PeopleView.swift */,
-				A20000920000000000000001 /* AppleContactsSyncSheet.swift */,
-				A20000230000000000000001 /* PeopleMapView.swift */,
-				A20000200000000000000001 /* NotesView.swift */,
-				A20000110000000000000001 /* CaptureSetupView.swift */,
-				A20000120000000000000001 /* SettingsView.swift */,
-				A20000220000000000000001 /* StorageManagementView.swift */,
-				A20000250000000000000001 /* PrivacyControlView.swift */,
 			);
 			path = UI;
-			sourceTree = "<group>";
-		};
-		A50000060000000000000001 /* NotifdexiOSTests */ = {
-			isa = PBXGroup;
-			children = (
-				A20000140000000000000001 /* NotifdexCaptureTests.swift */,
-				A20000260000000000000001 /* NotifdexPrivacyTests.swift */,
-			);
-			path = NotifdexiOSTests;
 			sourceTree = "<group>";
 		};
 		A50000070000000000000001 /* Products */ = {
@@ -301,6 +290,10 @@
 			dependencies = (
 				B30000040000000000000001 /* PBXTargetDependency */,
 			);
+			fileSystemSynchronizedGroups = (
+				A50000080000000000000001 /* Features */,
+				A50000090000000000000001 /* Repositories */,
+			);
 			name = NotifdexiOS;
 			packageProductDependencies = (
 				AB0000020000000000000001 /* NotifdexCore */,
@@ -320,6 +313,9 @@
 			);
 			dependencies = (
 				A30000020000000000000001 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A50000060000000000000001 /* NotifdexiOSTests */,
 			);
 			name = NotifdexiOSTests;
 			productName = NotifdexiOSTests;
@@ -455,24 +451,18 @@
 				A10000020000000000000001 /* CaptureNormalizer.swift in Sources */,
 				A10000030000000000000001 /* NotificationStore.swift in Sources */,
 				A10000040000000000000001 /* CaptureService.swift in Sources */,
+				A10000940000000000000001 /* StoreChangeDomain.swift in Sources */,
+				A10000950000000000000001 /* CaptureIngestService.swift in Sources */,
+				A10000960000000000000001 /* DatabaseCoordinator.swift in Sources */,
+				A10000970000000000000001 /* AppUIModels.swift in Sources */,
+				A10000980000000000000001 /* AppDependencies.swift in Sources */,
 				A10000910000000000000001 /* AppleContactsService.swift in Sources */,
-				A10000920000000000000001 /* AppleContactsSyncSheet.swift in Sources */,
+				A10000930000000000000001 /* ContactAvatarCache.swift in Sources */,
 				A10000220000000000000001 /* AppLaunchResolver.swift in Sources */,
 				A10000050000000000000001 /* CaptureNotificationIntent.swift in Sources */,
 				A10000060000000000000001 /* NotifdexiOSApp.swift in Sources */,
 				A10000070000000000000001 /* NotifdexTheme.swift in Sources */,
-				A10000080000000000000001 /* AppViewModel.swift in Sources */,
 				A10000090000000000000001 /* RootTabView.swift in Sources */,
-				A10000100000000000000001 /* InboxView.swift in Sources */,
-				A10000150000000000000001 /* TodayView.swift in Sources */,
-				A10000250000000000000001 /* CalendarAgendaView.swift in Sources */,
-				A10000160000000000000001 /* PeopleView.swift in Sources */,
-				A10000210000000000000001 /* PeopleMapView.swift in Sources */,
-				A10000170000000000000001 /* NotesView.swift in Sources */,
-				A10000110000000000000001 /* CaptureSetupView.swift in Sources */,
-				A10000120000000000000001 /* SettingsView.swift in Sources */,
-				A10000200000000000000001 /* StorageManagementView.swift in Sources */,
-				A10000230000000000000001 /* PrivacyControlView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -480,8 +470,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000140000000000000001 /* NotifdexCaptureTests.swift in Sources */,
-				A10000240000000000000001 /* NotifdexPrivacyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

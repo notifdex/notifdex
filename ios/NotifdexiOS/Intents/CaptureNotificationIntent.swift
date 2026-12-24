@@ -171,10 +171,29 @@ public struct CaptureNotificationIntent: AppIntent {
                 title: titleValue,
                 subtitle: subtitleValue,
                 body: bodyValue,
-                serviceProvider: { try CaptureService.resolveShared() }
+                ingestServiceProvider: { try CaptureIngestService.resolveShared() }
             )
         }.value
         return .result(value: message)
+    }
+
+    public static func execute(
+        app: String?,
+        title: String?,
+        subtitle: String?,
+        body: String?,
+        receivedAt: Date = Date(),
+        ingestService: CaptureIngestService
+    ) throws -> String {
+        try execute(
+            app: app,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            receivedAt: receivedAt,
+            ingestServiceProvider: { ingestService },
+            diagnosticSink: nil
+        )
     }
 
     public static func execute(
@@ -191,7 +210,7 @@ public struct CaptureNotificationIntent: AppIntent {
             subtitle: subtitle,
             body: body,
             receivedAt: receivedAt,
-            serviceProvider: { service },
+            ingestServiceProvider: { service.ingestService },
             diagnosticSink: nil
         )
     }
@@ -205,6 +224,26 @@ public struct CaptureNotificationIntent: AppIntent {
         serviceProvider: () throws -> CaptureService,
         diagnosticSink: ((String) -> Void)? = nil
     ) throws -> String {
+        try execute(
+            app: app,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            receivedAt: receivedAt,
+            ingestServiceProvider: { try serviceProvider().ingestService },
+            diagnosticSink: diagnosticSink
+        )
+    }
+
+    public static func execute(
+        app: String?,
+        title: String?,
+        subtitle: String?,
+        body: String?,
+        receivedAt: Date = Date(),
+        ingestServiceProvider: () throws -> CaptureIngestService,
+        diagnosticSink: ((String) -> Void)? = nil
+    ) throws -> String {
         let startedAt = DispatchTime.now().uptimeNanoseconds
         let elapsedMs: () -> Int = {
             let now = DispatchTime.now().uptimeNanoseconds
@@ -212,9 +251,9 @@ public struct CaptureNotificationIntent: AppIntent {
             return Int((now - startedAt) / 1_000_000)
         }
 
-        let service: CaptureService
+        let ingestService: CaptureIngestService
         do {
-            service = try serviceProvider()
+            ingestService = try ingestServiceProvider()
         } catch {
             CaptureIntentDiagnostics.record(
                 outcome: .failedInit,
@@ -235,7 +274,7 @@ public struct CaptureNotificationIntent: AppIntent {
             sourceMetadata: ["intent": "CaptureNotificationIntent"]
         )
         do {
-            let outcome = try service.ingest(payload)
+            let outcome = try ingestService.ingest(payload)
             CaptureIntentDiagnostics.record(
                 outcome: .from(outcome),
                 durationMs: elapsedMs(),

@@ -5,35 +5,6 @@ public extension Notification.Name {
     static let notifdexCaptureStoreDidChange = Notification.Name("com.notifdex.ios.captureStoreDidChange")
 }
 
-public struct AppReloadSnapshot: @unchecked Sendable {
-    public let settings: CaptureSettingsState
-    public let stats: CaptureStats
-    public let coreAppCounts: [String: Int]
-    public let scopedAppCounts: [String: Int]
-    public let people: [PersonRecord]
-    public let workspaces: [WorkspaceRecord]
-    public let identitiesByPerson: [String: [PersonIdentity]]
-    public let relationshipSnapshot: RelationshipNetworkSnapshot
-    public let workspaceIDsByPerson: [String: Set<String>]
-    public let allFollowUpsCount: Int
-    public let todayFollowUpCountsByWorkspace: [String: Int]
-    public let followUps: [HybridInboxItem]
-    public let resolvedTodayWorkspaceID: String?
-    public let personalNotes: [PersonalNote]
-    public let noteFolders: [NoteFolder]
-    public let hideRules: [InboxFilter]
-    public let customHideRules: [CustomHideRule]
-    public let executionLogs: [IntentExecutionLogEntry]
-    public let isSyncPaired: Bool
-    public let autoSyncEnabled: Bool
-    public let syncDevices: [SyncDeviceRecord]
-    public let localPrunedBefore: Double?
-    public let hybridItems: [HybridInboxItem]
-    public let hasMoreInboxItems: Bool
-    public let scopedUnreadCount: Int
-    public let frequentUnlinkedSenders: [FrequentUnlinkedSender]
-}
-
 public struct InboxSnapshot: @unchecked Sendable {
     public let items: [HybridInboxItem]
     public let hasMore: Bool
@@ -76,9 +47,15 @@ public final class CaptureService: @unchecked Sendable {
     public let store: NotificationStore
     public let coreStore: CaptureStore
     public let coreDatabaseURL: URL
-    /// Dedicated high-priority serial queue for Shortcuts notification ingestion so live captures
-    /// never wait behind heavy UI snapshot queries or database maintenance on `ingestQueue`.
-    private let captureQueue = DispatchQueue(label: "com.notifdex.ios.capture", qos: .userInitiated)
+    public let changeBus: StoreChangeBus
+    public let coordinator: DatabaseCoordinator
+    public let ingestService: CaptureIngestService
+    public let inboxRepository: InboxRepository
+    public let peopleRepository: PeopleRepository
+    public let todayCalendarRepository: TodayCalendarRepository
+    public let notesRepository: NotesRepository
+    public let settingsSyncRepository: SettingsSyncRepository
+
     private let ingestQueue = DispatchQueue(label: "com.notifdex.ios.ingest", qos: .userInitiated)
 
     public init(store: NotificationStore, coreStore: CaptureStore? = nil, coreDatabaseURL: URL? = nil) {
@@ -87,15 +64,44 @@ public final class CaptureService: @unchecked Sendable {
             .deletingLastPathComponent()
             .appendingPathComponent("notifdex-core.db")
         self.coreDatabaseURL = resolvedCoreURL
+        let resolvedCoreStore: CaptureStore
         if let coreStore {
-            self.coreStore = coreStore
+            resolvedCoreStore = coreStore
         } else {
             do {
-                self.coreStore = try CaptureStore(path: resolvedCoreURL.path)
+                resolvedCoreStore = try CaptureStore(path: resolvedCoreURL.path)
             } catch {
                 fatalError("NDX-IOS-STORE-002")
             }
         }
+        self.coreStore = resolvedCoreStore
+
+        let bus = StoreChangeBus { _ in
+            CaptureService.postLegacyChangeNotifications()
+        }
+        self.changeBus = bus
+        self.coordinator = DatabaseCoordinator(
+            coreStore: resolvedCoreStore,
+            legacyStore: store,
+            coreDatabaseURL: resolvedCoreURL
+        )
+        self.ingestService = CaptureIngestService(
+            store: store,
+            coreStore: resolvedCoreStore,
+            coreDatabaseURL: resolvedCoreURL,
+            onIngestChange: { domains in
+                bus.publish(domains)
+            }
+        )
+        self.inboxRepository = InboxRepository(coordinator: self.coordinator, changeBus: bus)
+        self.peopleRepository = PeopleRepository(coordinator: self.coordinator, changeBus: bus)
+        self.todayCalendarRepository = TodayCalendarRepository(coordinator: self.coordinator, changeBus: bus)
+        self.notesRepository = NotesRepository(coordinator: self.coordinator, changeBus: bus)
+        self.settingsSyncRepository = SettingsSyncRepository(
+            coordinator: self.coordinator,
+            ingestService: self.ingestService,
+            changeBus: bus
+        )
         migratePhase1ObservationsIfNeeded()
     }
 
@@ -141,117 +147,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func ingest(_ payload: IncomingNotificationPayload) throws -> CaptureOutcome {
-        try captureQueue.sync {
-            let now = payload.receivedAt.timeIntervalSince1970
-            guard let normalized = CaptureNormalizer.normalize(payload) else {
-                let cleanedApp = CaptureNormalizer.normalizeAppLabel(payload.app)
-                try? store.recordExecutionLog(
-                    appLabel: cleanedApp.isEmpty ? "(empty)" : cleanedApp,
-                    outcome: "skipped",
-                    detail: CaptureSkipReason.emptyPayload.message,
-                    at: now
-                )
-                notifyChanged()
-                return .skipped(.emptyPayload)
-            }
-
-            // Only real Shortcuts invocations verify that an Apple Shortcuts automation is delivering for this app.
-            var settings = try store.loadOrCreateSettings()
-            if payload.channel == .iosShortcuts {
-                settings = try store.markAppVerified(normalized.appLabel)
-            }
-
-            if settings.paused {
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: "skipped",
-                    detail: CaptureSkipReason.capturePaused.message,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                return .skipped(.capturePaused)
-            }
-
-            if let matchedApp = settings.appConfig(for: normalized.appLabel) {
-                if !matchedApp.enabled {
-                    let reason = CaptureSkipReason.appDisabled(normalized.appLabel)
-                    try? store.recordExecutionLog(
-                        appLabel: normalized.appLabel,
-                        outcome: "skipped",
-                        detail: reason.message,
-                        at: normalized.capturedAt
-                    )
-                    notifyChanged()
-                    return .skipped(reason)
-                }
-            } else {
-                let reason = CaptureSkipReason.appNotConfigured(normalized.appLabel)
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: "skipped",
-                    detail: reason.message,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                return .skipped(reason)
-            }
-
-            do {
-                let coreChannel: SyncCaptureChannel = payload.channel == .manualTest ? .manualTest : .iosShortcuts
-                let (observationID, syncUUID, inserted) = try coreStore.recordDirectObservation(
-                    sourceID: settings.sourceID,
-                    originDeviceID: settings.deviceID,
-                    appLabel: normalized.appLabel,
-                    title: normalized.title,
-                    subtitle: normalized.subtitle,
-                    body: normalized.body,
-                    capturedAt: normalized.capturedAt,
-                    origin: .iphone,
-                    channel: coreChannel,
-                    dedupWindowSeconds: CaptureNormalizer.dedupBucketSeconds
-                )
-                let record = CapturedNotification(
-                    id: observationID,
-                    captureUUID: syncUUID,
-                    sourceID: settings.sourceID,
-                    sourceEventID: normalized.dedupKey,
-                    captureChannel: normalized.channel,
-                    origin: normalized.origin,
-                    appLabel: normalized.appLabel,
-                    title: normalized.title,
-                    subtitle: normalized.subtitle,
-                    body: normalized.body,
-                    capturedAt: normalized.capturedAt,
-                    deviceID: settings.deviceID,
-                    metadataJSON: normalized.metadataJSON
-                )
-
-                let outcome: CaptureOutcome = inserted ? .captured(record) : .duplicate(record)
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: inserted ? "captured" : "duplicate",
-                    detail: outcome.summaryMessage,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                return outcome
-            } catch {
-                let detail: String
-                if let captureError = error as? CaptureStoreError {
-                    detail = captureError.description
-                } else {
-                    detail = SafeErrorFormatter.format(error)
-                }
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: "failed",
-                    detail: detail,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                throw error
-            }
-        }
+        try ingestService.ingest(payload)
     }
 
     // MARK: - Core Store Workflows (Shared with macOS)
@@ -365,8 +261,8 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    /// Executes the collapsed inbox page, scoped per-app counts, and optional unread count off the main thread,
-    /// serialized on `ingestQueue` so reads never block `@MainActor` or race with background writes.
+    /// Executes the collapsed inbox page, scoped per-app counts, and optional unread count off the main thread
+    /// via `InboxRepository` on a pooled read-only WAL connection.
     public func fetchInboxSnapshot(
         scope: InboxQuery.Scope,
         readFilter: InboxQuery.ReadFilter,
@@ -375,277 +271,28 @@ public final class CaptureService: @unchecked Sendable {
         limit: Int = CaptureService.defaultInboxPageSize,
         includeUnreadCount: Bool
     ) async throws -> InboxSnapshot {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [self] in
-                do {
-                    let snapshot = try self.loadInboxSnapshotLocked(
-                        scope: scope,
-                        readFilter: readFilter,
-                        search: search,
-                        order: order,
-                        limit: limit,
-                        includeUnreadCount: includeUnreadCount
-                    )
-                    continuation.resume(returning: snapshot)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await inboxRepository.fetchSnapshot(
+            scope: scope,
+            readFilter: readFilter,
+            search: search,
+            order: order,
+            limit: limit,
+            includeUnreadCount: includeUnreadCount
+        )
     }
 
     public func fetchTodayFollowUps(
         workspaceID: String? = nil,
         order: InboxQuery.Order = .oldestFirst
     ) async throws -> [HybridInboxItem] {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [coreStore] in
-                do {
-                    let items = try coreStore.collapsedInbox(
-                        InboxQuery(scope: .followUps, limit: 400, order: order, workspaceID: workspaceID)
-                    )
-                    continuation.resume(returning: items)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await todayCalendarRepository.fetchFollowUps(workspaceID: workspaceID, order: order)
     }
 
     public func fetchRelationshipSnapshot(
         window: RelationshipActivityWindow,
         includeExcluded: Bool = true
     ) async throws -> RelationshipNetworkSnapshot {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [coreStore] in
-                do {
-                    let snapshot = try coreStore.relationshipNetworkSnapshot(
-                        window: window,
-                        includeExcluded: includeExcluded
-                    )
-                    continuation.resume(returning: snapshot)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-    }
-
-    /// Loads a full, consistent app state snapshot synchronously on `ingestQueue` (used by unit tests & screenshot demos).
-    public func loadFullSnapshot(
-        mapActivityWindow: RelationshipActivityWindow,
-        selectedTodayWorkspaceID: String?,
-        todayOrder: InboxQuery.Order = .oldestFirst,
-        inboxScope: InboxQuery.Scope,
-        inboxReadFilter: InboxQuery.ReadFilter,
-        inboxSearch: String,
-        inboxOrder: InboxQuery.Order,
-        inboxLimit: Int = CaptureService.defaultInboxPageSize,
-        includeUnreadCount: Bool
-    ) throws -> AppReloadSnapshot {
-        try ingestQueue.sync {
-            try loadFullSnapshotLocked(
-                mapActivityWindow: mapActivityWindow,
-                selectedTodayWorkspaceID: selectedTodayWorkspaceID,
-                todayOrder: todayOrder,
-                inboxScope: inboxScope,
-                inboxReadFilter: inboxReadFilter,
-                inboxSearch: inboxSearch,
-                inboxOrder: inboxOrder,
-                inboxLimit: inboxLimit,
-                includeUnreadCount: includeUnreadCount
-            )
-        }
-    }
-
-    /// Loads a full, consistent app state snapshot off the main thread on `ingestQueue`
-    /// so foregrounding, CloudKit sync completion, and mutations never block `@MainActor`.
-    public func fetchFullSnapshot(
-        mapActivityWindow: RelationshipActivityWindow,
-        selectedTodayWorkspaceID: String?,
-        todayOrder: InboxQuery.Order = .oldestFirst,
-        inboxScope: InboxQuery.Scope,
-        inboxReadFilter: InboxQuery.ReadFilter,
-        inboxSearch: String,
-        inboxOrder: InboxQuery.Order,
-        inboxLimit: Int = CaptureService.defaultInboxPageSize,
-        includeUnreadCount: Bool
-    ) async throws -> AppReloadSnapshot {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [self] in
-                do {
-                    let snapshot = try self.loadFullSnapshotLocked(
-                        mapActivityWindow: mapActivityWindow,
-                        selectedTodayWorkspaceID: selectedTodayWorkspaceID,
-                        todayOrder: todayOrder,
-                        inboxScope: inboxScope,
-                        inboxReadFilter: inboxReadFilter,
-                        inboxSearch: inboxSearch,
-                        inboxOrder: inboxOrder,
-                        inboxLimit: inboxLimit,
-                        includeUnreadCount: includeUnreadCount
-                    )
-                    continuation.resume(returning: snapshot)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
-    }
-
-    /// Must be called on `ingestQueue`.
-    private func loadFullSnapshotLocked(
-        mapActivityWindow: RelationshipActivityWindow,
-        selectedTodayWorkspaceID: String?,
-        todayOrder: InboxQuery.Order,
-        inboxScope: InboxQuery.Scope,
-        inboxReadFilter: InboxQuery.ReadFilter,
-        inboxSearch: String,
-        inboxOrder: InboxQuery.Order,
-        inboxLimit: Int,
-        includeUnreadCount: Bool
-    ) throws -> AppReloadSnapshot {
-        let settings = try store.loadOrCreateSettings()
-        let summaries = try coreStore.appSummaries()
-        var total = 0
-        var lastCapturedAt: Double?
-        var countByApp: [String: Int] = [:]
-        var lastCapturedByApp: [String: Double] = [:]
-        for summary in summaries {
-            total += summary.count
-            countByApp[summary.appLabel] = summary.count
-            lastCapturedByApp[summary.appLabel] = summary.lastCapturedAt
-            if let existing = lastCapturedAt {
-                lastCapturedAt = max(existing, summary.lastCapturedAt)
-            } else {
-                lastCapturedAt = summary.lastCapturedAt
-            }
-        }
-        let stats = CaptureStats(
-            totalCount: total,
-            lastCapturedAt: lastCapturedAt,
-            countByApp: countByApp,
-            lastCapturedByApp: lastCapturedByApp
-        )
-
-        let coreAppCounts = try coreStore.countCollapsedByApp(
-            matching: InboxQuery(scope: .inbox(app: nil, saved: false), readFilter: .all)
-        )
-
-        let people = try coreStore.people(in: nil)
-        let workspaces = try coreStore.workspaces()
-        let identitiesByPerson = try coreStore.allIdentitiesByPerson()
-        let relationshipSnapshot = try coreStore.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
-        let frequentUnlinkedSenders = try coreStore.frequentUnlinkedSenders(limit: 8)
-
-        var wsMap: [String: Set<String>] = [:]
-        for node in relationshipSnapshot.nodes {
-            wsMap[node.personID] = Set(node.workspaceIDs)
-        }
-
-        let resolvedTodayWS: String?
-        if let selectedTodayWorkspaceID, workspaces.contains(where: { $0.id == selectedTodayWorkspaceID }) {
-            resolvedTodayWS = selectedTodayWorkspaceID
-        } else {
-            resolvedTodayWS = nil
-        }
-
-        let allFollowUps = try coreStore.collapsedInbox(
-            InboxQuery(scope: .followUps, limit: 400, order: todayOrder, workspaceID: nil)
-        )
-        var followUpCounts: [String: Int] = [:]
-        for item in allFollowUps {
-            guard let personID = item.primary.personID,
-                  let memberWorkspaces = wsMap[personID] else { continue }
-            for wsID in memberWorkspaces {
-                followUpCounts[wsID, default: 0] += 1
-            }
-        }
-        let followUps: [HybridInboxItem]
-        if let activeTodayWS = resolvedTodayWS {
-            followUps = try coreStore.collapsedInbox(
-                InboxQuery(scope: .followUps, limit: 400, order: todayOrder, workspaceID: activeTodayWS)
-            )
-        } else {
-            followUps = allFollowUps
-        }
-
-        let personalNotes = try coreStore.personalNotes()
-        let noteFolders = try coreStore.noteFolders()
-        let hideRules = try coreStore.inboxFilters()
-        let customHideRules = try coreStore.customHideRules()
-        let executionLogs = try store.fetchExecutionLogs(limit: 50)
-        let isSyncPaired = try coreStore.canDeviceSync(settings.deviceID)
-        let autoSyncEnabled = try coreStore.isAutoSyncEnabled()
-        let syncDevices = try coreStore.syncDevices()
-        let localPrunedBefore = try coreStore.localPrunedBeforeTimestamp()
-
-        let pageLimit = max(1, inboxLimit)
-        let inboxQuery = InboxQuery(
-            scope: inboxScope,
-            search: inboxSearch,
-            limit: pageLimit + 1,
-            readFilter: inboxReadFilter,
-            order: inboxOrder
-        )
-        let fetchedItems = try coreStore.collapsedInbox(inboxQuery)
-        let hasMoreInboxItems = fetchedItems.count > pageLimit
-        let hybridItems = hasMoreInboxItems ? Array(fetchedItems.prefix(pageLimit)) : fetchedItems
-
-        let appCountScope = Self.scopeWithoutAppFilter(inboxScope)
-        let scopedAppCounts: [String: Int]
-        if appCountScope == .inbox(app: nil, saved: false), inboxReadFilter == .all, inboxSearch.isEmpty {
-            scopedAppCounts = coreAppCounts
-        } else {
-            scopedAppCounts = try coreStore.countCollapsedByApp(
-                matching: InboxQuery(scope: appCountScope, search: inboxSearch, readFilter: inboxReadFilter)
-            )
-        }
-
-        let scopedUnreadCount: Int
-        if includeUnreadCount {
-            if inboxReadFilter == .unread {
-                if let app = Self.appFilter(in: inboxScope) {
-                    scopedUnreadCount = scopedAppCounts[app] ?? 0
-                } else {
-                    scopedUnreadCount = scopedAppCounts.values.reduce(0, +)
-                }
-            } else {
-                let unreadQuery = InboxQuery(scope: inboxScope, search: inboxSearch, limit: 1, readFilter: .unread)
-                scopedUnreadCount = try coreStore.countUnread(matching: unreadQuery, excludeHidden: false)
-            }
-        } else {
-            scopedUnreadCount = 0
-        }
-
-        return AppReloadSnapshot(
-            settings: settings,
-            stats: stats,
-            coreAppCounts: coreAppCounts,
-            scopedAppCounts: scopedAppCounts,
-            people: people,
-            workspaces: workspaces,
-            identitiesByPerson: identitiesByPerson,
-            relationshipSnapshot: relationshipSnapshot,
-            workspaceIDsByPerson: wsMap,
-            allFollowUpsCount: allFollowUps.count,
-            todayFollowUpCountsByWorkspace: followUpCounts,
-            followUps: followUps,
-            resolvedTodayWorkspaceID: resolvedTodayWS,
-            personalNotes: personalNotes,
-            noteFolders: noteFolders,
-            hideRules: hideRules,
-            customHideRules: customHideRules,
-            executionLogs: executionLogs,
-            isSyncPaired: isSyncPaired,
-            autoSyncEnabled: autoSyncEnabled,
-            syncDevices: syncDevices,
-            localPrunedBefore: localPrunedBefore,
-            hybridItems: hybridItems,
-            hasMoreInboxItems: hasMoreInboxItems,
-            scopedUnreadCount: scopedUnreadCount,
-            frequentUnlinkedSenders: frequentUnlinkedSenders
-        )
+        try await peopleRepository.fetchRelationshipSnapshot(window: window, includeExcluded: includeExcluded)
     }
 
     @discardableResult
@@ -990,6 +637,45 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func fetchAppleContactLinks() async throws -> [String: AppleContactLinkRecord] {
+        try await peopleRepository.fetchAppleContactLinks()
+    }
+
+    /// Fetches a single person's cached device-local Apple Contact avatar thumbnail off the main thread.
+    public func fetchAppleContactAvatarData(for personID: String) async throws -> Data? {
+        try await peopleRepository.fetchAppleContactAvatarData(for: personID)
+    }
+
+    @discardableResult
+    public func applyAppleContactsSyncAsync(
+        plan: AppleContactsSyncPlan,
+        includedAutoLinkIDs: Set<String>,
+        nameMatchDecisions: [String: AppleContactMergeDecision],
+        includedNewContactIDs: Set<String>,
+        originLabel: String = "iPhone"
+    ) async throws -> AppleContactsSyncResult {
+        try await peopleRepository.applyAppleContactsSync(
+            plan: plan,
+            includedAutoLinkIDs: includedAutoLinkIDs,
+            nameMatchDecisions: nameMatchDecisions,
+            includedNewContactIDs: includedNewContactIDs,
+            originLabel: originLabel
+        )
+    }
+
+    public func unlinkAppleContactAsync(for personID: String) async throws {
+        try await peopleRepository.unlinkAppleContact(for: personID)
+    }
+
+    @discardableResult
+    public func disconnectAppleContactsAsync(removeUntouched: Bool) async throws -> AppleContactsDisconnectResult {
+        try await peopleRepository.disconnectAppleContacts(removeUntouched: removeUntouched)
+    }
+
+    public func mergePersonAsync(sourceID: String, intoTargetID targetID: String) async throws {
+        try await peopleRepository.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+    }
+
     @discardableResult
     public func deleteObservations(_ ids: [Int64]) throws -> Int {
         try ingestQueue.sync {
@@ -1213,6 +899,10 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func fetchLocalPrunedBeforeTimestamp() async throws -> Double? {
+        try await settingsSyncRepository.fetchLocalPrunedBeforeTimestamp()
+    }
+
     public func databaseFileSizeBytes() -> Int64 {
         let fm = FileManager.default
         let paths = [
@@ -1249,11 +939,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func runSync(using transport: any SyncTransport) async throws -> SyncRunResult {
-        let deviceID = try settings().deviceID
-        let coordinator = HybridSyncCoordinator(store: coreStore, transport: transport)
-        let result = try await coordinator.syncNow(localDeviceID: deviceID)
-        notifyChanged()
-        return result
+        try await settingsSyncRepository.runSync(using: transport)
     }
 
     // MARK: - Settings & Telemetry
@@ -1609,15 +1295,15 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     internal func performMaintenanceBarrierForTesting(_ work: () -> Void) {
-        ingestQueue.sync(execute: work)
+        coordinator.withBlockedWriteQueueForTesting(work)
     }
 
     public static let darwinChangeNotificationName = "com.notifdex.ios.captureStoreDidChange"
 
-    private func notifyChanged() {
+    private static func postLegacyChangeNotifications() {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(Self.darwinChangeNotificationName as CFString),
+            CFNotificationName(darwinChangeNotificationName as CFString),
             nil,
             nil,
             true
@@ -1625,6 +1311,10 @@ public final class CaptureService: @unchecked Sendable {
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .notifdexCaptureStoreDidChange, object: nil)
         }
+    }
+
+    private func notifyChanged(_ domains: StoreChangeDomain = .all) {
+        changeBus.publish(domains)
     }
 }
 

@@ -1,3 +1,4 @@
+import NotifdexCore
 import SafariServices
 import SwiftUI
 import UIKit
@@ -22,18 +23,18 @@ enum SetupHubSection: String, CaseIterable, Identifiable {
 }
 
 struct RootTabView: View {
-    @ObservedObject var viewModel: AppViewModel
+    @Bindable var dependencies: AppDependencies
     @AppStorage("notifdex.ios.hasSeenWelcome") private var hasSeenWelcome = false
     @State private var tabCoordinator: TabSelectionCoordinator
     @State private var showingWelcome = false
     private let initialSetupSection: SetupHubSection
 
     init(
-        viewModel: AppViewModel,
+        dependencies: AppDependencies,
         initialTab: Tab = .inbox,
         initialSetupSection: SetupHubSection = .capture
     ) {
-        self.viewModel = viewModel
+        self.dependencies = dependencies
         _tabCoordinator = State(initialValue: TabSelectionCoordinator(selectedTab: initialTab))
         self.initialSetupSection = initialSetupSection
     }
@@ -53,53 +54,79 @@ struct RootTabView: View {
         )
     }
 
+    private var peopleAlertActions: PersonProfileAlertActions {
+        PersonProfileAlertActions(
+            canOpenAlertApp: { dependencies.canOpenAlertApp($0) },
+            openAlertApp: { dependencies.openAlertApp($0) },
+            toggleRead: { dependencies.inboxStore.toggleRead($0) },
+            toggleFlag: { dependencies.inboxStore.toggleFlag($0) },
+            toggleSaved: { dependencies.inboxStore.toggleSaved($0) },
+            makeAlertDetailSheet: { item in
+                AnyView(AlertDetailSheet(item: item, dependencies: dependencies))
+            }
+        )
+    }
+
     var body: some View {
         TabView(selection: tabSelection) {
-            InboxView(
-                viewModel: viewModel,
+            InboxScreen(
+                store: dependencies.inboxStore,
+                dependencies: dependencies,
                 scrollToTopToken: tabCoordinator.inboxScrollToTopToken,
                 onOpenCapture: { tabCoordinator.select(.setup) }
             )
-                .tabItem {
-                    Label("Inbox", systemImage: "tray.full.fill")
-                }
-                .tag(Tab.inbox)
+            .tabItem {
+                Label("Inbox", systemImage: "tray.full.fill")
+            }
+            .tag(Tab.inbox)
 
-            TodayView(viewModel: viewModel)
-                .tabItem {
-                    Label("Today", systemImage: "calendar.badge.clock")
-                }
-                .badge(viewModel.followUps.count)
-                .tag(Tab.today)
+            TodayScreen(
+                store: dependencies.todayStore,
+                dependencies: dependencies
+            )
+            .tabItem {
+                Label("Today", systemImage: "calendar.badge.clock")
+            }
+            .badge(dependencies.todayStore.allFollowUpsCount)
+            .tag(Tab.today)
 
-            PeopleView(viewModel: viewModel)
-                .tabItem {
-                    Label("People", systemImage: "person.2.fill")
-                }
-                .tag(Tab.people)
+            PeopleDirectoryScreen(
+                store: dependencies.peopleStore,
+                alertActions: peopleAlertActions
+            )
+            .tabItem {
+                Label("People", systemImage: "person.2.fill")
+            }
+            .tag(Tab.people)
 
-            NotesView(viewModel: viewModel)
-                .tabItem {
-                    Label("Notes", systemImage: "note.text")
-                }
-                .tag(Tab.notes)
+            NotesScreen(
+                store: dependencies.notesStore,
+                onToast: { dependencies.showToast($0) }
+            )
+            .tabItem {
+                Label("Notes", systemImage: "note.text")
+            }
+            .tag(Tab.notes)
 
             SetupHubView(
-                viewModel: viewModel,
+                dependencies: dependencies,
                 initialSection: initialSetupSection,
                 onShowWelcome: { showingWelcome = true }
             )
-                .tabItem {
-                    Label("Setup", systemImage: "bolt.badge.automatic.fill")
-                }
-                .tag(Tab.setup)
+            .tabItem {
+                Label("Setup", systemImage: "bolt.badge.automatic.fill")
+            }
+            .tag(Tab.setup)
         }
         .tint(NotifdexTheme.prussian)
+        .onChange(of: tabCoordinator.selectedTab) { _, activeTab in
+            syncActiveStores(for: activeTab)
+        }
         .overlay(alignment: .bottom) {
-            if let toast = viewModel.toastMessage {
+            if let toast = dependencies.toastMessage {
                 HStack(spacing: 10) {
                     Button {
-                        viewModel.dismissToast()
+                        dependencies.dismissToast()
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle.fill")
@@ -112,10 +139,10 @@ struct RootTabView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if viewModel.toastUndoAction != nil {
+                    if dependencies.toastUndoAction != nil {
                         Button("Undo") {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            viewModel.performToastUndo()
+                            dependencies.performToastUndo()
                         }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(NotifdexTheme.prussian)
@@ -131,10 +158,14 @@ struct RootTabView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.snappy(duration: 0.28), value: viewModel.toastMessage)
+        .animation(.snappy(duration: 0.28), value: dependencies.toastMessage)
         .onAppear {
-            if !viewModel.isScreenshotDemo && !hasSeenWelcome && viewModel.stats.totalCount == 0 {
-                showingWelcome = true
+            syncActiveStores(for: tabCoordinator.selectedTab)
+            evaluateWelcomeSheetIfNeeded()
+        }
+        .onChange(of: dependencies.inboxStore.hasCompletedInitialLoad) { _, completed in
+            if completed {
+                evaluateWelcomeSheetIfNeeded()
             }
         }
         .sheet(isPresented: $showingWelcome, onDismiss: { hasSeenWelcome = true }) {
@@ -143,7 +174,7 @@ struct RootTabView: View {
                     hasSeenWelcome = true
                     showingWelcome = false
                     tabCoordinator.select(.setup)
-                    viewModel.openShortcutInstallLink(afterSheetDismissal: true)
+                    dependencies.openShortcutInstallLink(afterSheetDismissal: true)
                 },
                 onSetupCapture: {
                     hasSeenWelcome = true
@@ -154,13 +185,13 @@ struct RootTabView: View {
                     hasSeenWelcome = true
                     showingWelcome = false
                     tabCoordinator.select(.inbox)
-                    viewModel.loadSampleAlerts()
+                    dependencies.loadSampleAlerts()
                 },
                 onWatchWalkthrough: {
                     hasSeenWelcome = true
                     showingWelcome = false
                     tabCoordinator.select(.setup)
-                    viewModel.openSetupWalkthrough(afterSheetDismissal: true)
+                    dependencies.openSetupWalkthrough(afterSheetDismissal: true)
                 },
                 onDismiss: {
                     hasSeenWelcome = true
@@ -168,31 +199,57 @@ struct RootTabView: View {
                 }
             )
         }
-        .sheet(item: $viewModel.safariSheetItem) { item in
+        .sheet(item: $dependencies.safariSheetItem) { item in
             InAppSafariSheet(url: item.url)
                 .ignoresSafeArea()
         }
-        .sheet(item: $viewModel.pendingPrivacyPlan) { presentation in
-            IOSPrivacyChangePlanSheet(
+        .sheet(
+            item: Binding(
+                get: { dependencies.settingsStore.pendingPrivacyPlan },
+                set: { dependencies.settingsStore.pendingPrivacyPlan = $0 }
+            )
+        ) { presentation in
+            PrivacyChangePlanSheetContent(
                 presentation: presentation,
-                onConfirm: { viewModel.confirmPendingPrivacyPlan() },
-                onCancel: { viewModel.cancelPendingPrivacyPlan() }
+                onConfirm: { Task { await dependencies.settingsStore.confirmPendingPrivacyPlan() } },
+                onCancel: { dependencies.settingsStore.cancelPendingPrivacyPlan() }
             )
         }
+    }
+
+    private func evaluateWelcomeSheetIfNeeded() {
+        guard !dependencies.isScreenshotDemo,
+              !hasSeenWelcome,
+              dependencies.inboxStore.hasCompletedInitialLoad,
+              dependencies.inboxStore.items.isEmpty else {
+            return
+        }
+        showingWelcome = true
+    }
+
+    private func syncActiveStores(for tab: Tab) {
+        dependencies.inboxStore.setActive(tab == .inbox)
+        dependencies.todayStore.setActive(tab == .today)
+        if tab == .people {
+            dependencies.peopleStore.observedApps = Array(dependencies.inboxStore.coreAppCounts.keys).sorted()
+        }
+        dependencies.peopleStore.setActive(tab == .people)
+        dependencies.notesStore.setActive(tab == .notes)
+        dependencies.settingsStore.setActive(tab == .setup)
     }
 }
 
 private struct SetupHubView: View {
-    @ObservedObject var viewModel: AppViewModel
+    let dependencies: AppDependencies
     let onShowWelcome: () -> Void
     @State private var section: SetupHubSection
 
     init(
-        viewModel: AppViewModel,
+        dependencies: AppDependencies,
         initialSection: SetupHubSection = .capture,
         onShowWelcome: @escaping () -> Void
     ) {
-        self.viewModel = viewModel
+        self.dependencies = dependencies
         self.onShowWelcome = onShowWelcome
         _section = State(initialValue: initialSection)
     }
@@ -211,20 +268,44 @@ private struct SetupHubView: View {
 
                 switch section {
                 case .capture:
-                    CaptureSetupView(viewModel: viewModel, embedded: true)
+                    CaptureSetupScreen(
+                        store: dependencies.settingsStore,
+                        embedded: true,
+                        onInstallShortcut: { dependencies.openShortcutInstallLink(afterSheetDismissal: $0) },
+                        onWatchWalkthrough: { dependencies.openSetupWalkthrough(afterSheetDismissal: $0) },
+                        onOpenShortcuts: { dependencies.openShortcutsAutomations() }
+                    )
                 case .privacy:
-                    PrivacyControlView(
-                        viewModel: viewModel,
+                    PrivacyControlScreen(
+                        store: dependencies.settingsStore,
                         embedded: true,
                         onOpenCapture: { section = .capture },
-                        onOpenSync: { section = .sync }
+                        onOpenSync: { section = .sync },
+                        onSyncNow: { dependencies.syncNowWithCloudKit() }
                     )
                 case .sync:
-                    SettingsView(
-                        viewModel: viewModel,
+                    SettingsScreen(
+                        store: dependencies.settingsStore,
                         embedded: true,
                         onShowWelcome: onShowWelcome,
-                        onOpenPrivacy: { section = .privacy }
+                        onOpenPrivacy: { section = .privacy },
+                        onSyncNow: { dependencies.syncNowWithCloudKit() },
+                        onLoadSamples: { dependencies.loadSampleAlerts() },
+                        onRequestEnableSync: { dependencies.settingsStore.requestEnableCloudKitSync() },
+                        onRequestSetAutoSync: { dependencies.settingsStore.requestSetAutoSyncEnabled($0) },
+                        communitySection: {
+                            Section {
+                                ForEach(NotifdexCommunityLinks.all) { item in
+                                    Link(destination: item.url) {
+                                        SettingsCommunityLinkRow(item: item)
+                                    }
+                                }
+                            } header: {
+                                Text("Community & Support")
+                            } footer: {
+                                Text("Optional external channels for questions, bug reports, and product updates.")
+                            }
+                        }
                     )
                 }
             }

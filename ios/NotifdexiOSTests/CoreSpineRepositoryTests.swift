@@ -1,0 +1,296 @@
+import Foundation
+import NotifdexCore
+import XCTest
+@testable import NotifdexiOS
+
+final class CoreSpineRepositoryTests: XCTestCase {
+    private var tempDir: URL!
+    private var dbURL: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CoreSpineRepositoryTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        dbURL = tempDir.appendingPathComponent("ios-capture.db")
+    }
+
+    override func tearDownWithError() throws {
+        if let tempDir {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        try super.tearDownWithError()
+    }
+
+    private func makeService() throws -> CaptureService {
+        let store = try NotificationStore(databaseURL: dbURL)
+        return CaptureService(store: store)
+    }
+
+    // MARK: - 1. CaptureIngestService & Shortcuts Isolation
+
+    func testCaptureNotificationIntentWorksWithStandaloneCaptureIngestService() throws {
+        let store = try NotificationStore(databaseURL: dbURL)
+        let coreURL = tempDir.appendingPathComponent("notifdex-core.db")
+        let coreStore = try CaptureStore(path: coreURL.path)
+        let ingestService = CaptureIngestService(
+            store: store,
+            coreStore: coreStore,
+            coreDatabaseURL: coreURL
+        )
+
+        let message = try CaptureNotificationIntent.execute(
+            app: "Messages",
+            title: "Maya Lin",
+            subtitle: nil,
+            body: "Standalone ingest works without AppViewModel",
+            receivedAt: Date(timeIntervalSince1970: 1_765_500_000),
+            ingestService: ingestService
+        )
+        XCTAssertTrue(message.contains("Captured Messages"))
+        XCTAssertEqual(try coreStore.observationCount(), 1)
+    }
+
+    // MARK: - 2. DatabaseCoordinator Concurrent WAL Reads & Instrumentation
+
+    func testDatabaseCoordinatorExecutesConcurrentWALReadsInParallelAndTracksDomains() async throws {
+        let service = try makeService()
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Concurrency Check",
+            subtitle: nil,
+            body: "WAL read pool test",
+            receivedAt: Date(timeIntervalSince1970: 1_765_500_100)
+        ))
+        service.coordinator.resetReadCounts()
+
+        // Use two semaphores to prove reader B enters its SQLite read while reader A is still inside its read.
+        // If reads serialized behind a single queue, this would deadlock/timeout.
+        let readerAEntered = DispatchSemaphore(value: 0)
+        let readerBEntered = DispatchSemaphore(value: 0)
+
+        let coord = service.coordinator
+        async let countA: Int = coord.read(domain: .inbox) { store in
+            XCTAssertTrue(store.isReadOnly, "Pooled reader must be strictly read-only (PRAGMA query_only = ON)")
+            let count = try store.observationCount()
+            readerAEntered.signal()
+            let overlap = readerBEntered.wait(timeout: .now() + 3.0)
+            XCTAssertEqual(overlap, .success, "Second WAL reader should execute concurrently while first reader is active")
+            return count
+        }
+
+        async let countB: Int = coord.read(domain: .people) { store in
+            XCTAssertTrue(store.isReadOnly, "Pooled reader must be strictly read-only (PRAGMA query_only = ON)")
+            _ = readerAEntered.wait(timeout: .now() + 3.0)
+            let count = try store.observationCount()
+            readerBEntered.signal()
+            return count
+        }
+
+        let (a, b) = try await (countA, countB)
+        XCTAssertEqual(a, 1)
+        XCTAssertEqual(b, 1)
+
+        let metrics = coord.readCountsSnapshot()
+        XCTAssertEqual(metrics[.inbox], 1)
+        XCTAssertEqual(metrics[.people], 1)
+        XCTAssertNil(metrics[.notes])
+        XCTAssertNil(metrics[.followUps])
+    }
+
+    // MARK: - 3. StoreChangeBus Multi-Subscriber Fan-Out
+
+    func testStoreChangeBusFansOutToMultipleSubscribersAndFiltersByDomain() async {
+        let bus = StoreChangeBus()
+        let streamA = bus.events()
+        let streamB = bus.events()
+        let peopleOnly = bus.events(matching: [.people])
+
+        let taskA = Task<[StoreChangeDomain], Never> {
+            var received: [StoreChangeDomain] = []
+            for await event in streamA {
+                received.append(event)
+                if received.count == 2 { break }
+            }
+            return received
+        }
+
+        let taskB = Task<[StoreChangeDomain], Never> {
+            var received: [StoreChangeDomain] = []
+            for await event in streamB {
+                received.append(event)
+                if received.count == 2 { break }
+            }
+            return received
+        }
+
+        let taskPeople = Task<[StoreChangeDomain], Never> {
+            var received: [StoreChangeDomain] = []
+            for await event in peopleOnly {
+                received.append(event)
+                if received.count == 1 { break }
+            }
+            return received
+        }
+
+        // Wait briefly for all 3 subscribers to register.
+        for _ in 0..<50 where bus.subscriberCount < 3 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(bus.subscriberCount, 3)
+
+        bus.publish([.inbox])
+        bus.publish([.people, .inbox])
+
+        let receivedA = await taskA.value
+        let receivedB = await taskB.value
+        let receivedPeople = await taskPeople.value
+
+        XCTAssertEqual(receivedA, [[.inbox], [.people, .inbox]])
+        XCTAssertEqual(receivedB, [[.inbox], [.people, .inbox]])
+        XCTAssertEqual(receivedPeople, [[.people, .inbox]])
+    }
+
+    // MARK: - 4. InboxRepository Keyset Pagination & Domain Events
+
+    func testInboxRepositoryKeysetPaginationCoversAllItemsWithoutDuplicatesOrGaps() async throws {
+        let service = try makeService()
+        let base = 1_765_600_000.0
+        for index in 0..<7 {
+            _ = try service.ingest(IncomingNotificationPayload(
+                app: "Messages",
+                title: "Sender \(index)",
+                subtitle: nil,
+                body: "Message body \(index)",
+                receivedAt: Date(timeIntervalSince1970: base + Double(index * 60))
+            ))
+        }
+
+        // Newest-first pagination in pages of 3 -> 3 + 3 + 1 = 7 distinct items.
+        var collectedNewest: [Int64] = []
+        var anchor: InboxPageAnchor? = nil
+        var pages = 0
+        repeat {
+            let page = try await service.inboxRepository.fetchPage(
+                order: .newestFirst,
+                limit: 3,
+                after: anchor
+            )
+            collectedNewest.append(contentsOf: page.items.map(\.id))
+            anchor = page.nextAnchor
+            pages += 1
+            if !page.hasMore {
+                XCTAssertNil(page.nextAnchor)
+            }
+        } while anchor != nil
+
+        XCTAssertEqual(pages, 3)
+        XCTAssertEqual(collectedNewest.count, 7)
+        XCTAssertEqual(Set(collectedNewest).count, 7)
+
+        // Oldest-first pagination returns the exact reverse order.
+        var collectedOldest: [Int64] = []
+        anchor = nil
+        repeat {
+            let page = try await service.inboxRepository.fetchPage(
+                order: .oldestFirst,
+                limit: 3,
+                after: anchor
+            )
+            collectedOldest.append(contentsOf: page.items.map(\.id))
+            anchor = page.nextAnchor
+        } while anchor != nil
+
+        XCTAssertEqual(collectedOldest, collectedNewest.reversed())
+    }
+
+    func testRepositoriesPublishExactAffectedDomains() async throws {
+        let service = try makeService()
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Mail",
+            title: "Domain Event Test",
+            subtitle: nil,
+            body: "Check domain invalidation",
+            receivedAt: Date(timeIntervalSince1970: 1_765_700_000)
+        ))
+        let firstPage = try await service.inboxRepository.fetchPage(limit: 10)
+        let obsID = try XCTUnwrap(firstPage.items.first?.id)
+
+        let stream = service.changeBus.events()
+        let collector = Task<[StoreChangeDomain], Never> {
+            var events: [StoreChangeDomain] = []
+            for await event in stream {
+                events.append(event)
+                if events.count == 3 { break }
+            }
+            return events
+        }
+        for _ in 0..<50 where service.changeBus.subscriberCount < 1 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        _ = try await service.inboxRepository.setRead([obsID], read: true)
+        try await service.todayCalendarRepository.scheduleFollowUp(obsID, dueAt: 1_765_703_600)
+        try await service.notesRepository.savePersonalNote(folderID: nil, title: "Standup", body: "Notes body")
+
+        let events = await collector.value
+        XCTAssertEqual(events, [
+            [.inbox],
+            [.inbox, .followUps],
+            [.notes]
+        ])
+    }
+
+    // MARK: - 5. Domain Repositories End-to-End (People, Today, Notes, SettingsSync)
+
+    func testDomainRepositoriesWorkIndependentlyAndPreserveZeroCrossDomainReads() async throws {
+        let service = try makeService()
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Mail",
+            title: "Priya Nair",
+            subtitle: nil,
+            body: "Follow up on launch",
+            receivedAt: Date(timeIntervalSince1970: 1_765_800_000)
+        ))
+
+        // Inbox-only fetch records only .inbox reads — zero People, Today, Notes, or Logs reads.
+        service.coordinator.resetReadCounts()
+        let inboxPage = try await service.inboxRepository.fetchPage(limit: 50)
+        XCTAssertEqual(inboxPage.items.count, 1)
+        let afterInbox = service.coordinator.readCountsSnapshot()
+        XCTAssertEqual(afterInbox[.inbox], 1)
+        XCTAssertNil(afterInbox[.people])
+        XCTAssertNil(afterInbox[.followUps])
+        XCTAssertNil(afterInbox[.notes])
+        XCTAssertNil(afterInbox[.logs])
+
+        // People + Workspace + Today follow-up snapshot.
+        let wsID = try await service.peopleRepository.createWorkspace(name: "Work")
+        let personID = try await service.peopleRepository.createPerson(
+            name: "Priya Nair",
+            linking: inboxPage.items[0].id,
+            workspaces: [wsID]
+        )
+        try await service.todayCalendarRepository.scheduleFollowUp(inboxPage.items[0].id, dueAt: 1_765_803_600)
+
+        let directory = try await service.peopleRepository.fetchDirectory()
+        XCTAssertEqual(directory.people.map(\.id), [personID])
+        XCTAssertEqual(directory.workspaceIDsByPerson[personID], [wsID])
+
+        let todaySnapshot = try await service.todayCalendarRepository.fetchFollowUpsSnapshot(workspaceID: wsID)
+        XCTAssertEqual(todaySnapshot.allFollowUpsCount, 1)
+        XCTAssertEqual(todaySnapshot.countsByWorkspace[wsID], 1)
+        XCTAssertEqual(todaySnapshot.items.count, 1)
+
+        // Notes repository round-trip.
+        try await service.notesRepository.savePersonalNote(folderID: nil, title: "Launch Plan", body: "Ship stack 2")
+        let notesSnapshot = try await service.notesRepository.fetchNotesSnapshot()
+        XCTAssertEqual(notesSnapshot.notes.count, 1)
+        XCTAssertEqual(notesSnapshot.notes[0].title, "Launch Plan")
+
+        // SettingsSync repository round-trip.
+        let settingsSnapshot = try await service.settingsSyncRepository.fetchSnapshot()
+        XCTAssertEqual(settingsSnapshot.stats.totalCount, 1)
+        XCTAssertFalse(settingsSnapshot.isSyncPaired)
+    }
+}

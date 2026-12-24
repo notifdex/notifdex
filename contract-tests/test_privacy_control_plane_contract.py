@@ -127,10 +127,14 @@ class PrivacyControlPlaneContractTests(unittest.TestCase):
         )
 
     def test_banned_overclaims_absent_and_honest_disclosures_present(self):
+        ios_privacy_files = sorted((ROOT / "ios" / "NotifdexiOS" / "Features" / "Settings").glob("Privacy*.swift"))
+        self.assertTrue(ios_privacy_files, "Missing iOS PrivacyControl feature files")
+        ios_privacy_combined = "\n".join(p.read_text(encoding="utf-8") for p in ios_privacy_files)
+
         audited_files = [
             ROOT / "Sources" / "NotifdexApp" / "PrivacyWorkspaceView.swift",
             ROOT / "Sources" / "NotifdexApp" / "PrivacyChangePlanSheet.swift",
-            ROOT / "ios" / "NotifdexiOS" / "UI" / "PrivacyControlView.swift",
+            *ios_privacy_files,
             ROOT / "website" / "src" / "privacy.html",
             ROOT / "website" / "src" / "agents.html",
         ]
@@ -151,16 +155,15 @@ class PrivacyControlPlaneContractTests(unittest.TestCase):
                 )
 
         # Non-legal-advice disclaimer must appear on macOS, iOS, and website privacy surfaces.
-        for path in (
-            ROOT / "Sources" / "NotifdexApp" / "PrivacyWorkspaceView.swift",
-            ROOT / "Sources" / "NotifdexApp" / "PrivacyChangePlanSheet.swift",
-            ROOT / "ios" / "NotifdexiOS" / "UI" / "PrivacyControlView.swift",
-            ROOT / "website" / "src" / "privacy.html",
+        for label, text in (
+            ("PrivacyWorkspaceView.swift", (ROOT / "Sources" / "NotifdexApp" / "PrivacyWorkspaceView.swift").read_text(encoding="utf-8")),
+            ("PrivacyChangePlanSheet.swift", (ROOT / "Sources" / "NotifdexApp" / "PrivacyChangePlanSheet.swift").read_text(encoding="utf-8")),
+            ("ios/NotifdexiOS/Features/Settings/Privacy*.swift", ios_privacy_combined),
+            ("website/src/privacy.html", (ROOT / "website" / "src" / "privacy.html").read_text(encoding="utf-8")),
         ):
-            text = path.read_text(encoding="utf-8")
             self.assertIsNotNone(
                 re.search(r"(?:not|do not constitute)\s+legal\s+advice", text, re.IGNORECASE),
-                f"{path.relative_to(ROOT)} missing non-legal-advice disclaimer",
+                f"{label} missing non-legal-advice disclaimer",
             )
 
         # #344 cloud-vs-local LLM irreversibility warning must be explicit on macOS & website.
@@ -178,18 +181,17 @@ class PrivacyControlPlaneContractTests(unittest.TestCase):
             )
 
         # #231 remote snapshot retention & #354 telemetry vs Apple OS diagnostics split.
-        for path in (
-            ROOT / "Sources" / "NotifdexApp" / "PrivacyWorkspaceView.swift",
-            ROOT / "ios" / "NotifdexiOS" / "UI" / "PrivacyControlView.swift",
-            ROOT / "website" / "src" / "privacy.html",
+        for label, text in (
+            ("PrivacyWorkspaceView.swift", (ROOT / "Sources" / "NotifdexApp" / "PrivacyWorkspaceView.swift").read_text(encoding="utf-8")),
+            ("ios/NotifdexiOS/Features/Settings/Privacy*.swift", ios_privacy_combined),
+            ("website/src/privacy.html", (ROOT / "website" / "src" / "privacy.html").read_text(encoding="utf-8")),
         ):
-            text = path.read_text(encoding="utf-8")
-            self.assertIn("Notifdex App Telemetry", text, f"{path.relative_to(ROOT)} missing Notifdex App Telemetry disclosure (#354)")
-            self.assertIn("Apple OS Crash", text, f"{path.relative_to(ROOT)} missing Apple OS Crash & Hang Diagnostics split (#354)")
-            self.assertIn("Hide Rules", text, f"{path.relative_to(ROOT)} missing honest Hide Rules sync disclosure")
+            self.assertIn("Notifdex App Telemetry", text, f"{label} missing Notifdex App Telemetry disclosure (#354)")
+            self.assertIn("Apple OS Crash", text, f"{label} missing Apple OS Crash & Hang Diagnostics split (#354)")
+            self.assertIn("Hide Rules", text, f"{label} missing honest Hide Rules sync disclosure")
             self.assertTrue(
                 "snapshot" in text.lower(),
-                f"{path.relative_to(ROOT)} missing #231 remote iCloud snapshot retention disclosure",
+                f"{label} missing #231 remote iCloud snapshot retention disclosure",
             )
 
     def test_privacy_core_modules_are_pure_and_gate_macos_only_copy(self):
@@ -242,10 +244,17 @@ class PrivacyControlPlaneContractTests(unittest.TestCase):
         self.assertIn("model.requestAgentAccessChange(", local_agent_mac)
         self.assertNotIn("model.updateAgentAccess(", local_agent_mac)
 
-        settings_ios = (ROOT / "ios" / "NotifdexiOS" / "UI" / "SettingsView.swift").read_text(encoding="utf-8")
-        self.assertIn("viewModel.requestEnableCloudKitSync()", settings_ios)
-        self.assertIn("viewModel.requestSetAutoSyncEnabled(", settings_ios)
-        self.assertNotIn("viewModel.enableCloudKitSync()", settings_ios)
+        settings_ios = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in (
+                ROOT / "ios" / "NotifdexiOS" / "UI" / "RootTabView.swift",
+                ROOT / "ios" / "NotifdexiOS" / "Features" / "Settings" / "SettingsScreen.swift",
+            )
+        )
+        self.assertIn("requestEnableCloudKitSync()", settings_ios)
+        self.assertIn("requestSetAutoSyncEnabled(", settings_ios)
+        self.assertNotIn("settingsStore.enableCloudKitSync()", settings_ios)
+        self.assertNotIn("store.enableCloudKitSync()", settings_ios)
 
         # #339 search_people empty-allowlist bypass must stay removed, and CLI must enforce redaction parity.
         mcp_proto = (ROOT / "Sources" / "NotifdexCore" / "AgentMCPProtocol.swift").read_text(encoding="utf-8")

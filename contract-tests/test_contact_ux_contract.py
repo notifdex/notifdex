@@ -120,8 +120,16 @@ class ContactUXContractTests(unittest.TestCase):
 
     def test_notification_rows_display_linked_person_consistently_across_macos_and_ios(self):
         mac_inbox = (APP_DIR / "InboxListView.swift").read_text(encoding="utf-8")
-        ios_inbox = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        ios_today = (ROOT / "ios" / "NotifdexiOS" / "UI" / "TodayView.swift").read_text(encoding="utf-8")
+        ios_inbox = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift", *sorted((ROOT / "ios" / "NotifdexiOS" / "Features" / "Inbox").glob("*.swift"))]
+            if p.is_file()
+        )
+        ios_today = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [ROOT / "ios" / "NotifdexiOS" / "UI" / "TodayView.swift", *sorted((ROOT / "ios" / "NotifdexiOS" / "Features" / "Today").glob("*.swift"))]
+            if p.is_file()
+        )
 
         # macOS row must not suppress the linked person's name when title matches personName.
         self.assertNotIn("entry.personName.caseInsensitiveCompare(trimmedTitle)", mac_inbox)
@@ -157,8 +165,12 @@ class ContactUXContractTests(unittest.TestCase):
         self.assertIn("Frequent people from your notifications", workflow)
         self.assertIn("personRecentNotificationsCard(", workflow)
 
-        ios_people = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
-        self.assertIn("viewModel.peopleDirectorySections", ios_people)
-        self.assertIn("peopleEmptyOnboardingSection", ios_people)
+        ios_people = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift", *sorted((ROOT / "ios" / "NotifdexiOS" / "Features" / "People").glob("*.swift"))]
+            if p.is_file()
+        )
+        self.assertIn("peopleDirectorySections", ios_people)
+        self.assertIn("PeopleDirectoryOnboardingSection", ios_people)
         self.assertIn("profileHeroSection", ios_people)
-        self.assertIn("viewModel.quickAddFrequentSender(", ios_people)
+        self.assertIn("quickAddFrequentSender(", ios_people)

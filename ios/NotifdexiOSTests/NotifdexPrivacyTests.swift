@@ -22,17 +22,17 @@ final class NotifdexPrivacyTests: XCTestCase {
     }
 
     @MainActor
-    private func makeViewModel() throws -> (AppViewModel, CaptureService) {
+    private func makeStore() async throws -> (SettingsSyncStore, CaptureService) {
         let store = try NotificationStore(databaseURL: dbURL)
         let service = CaptureService(store: store)
-        let vm = AppViewModel(service: service, isScreenshotDemo: false, synchronousReloads: true)
-        vm.reload()
-        return (vm, service)
+        let settingsStore = SettingsSyncStore(service: service, isScreenshotDemo: false)
+        await settingsStore.reloadCoreState()
+        return (settingsStore, service)
     }
 
     @MainActor
-    func testIOSPrivacyProjectionReflectsLiveStateAndExcludesDesktopOnlyPolicy() throws {
-        let (vm, service) = try makeViewModel()
+    func testIOSPrivacyProjectionReflectsLiveStateAndExcludesDesktopOnlyPolicy() async throws {
+        let (vm, service) = try await makeStore()
 
         // Default iOS state is Local Only, unpaused, with default enabled apps and no desktop-only section.
         let initialSpec = vm.privacyPolicySpec
@@ -48,9 +48,9 @@ final class NotifdexPrivacyTests: XCTestCase {
         )
 
         // Single source of truth: pausing capture updates projected spec immediately.
-        vm.setPaused(true)
+        await vm.setPaused(true)
         XCTAssertTrue(vm.privacyPolicySpec.capture.paused)
-        vm.setPaused(false)
+        await vm.setPaused(false)
         XCTAssertFalse(vm.privacyPolicySpec.capture.paused)
 
         // Storage cleanup watermark flows into projected retention spec.
@@ -66,14 +66,14 @@ final class NotifdexPrivacyTests: XCTestCase {
             protection: .none,
             now: 1_765_000_000
         )
-        vm.reload()
+        await vm.reloadCoreState()
         XCTAssertNotNil(vm.localPrunedBefore)
         XCTAssertEqual(vm.privacyPolicySpec.retention.localPrunedBefore, vm.localPrunedBefore)
     }
 
     @MainActor
-    func testWideningSyncRequiresPlanConfirmationAndTighteningIsFrictionless() throws {
-        let (vm, service) = try makeViewModel()
+    func testWideningSyncRequiresPlanConfirmationAndTighteningIsFrictionless() async throws {
+        let (vm, service) = try await makeStore()
 
         // Seed a local alert to prove tightening back to Local Only never deletes local alerts.
         _ = try service.ingest(IncomingNotificationPayload(
@@ -83,7 +83,7 @@ final class NotifdexPrivacyTests: XCTestCase {
             body: "Keep my local history",
             receivedAt: Date(timeIntervalSince1970: 1_765_000_100)
         ))
-        vm.reload()
+        await vm.reloadCoreState()
         XCTAssertEqual(vm.stats.totalCount, 1)
 
         // Widening Local Only -> Private Apple Sync MUST present a confirmation plan first.
@@ -109,7 +109,7 @@ final class NotifdexPrivacyTests: XCTestCase {
         XCTAssertFalse(vm.isSyncPaired)
 
         // Confirming pairs iPhone for Private Apple Sync.
-        vm.confirmPendingPrivacyPlan()
+        await vm.confirmPendingPrivacyPlan()
         XCTAssertNil(vm.pendingPrivacyPlan)
         XCTAssertTrue(vm.isSyncPaired)
         XCTAssertTrue(vm.autoSyncEnabled)
@@ -118,6 +118,9 @@ final class NotifdexPrivacyTests: XCTestCase {
         // Tightening Auto-Sync ON -> OFF applies immediately (no confirmation modal) and yields Custom preset.
         vm.requestSetAutoSyncEnabled(false)
         XCTAssertNil(vm.pendingPrivacyPlan)
+        for _ in 0..<50 where vm.autoSyncEnabled {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertTrue(vm.isSyncPaired)
         XCTAssertFalse(vm.autoSyncEnabled)
         XCTAssertEqual(vm.activePrivacyPreset, .custom)
@@ -126,24 +129,27 @@ final class NotifdexPrivacyTests: XCTestCase {
         vm.requestSetAutoSyncEnabled(true)
         XCTAssertNotNil(vm.pendingPrivacyPlan)
         XCTAssertFalse(vm.autoSyncEnabled)
-        vm.confirmPendingPrivacyPlan()
+        await vm.confirmPendingPrivacyPlan()
         XCTAssertTrue(vm.autoSyncEnabled)
         XCTAssertEqual(vm.activePrivacyPreset, .privateAppleSync)
 
         // Tightening Private Apple Sync -> Local Only applies immediately and preserves local notifications.
         vm.requestPrivacyPreset(.strictLocalOnly)
         XCTAssertNil(vm.pendingPrivacyPlan)
+        for _ in 0..<50 where vm.isSyncPaired {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertFalse(vm.isSyncPaired)
         XCTAssertEqual(vm.activePrivacyPreset, .strictLocalOnly)
         XCTAssertEqual(try service.coreStore.observationCount(), 1)
     }
 
     @MainActor
-    func testIOSDriftEvaluationAndReconciliationCoverCloudKitAndStalePeers() throws {
-        let (vm, service) = try makeViewModel()
+    func testIOSDriftEvaluationAndReconciliationCoverCloudKitAndStalePeers() async throws {
+        let (vm, service) = try await makeStore()
 
         // Pair local device + a stale Mac peer (> 14 days old).
-        vm.enableCloudKitSync()
+        await vm.enableCloudKitSync()
         let staleTime = Date().timeIntervalSince1970 - (20 * 86_400)
         try service.coreStore.pairDevice(
             deviceID: "stale-mac-peer",
@@ -151,7 +157,7 @@ final class NotifdexPrivacyTests: XCTestCase {
             platform: .mac,
             at: staleTime
         )
-        vm.reload()
+        await vm.reloadCoreState()
 
         // Case 1: Paired on unentitled build -> critical drift + 1-tap disableSync reconciliation.
         vm.cloudKitEntitled = false
@@ -170,18 +176,18 @@ final class NotifdexPrivacyTests: XCTestCase {
         XCTAssertTrue(warningReport.items.contains(where: { $0.kind == .stalePairedPeer && $0.relatedDeviceID == "stale-mac-peer" }))
 
         // Reconciling the stale peer revokes it and clears the stale-peer drift.
-        vm.performPrivacyReconciliation(.revokePeer(deviceID: "stale-mac-peer"))
+        await vm.performPrivacyReconciliation(.revokePeer(deviceID: "stale-mac-peer"))
         XCTAssertFalse(vm.privacyDriftReport.items.contains(where: { $0.kind == .stalePairedPeer }))
 
         // Reconciling disableSync revokes local device cleanly.
-        vm.performPrivacyReconciliation(.disableSync)
+        await vm.performPrivacyReconciliation(.disableSync)
         XCTAssertFalse(vm.isSyncPaired)
         XCTAssertFalse(vm.privacyDriftReport.hasIssues)
     }
 
     @MainActor
-    func testIOSJSONExportIsStrictlyIOSScopedAndStripsLocalTimestamps() throws {
-        let (vm, _) = try makeViewModel()
+    func testIOSJSONExportIsStrictlyIOSScopedAndStripsLocalTimestamps() async throws {
+        let (vm, _) = try await makeStore()
         vm.localPrunedBefore = 1_765_000_000
 
         let jsonString = try vm.exportIOSPrivacyPolicyJSON()
@@ -196,8 +202,8 @@ final class NotifdexPrivacyTests: XCTestCase {
     }
 
     @MainActor
-    func testAppleWatchSyncTruthAndNavigationContracts() throws {
-        let (vm, service) = try makeViewModel()
+    func testAppleWatchSyncTruthAndNavigationContracts() async throws {
+        let (vm, service) = try await makeStore()
 
         // Setup hub expands to 3 segments (no 6th tab).
         XCTAssertEqual(SetupHubSection.allCases, [.capture, .privacy, .sync])
@@ -213,7 +219,7 @@ final class NotifdexPrivacyTests: XCTestCase {
         XCTAssertEqual(vm.privacyPolicyDigest, PrivacyPolicyCodec.contentDigest(vm.privacyPolicySpec))
 
         // Enabling sync and pairing a Watch peer surfaces accurate paired Watch count and direct iCloud truth.
-        vm.enableCloudKitSync()
+        await vm.enableCloudKitSync()
         XCTAssertTrue(vm.appleWatchSyncSummary.contains("directly through your Private iCloud"))
 
         try service.coreStore.pairDevice(
@@ -221,7 +227,7 @@ final class NotifdexPrivacyTests: XCTestCase {
             displayName: "Apple Watch",
             platform: .watch
         )
-        vm.reload()
+        await vm.reloadCoreState()
         XCTAssertEqual(vm.pairedWatchDevices.count, 1)
         XCTAssertTrue(vm.appleWatchSyncSummary.contains("1 paired Apple Watch"))
     }

@@ -50,7 +50,7 @@ final class NotifdexiOSAppDelegate: NSObject, UIApplicationDelegate {
 @main
 struct NotifdexiOSApp: App {
     @UIApplicationDelegateAdaptor(NotifdexiOSAppDelegate.self) private var appDelegate
-    @StateObject private var viewModel: AppViewModel
+    @State private var dependencies: AppDependencies
     @Environment(\.scenePhase) private var scenePhase
     private let initialTab: RootTabView.Tab
     private let initialSetupSection: SetupHubSection
@@ -61,7 +61,7 @@ struct NotifdexiOSApp: App {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--screenshot-demo"),
            let demoService = try? CaptureService.makeScreenshotDemoService() {
-            _viewModel = StateObject(wrappedValue: AppViewModel(service: demoService, isScreenshotDemo: true))
+            _dependencies = State(initialValue: AppDependencies(service: demoService, isScreenshotDemo: true))
             let tabValue: String? = {
                 guard let idx = args.firstIndex(of: "--screenshot-tab"), idx + 1 < args.count else {
                     return nil
@@ -96,7 +96,7 @@ struct NotifdexiOSApp: App {
         }
         #endif
 
-        _viewModel = StateObject(wrappedValue: AppViewModel())
+        _dependencies = State(initialValue: AppDependencies())
         initialTab = .inbox
         initialSetupSection = .capture
         forceLightMode = false
@@ -105,13 +105,13 @@ struct NotifdexiOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootTabView(
-                viewModel: viewModel,
+                dependencies: dependencies,
                 initialTab: initialTab,
                 initialSetupSection: initialSetupSection
             )
             .preferredColorScheme(forceLightMode ? .light : nil)
             .onChange(of: scenePhase) { _, newPhase in
-                viewModel.handleScenePhase(newPhase)
+                dependencies.handleScenePhase(newPhase)
             }
         }
     }

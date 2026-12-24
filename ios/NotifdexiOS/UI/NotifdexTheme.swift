@@ -26,6 +26,15 @@ enum NotifdexTheme {
     static let vermilion = Color(red: 0.84, green: 0.24, blue: 0.18)
     static let mineral = Color(red: 0.46, green: 0.48, blue: 0.52)
 
+    static let workspacePalette: [Color] = [
+        prussian,
+        celadon,
+        sienna,
+        Color(red: 0.56, green: 0.34, blue: 0.72),
+        vermilion,
+        Color(red: 0.20, green: 0.56, blue: 0.64)
+    ]
+
     static func color(for appLabel: String) -> Color {
         switch CaptureNormalizer.normalizeAppLabel(appLabel).lowercased() {
         case "x", "twitter":

@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE_LINKS = ROOT / "Sources" / "NotifdexCore" / "CommunitySupportLinks.swift"
-IOS_SETTINGS = ROOT / "ios" / "NotifdexiOS" / "UI" / "SettingsView.swift"
+IOS_SETTINGS = ROOT / "ios" / "NotifdexiOS" / "Features" / "Settings" / "SettingsScreen.swift"
 MAC_GUIDE = ROOT / "Sources" / "NotifdexApp" / "UserGuideView.swift"
 MAC_APP = ROOT / "Sources" / "NotifdexApp" / "NotifdexApp.swift"
 MAC_MENUBAR = ROOT / "Sources" / "NotifdexApp" / "MenuBarController.swift"
@@ -39,7 +39,10 @@ class CommunitySupportLinksContractTests(unittest.TestCase):
                 )
 
     def test_ios_settings_surfaces_community_and_support_links(self):
-        settings = IOS_SETTINGS.read_text(encoding="utf-8")
+        settings = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in (IOS_SETTINGS, ROOT / "ios" / "NotifdexiOS" / "UI" / "RootTabView.swift")
+        )
         self.assertIn("Community & Support", settings)
         self.assertIn("NotifdexCommunityLinks.all", settings)
         self.assertIn("Link(destination:", settings)

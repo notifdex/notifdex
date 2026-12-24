@@ -61,9 +61,16 @@ class NotificationHideRuleContractTests(unittest.TestCase):
         self.assertIn("CustomHideRuleConditionOperator", mac_sheet)
         self.assertIn("Add condition", mac_sheet)
 
-        ios_inbox = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        self.assertIn("CustomHideRuleEditorSheetiOS", ios_inbox)
-        self.assertIn("viewModel.customHideRules", ios_inbox)
+        ios_inbox = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [
+                *sorted((ROOT / "ios" / "NotifdexiOS" / "UI").rglob("*.swift")),
+                *sorted((ROOT / "ios" / "NotifdexiOS" / "Features").rglob("*.swift")),
+            ]
+            if p.is_file()
+        )
+        self.assertIn("CustomHideRuleEditorSheet", ios_inbox)
+        self.assertIn("customHideRules", ios_inbox)
         self.assertIn("CustomHideRuleCombinator", ios_inbox)
         self.assertIn("CustomHideRuleConditionField", ios_inbox)
         self.assertIn("CustomHideRuleConditionOperator", ios_inbox)

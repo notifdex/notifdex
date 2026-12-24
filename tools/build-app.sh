@@ -77,6 +77,7 @@ cat > "$notifdex_app_dir/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>${notifdex_build_number}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSCalendarsFullAccessUsageDescription</key><string>Notifdex reads your calendars on-device so you can view upcoming iCloud, Google, and Outlook events alongside your follow-ups.</string>
+    <key>NSCalendarsUsageDescription</key><string>Notifdex reads your calendars on-device so you can view upcoming iCloud, Google, and Outlook events alongside your follow-ups.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSContactsUsageDescription</key><string>Notifdex optionally syncs contacts you choose into People to match notifications and keep contact details up to date locally.</string>
@@ -169,10 +170,11 @@ PY
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
     <key>com.apple.security.personal-information.addressbook</key><true/>
+    <key>com.apple.security.personal-information.calendars</key><true/>
 </dict></plist>
 ENT
         codesign_extra_args+=(--entitlements "$effective_entitlements")
-        echo "Signing $notifdex_app_dir with Developer ID identity (hardened runtime + contacts entitlement + timestamp)"
+        echo "Signing $notifdex_app_dir with Developer ID identity (hardened runtime + contacts & calendars entitlements + timestamp)"
     fi
     # Sign bundled CLI / MCP helpers inside-out before signing the outer .app bundle.
     for helper in "$notifdex_app_dir/Contents/Helpers/notifdex" "$notifdex_app_dir/Contents/Helpers/notifdex-mcp"; do

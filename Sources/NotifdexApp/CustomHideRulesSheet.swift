@@ -1,7 +1,7 @@
 import SwiftUI
 import NotifdexCore
 
-/// Dedicated macOS Hide Rules manager sheet supporting both custom keyword/regex rules
+/// Dedicated macOS Hide Rules manager sheet supporting both custom condition-based rules
 /// and legacy exact-match rules, with search, enable/pause toggles, edit, and delete.
 struct HideRulesManagerSheet: View {
     @ObservedObject var model: WorkflowModel
@@ -14,12 +14,7 @@ struct HideRulesManagerSheet: View {
 
     private var filteredCustomRules: [CustomHideRule] {
         guard !query.isEmpty else { return model.customRules }
-        return model.customRules.filter { rule in
-            rule.appSummary.localizedCaseInsensitiveContains(query)
-                || rule.pattern.localizedCaseInsensitiveContains(query)
-                || rule.field.displayLabel.localizedCaseInsensitiveContains(query)
-                || rule.matchMode.displayLabel.localizedCaseInsensitiveContains(query)
-        }
+        return model.customRules.filter { $0.matchesSearchQuery(query) }
     }
 
     private var filteredLegacyRules: [InboxFilter] {
@@ -37,7 +32,7 @@ struct HideRulesManagerSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Hide Rules")
                         .font(.title2.weight(.semibold))
-                    Text("Automatically hide noisy notifications by app, keywords, or regex. Syncs across your paired devices.")
+                    Text("Automatically hide noisy notifications by app, conditions, or regex. Syncs across your paired devices.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -140,12 +135,20 @@ struct HideRulesManagerSheet: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    Text(rule.field.displayLabel)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
-                    if rule.field != .app {
+                    if rule.isStructured {
+                        if rule.conditions.count > 1 {
+                            Text(rule.combinator.shortLabel)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.08), in: Capsule())
+                        }
+                    } else if rule.field != .app {
+                        Text(rule.field.displayLabel)
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
                         Text(rule.matchMode.shortLabel)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -156,16 +159,10 @@ struct HideRulesManagerSheet: View {
                             .foregroundStyle(.orange)
                     }
                 }
-                if rule.field != .app {
-                    Text(verbatim: rule.pattern)
-                        .font(.callout)
-                        .foregroundStyle(rule.enabled ? .primary : .secondary)
-                        .lineLimit(2)
-                } else {
-                    Text("All alerts from \(rule.appSummary)")
-                        .font(.callout)
-                        .foregroundStyle(rule.enabled ? .primary : .secondary)
-                }
+                Text(verbatim: rule.ruleSummary)
+                    .font(.callout)
+                    .foregroundStyle(rule.enabled ? .primary : .secondary)
+                    .lineLimit(2)
             }
             Spacer()
             Toggle("", isOn: Binding(
@@ -248,8 +245,8 @@ struct HideRulesManagerSheet: View {
     }
 }
 
-/// Create/edit sheet for a custom hide rule with app scope, field scope,
-/// keyword/combination/regex match mode, and live stored-alert match preview.
+/// Create/edit sheet for a custom hide rule with top-level app scoping,
+/// an All (AND) / Any (OR) condition builder, and live stored-alert match preview.
 struct CustomHideRuleEditorSheet: View {
     @ObservedObject var model: WorkflowModel
     @ObservedObject var editor: CustomHideRuleEditorModel
@@ -260,21 +257,29 @@ struct CustomHideRuleEditorSheet: View {
             Text(editor.isEditing ? "Edit Hide Rule" : "New Hide Rule")
                 .font(.title2.weight(.semibold))
 
-            // App scoping
+            // Top-level App Scope (outer AND filter)
             VStack(alignment: .leading, spacing: 8) {
-                Text("Apps")
-                    .font(.headline)
-                Picker("App scope", selection: $editor.allApps) {
-                    Text("All apps").tag(true)
-                    Text("Specific apps").tag(false)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .onChange(of: editor.allApps) { _, _ in
-                    model.refreshCustomRulePreview(for: editor)
+                HStack {
+                    Text("Apps")
+                        .font(.headline)
+                    Spacer()
+                    Picker("App scope", selection: $editor.allApps) {
+                        Text("All apps").tag(true)
+                        Text("Specific apps").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 210)
+                    .onChange(of: editor.allApps) { _, _ in
+                        model.refreshCustomRulePreview(for: editor)
+                    }
                 }
 
-                if !editor.allApps {
+                if editor.allApps {
+                    Text("Applies to alerts from any app.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
                     if !editor.availableApps.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
@@ -327,76 +332,98 @@ struct CustomHideRuleEditorSheet: View {
                 }
             }
 
-            // Field & match mode
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Match in")
+            Divider()
+
+            // Condition Builder
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("Hide alerts matching")
                         .font(.headline)
-                    Picker("Match in", selection: $editor.field) {
-                        ForEach(CustomHideRuleField.allCases) { field in
-                            Text(field.displayLabel).tag(field)
+                    Picker("Combinator", selection: $editor.combinator) {
+                        ForEach(CustomHideRuleCombinator.allCases) { comb in
+                            Text(comb.displayLabel).tag(comb)
                         }
                     }
                     .labelsHidden()
-                    .onChange(of: editor.field) { _, newValue in
-                        if newValue == .app && editor.allApps {
-                            editor.allApps = false
-                        }
+                    .frame(width: 118)
+                    .onChange(of: editor.combinator) { _, _ in
                         model.refreshCustomRulePreview(for: editor)
                     }
+                    Text("of the following:")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
                 }
 
-                if editor.field != .app {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Match logic")
-                            .font(.headline)
-                        Picker("Match logic", selection: $editor.matchMode) {
-                            ForEach(CustomHideRuleMatchMode.allCases) { mode in
-                                Text(mode.displayLabel).tag(mode)
+                if editor.conditions.isEmpty {
+                    Text(
+                        editor.allApps
+                            ? "Add at least one condition, or switch Apps to Specific apps to mute an entire app."
+                            : "No text conditions — hides all alerts from the selected app(s)."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                } else {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(editor.conditions) { condition in
+                                conditionRow(condition)
                             }
                         }
-                        .labelsHidden()
-                        .onChange(of: editor.matchMode) { _, _ in
-                            model.refreshCustomRulePreview(for: editor)
-                        }
                     }
+                    .frame(maxHeight: 210)
                 }
+
+                Button {
+                    editor.addCondition()
+                    model.refreshCustomRulePreview(for: editor)
+                } label: {
+                    Label("Add condition", systemImage: "plus.circle")
+                        .font(.callout.weight(.medium))
+                }
+                .buttonStyle(.borderless)
             }
 
-            if editor.field != .app {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Keywords or pattern")
-                        .font(.headline)
-                    TextField(editor.matchMode.placeholder, text: $editor.pattern)
-                        .textFieldStyle(.roundedBorder)
-                        .onChange(of: editor.pattern) { _, _ in
-                            model.refreshCustomRulePreview(for: editor)
-                        }
-                    Text(editor.matchMode.helperText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            // Live validation & match count preview
-            HStack(spacing: 8) {
+            // Live validation, match count & sample alerts preview
+            VStack(alignment: .leading, spacing: 6) {
                 if let err = editor.validationError {
                     Label(err, systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
                         .foregroundStyle(.orange)
-                } else if let count = editor.previewCount {
+                } else if let preview = editor.preview {
                     Label(
-                        count == 1
+                        preview.count == 1
                             ? "Matches 1 stored alert"
-                            : "Matches \(count) stored alerts",
+                            : "Matches \(preview.count) stored alerts",
                         systemImage: "eye.slash"
                     )
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
+
+                    if !preview.sampleAlerts.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(preview.sampleAlerts.enumerated()), id: \.offset) { _, sample in
+                                HStack(spacing: 6) {
+                                    Text(sample.app)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text(verbatim: sample.title.isEmpty ? sample.body : sample.title)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        .padding(.leading, 4)
+                    }
                 }
-                Spacer()
             }
-            .padding(.top, 2)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
 
             HStack {
                 Button("Cancel") {
@@ -412,6 +439,63 @@ struct CustomHideRuleEditorSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 500)
+        .frame(width: 580)
+    }
+
+    private func conditionRow(_ condition: CustomHideRuleCondition) -> some View {
+        HStack(spacing: 8) {
+            Picker("Field", selection: Binding(
+                get: { condition.field },
+                set: { newField in
+                    editor.updateConditionField(id: condition.id, field: newField)
+                    model.refreshCustomRulePreview(for: editor)
+                }
+            )) {
+                ForEach(CustomHideRuleConditionField.allCases) { field in
+                    Text(field.displayLabel).tag(field)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 96)
+
+            Picker("Operator", selection: Binding(
+                get: { condition.op },
+                set: { newOp in
+                    editor.updateConditionOperator(id: condition.id, op: newOp)
+                    model.refreshCustomRulePreview(for: editor)
+                }
+            )) {
+                ForEach(CustomHideRuleConditionOperator.allCases) { op in
+                    Text(op.displayLabel).tag(op)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 122)
+
+            TextField(
+                condition.op.placeholder,
+                text: Binding(
+                    get: { condition.value },
+                    set: { newValue in
+                        editor.updateConditionValue(id: condition.id, value: newValue)
+                        model.refreshCustomRulePreview(for: editor)
+                    }
+                )
+            )
+            .textFieldStyle(.roundedBorder)
+            .font(condition.op == .regex ? .callout.monospaced() : .callout)
+
+            Button {
+                editor.removeCondition(id: condition.id)
+                model.refreshCustomRulePreview(for: editor)
+            } label: {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("Remove condition")
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 }

@@ -1092,7 +1092,7 @@ public extension CaptureStore {
                         continue
                     }
                     let existing = try readRows("""
-                        SELECT apps_json, field, match_mode, pattern, enabled, updated_at
+                        SELECT apps_json, field, match_mode, pattern, enabled, updated_at, combinator, conditions_json
                         FROM custom_hide_rules
                         WHERE id = ? LIMIT 1
                         """, strings: [rule.id]) { row -> CustomHideRule? in
@@ -1100,12 +1100,16 @@ public extension CaptureStore {
                               let matchMode = CustomHideRuleMatchMode(rawValue: columnString(row, 2)) else {
                             return nil
                         }
+                        let combinator = CustomHideRuleCombinator(rawValue: columnString(row, 6)) ?? .all
+                        let conditions = Self.decodeCustomRuleConditions(columnString(row, 7))
                         return CustomHideRule(
                             id: rule.id,
                             apps: Self.decodeCustomRuleApps(columnString(row, 0)),
                             field: field,
                             matchMode: matchMode,
                             pattern: columnString(row, 3),
+                            combinator: combinator,
+                            conditions: conditions,
                             enabled: sqlite3_column_int(row, 4) != 0,
                             updatedAt: sqlite3_column_double(row, 5)
                         )
@@ -1126,35 +1130,57 @@ public extension CaptureStore {
                                 field: winningPayload.field,
                                 matchMode: winningPayload.matchMode,
                                 pattern: winningPayload.pattern,
+                                combinator: winningPayload.combinator,
+                                conditions: winningPayload.conditions,
                                 enabled: existing.enabled || rule.enabled,
                                 updatedAt: existing.updatedAt
                             )
                         }
                         if resolved != existing {
                             let appsJSON = Self.encodeCustomRuleApps(resolved.apps)
+                            let conditionsJSON = Self.encodeCustomRuleConditions(resolved.conditions)
                             try execute("""
-                                INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, enabled, updated_at)
-                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, combinator, conditions_json, enabled, updated_at)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 ON CONFLICT(id) DO UPDATE SET
                                     apps_json = excluded.apps_json,
                                     field = excluded.field,
                                     match_mode = excluded.match_mode,
                                     pattern = excluded.pattern,
+                                    combinator = excluded.combinator,
+                                    conditions_json = excluded.conditions_json,
                                     enabled = excluded.enabled,
                                     updated_at = excluded.updated_at
                                 """,
-                                strings: [resolved.id, appsJSON, resolved.field.rawValue, resolved.matchMode.rawValue, resolved.pattern],
+                                strings: [
+                                    resolved.id,
+                                    appsJSON,
+                                    resolved.field.rawValue,
+                                    resolved.matchMode.rawValue,
+                                    resolved.pattern,
+                                    resolved.combinator.rawValue,
+                                    conditionsJSON
+                                ],
                                 numbers: [resolved.enabled ? 1 : 0, resolved.updatedAt]
                             )
                             appliedHideRules += 1
                         }
                     } else {
                         let appsJSON = Self.encodeCustomRuleApps(rule.apps)
+                        let conditionsJSON = Self.encodeCustomRuleConditions(rule.conditions)
                         try execute("""
-                            INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, enabled, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, combinator, conditions_json, enabled, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
-                            strings: [rule.id, appsJSON, rule.field.rawValue, rule.matchMode.rawValue, rule.pattern],
+                            strings: [
+                                rule.id,
+                                appsJSON,
+                                rule.field.rawValue,
+                                rule.matchMode.rawValue,
+                                rule.pattern,
+                                rule.combinator.rawValue,
+                                conditionsJSON
+                            ],
                             numbers: [rule.enabled ? 1 : 0, rule.updatedAt]
                         )
                         appliedHideRules += 1

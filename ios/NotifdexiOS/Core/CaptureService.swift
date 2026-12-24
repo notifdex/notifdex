@@ -862,6 +862,10 @@ public final class CaptureService: @unchecked Sendable {
         try coreStore.previewCustomHideRule(rule)
     }
 
+    public func previewCustomHideRuleDetails(_ rule: CustomHideRule, sampleLimit: Int = 3) throws -> CustomHideRulePreview {
+        try coreStore.previewCustomHideRuleDetails(rule, sampleLimit: sampleLimit)
+    }
+
     public func saveCustomHideRule(_ rule: CustomHideRule) throws {
         try ingestQueue.sync {
             try coreStore.saveCustomHideRule(rule)

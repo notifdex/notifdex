@@ -233,23 +233,68 @@ extension WorkflowView {
             if !alert.subtitle.isEmpty { Text(alert.subtitle).textSelection(.enabled) }
             Text(alert.body.isEmpty ? "No preview was captured." : alert.body)
                 .textSelection(.enabled)
-            HStack {
+            WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                 if InboxDestination.canOpen(alert.app) {
                     Button("Open in \(alert.app)") { model.open(alert) }
+                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                         .help("Open the app or its inbox")
                 }
-                Button(alert.isRead ? "Mark unread" : "Mark read") {
+                Button {
                     model.toggleOpenAlertRead(alert)
+                } label: {
+                    Label(
+                        alert.isRead ? "Mark unread" : "Mark read",
+                        systemImage: alert.isRead ? "envelope.badge" : "envelope.open"
+                    )
                 }
-                Menu("More") {
-                    Button(alert.isFlagged ? "Remove flag" : "Flag alert") {
-                        model.edit { try $0.setFlag(alert.id, flagged: !alert.isFlagged) }
-                    }
-                    Button(alert.saved ? "Remove from Saved" : "Save for later") {
-                        model.edit { try $0.setSaved(alert.id, saved: !alert.saved) }
-                    }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
+
+                Button {
+                    model.edit { try $0.setFlag(alert.id, flagged: !alert.isFlagged) }
+                } label: {
+                    Label(
+                        alert.isFlagged ? "Unflag" : "Flag",
+                        systemImage: alert.isFlagged ? "flag.fill" : "flag"
+                    )
                 }
-                .fixedSize()
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: alert.isFlagged ? .prominent : .subtle))
+                .help(alert.isFlagged ? "Remove flag" : "Flag alert")
+
+                Button {
+                    model.edit { try $0.setSaved(alert.id, saved: !alert.saved) }
+                } label: {
+                    Label(
+                        alert.saved ? "Saved" : "Save",
+                        systemImage: alert.saved ? "bookmark.fill" : "bookmark"
+                    )
+                }
+                .buttonStyle(NotifdexGlassButtonStyle(emphasis: alert.saved ? .prominent : .subtle))
+                .help(alert.saved ? "Remove from Saved" : "Save for later")
+
+                if model.mode != .hidden {
+                    Menu {
+                        Button("Hide this alert") { model.hide(.alert(alert.id)) }
+                        if alert.app != "Unknown app" {
+                            ForEach([InboxRuleMatch.Field.title, .body]) { field in
+                                let text = field == .title ? alert.title : alert.body
+                                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Button("Hide all with this \(field.rawValue)") {
+                                        model.reviewHideRule(InboxRuleMatch(app: alert.app, field: field, text: text))
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Create hide rule…") {
+                            model.openNewCustomHideRule(prefilledFrom: alert)
+                        }
+                    } label: {
+                        Label("Hide", systemImage: "eye.slash")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Hide this alert or create a hide rule")
+                }
             }
             if model.mode == .hidden {
                 Divider()

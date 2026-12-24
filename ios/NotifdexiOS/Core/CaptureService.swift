@@ -69,7 +69,7 @@ public final class CaptureService: @unchecked Sendable {
         do {
             return try resolveShared()
         } catch {
-            fatalError("Failed to initialize Notifdex iOS CaptureService")
+            fatalError("NDX-IOS-STORE-001")
         }
     }
 
@@ -93,7 +93,7 @@ public final class CaptureService: @unchecked Sendable {
             do {
                 self.coreStore = try CaptureStore(path: resolvedCoreURL.path)
             } catch {
-                fatalError("Failed to initialize shared CaptureStore")
+                fatalError("NDX-IOS-STORE-002")
             }
         }
         migratePhase1ObservationsIfNeeded()
@@ -237,12 +237,10 @@ public final class CaptureService: @unchecked Sendable {
                 return outcome
             } catch {
                 let detail: String
-                if let storeError = error as? StoreError {
-                    detail = storeError.diagnosticSummary
-                } else if let captureError = error as? CaptureStoreError {
-                    detail = captureError.message
+                if let captureError = error as? CaptureStoreError {
+                    detail = captureError.description
                 } else {
-                    detail = error.localizedDescription
+                    detail = SafeErrorFormatter.format(error)
                 }
                 try? store.recordExecutionLog(
                     appLabel: normalized.appLabel,

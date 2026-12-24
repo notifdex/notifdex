@@ -274,7 +274,10 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
         }
 
         if batches.isEmpty, let decodeError {
-            throw StoreError(description: "Failed to decode remote sync snapshot: \(decodeError.localizedDescription)")
+            throw StoreError(
+                description: "Failed to decode remote sync snapshot (\(SafeErrorFormatter.format(decodeError)))",
+                operation: "cloudkit_decode_batch"
+            )
         }
 
         batches.sort { $0.exportedAt < $1.exportedAt }

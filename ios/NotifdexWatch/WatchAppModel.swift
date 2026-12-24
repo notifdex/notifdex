@@ -354,7 +354,7 @@ final class WatchAppModel: ObservableObject {
             let localSnapshot = try await worker.openAndLoadSnapshot()
             applySnapshot(localSnapshot)
         } catch {
-            syncState.finishFailed(error: error.localizedDescription)
+            syncState.finishFailed(error: SafeErrorFormatter.format(error))
             return
         }
 
@@ -378,7 +378,7 @@ final class WatchAppModel: ObservableObject {
             }
             return snapshot.widgetChangeKey != beforeKey
         } catch {
-            syncState.finishFailed(error: error.localizedDescription)
+            syncState.finishFailed(error: SafeErrorFormatter.format(error))
             return false
         }
     }
@@ -509,7 +509,7 @@ final class WatchAppModel: ObservableObject {
                 _ = await syncNow(reason: "mutation")
             } catch {
                 optimisticOverrides.removeValue(forKey: clearingOverrideID)
-                syncState.finishFailed(error: error.localizedDescription)
+                syncState.finishFailed(error: SafeErrorFormatter.format(error))
             }
         }
     }

@@ -74,14 +74,18 @@ public final class StoreChangeBus: @unchecked Sendable {
         }
     }
 
-    /// Broadcasts `domains` to all current subscribers and runs the optional system notification hook.
-    public func publish(_ domains: StoreChangeDomain) {
+    /// Broadcasts `domains` to all current subscribers and optionally runs the system notification hook.
+    /// Pass `broadcastExternally: false` when forwarding an inbound cross-process Darwin notification
+    /// to avoid re-posting the Darwin notification in an infinite feedback loop.
+    public func publish(_ domains: StoreChangeDomain, broadcastExternally: Bool = true) {
         guard !domains.isEmpty else { return }
         let snapshot = lock.withLock { Array(continuations.values) }
         for continuation in snapshot {
             continuation.yield(domains)
         }
-        onPublish?(domains)
+        if broadcastExternally {
+            onPublish?(domains)
+        }
     }
 
     private func removeSubscriber(id: UUID) {

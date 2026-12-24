@@ -26,6 +26,7 @@ final class InboxStore {
     private(set) var itemsRevision: Int = 0
     private(set) var isActive: Bool = false
     private(set) var needsReload: Bool = true
+    private(set) var hasCompletedInitialLoad: Bool = false
     var errorMessage: String? = nil
 
     // MARK: - Toast / Undo State
@@ -412,6 +413,7 @@ final class InboxStore {
             coreAppCounts = coreApps
             isLoadingMore = false
             needsReload = false
+            hasCompletedInitialLoad = true
             itemsRevision &+= 1
             errorMessage = nil
         } catch {

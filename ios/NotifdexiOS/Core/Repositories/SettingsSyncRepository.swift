@@ -35,6 +35,18 @@ public struct SettingsSyncSnapshot: @unchecked Sendable {
     }
 }
 
+public struct LightweightSyncFlags: Sendable, Equatable {
+    public let isSyncPaired: Bool
+    public let autoSyncEnabled: Bool
+    public let capturePaused: Bool
+
+    public init(isSyncPaired: Bool, autoSyncEnabled: Bool, capturePaused: Bool) {
+        self.isSyncPaired = isSyncPaired
+        self.autoSyncEnabled = autoSyncEnabled
+        self.capturePaused = capturePaused
+    }
+}
+
 /// Async domain repository for Capture settings, execution telemetry logs, opt-in CloudKit sync state,
 /// storage usage/cleanup, privacy runtime status, and manual test captures.
 public final class SettingsSyncRepository: @unchecked Sendable {
@@ -82,6 +94,21 @@ public final class SettingsSyncRepository: @unchecked Sendable {
     public func fetchSettings() async throws -> CaptureSettingsState {
         try await coordinator.readWithLegacy(domain: .settings) { _, legacyStore in
             try legacyStore.loadOrCreateSettings()
+        }
+    }
+
+    /// Lightweight off-main-thread read of sync pairing, auto-sync, and capture-pause flags
+    /// used on scene activation without loading stats, logs, or hide rules.
+    public func fetchLightweightSyncFlags() async throws -> LightweightSyncFlags {
+        try await coordinator.readWithLegacy(domain: .sync) { store, legacyStore in
+            let settings = try legacyStore.loadOrCreateSettings()
+            let isSyncPaired = try store.canDeviceSync(settings.deviceID)
+            let autoSyncEnabled = try store.isAutoSyncEnabled()
+            return LightweightSyncFlags(
+                isSyncPaired: isSyncPaired,
+                autoSyncEnabled: autoSyncEnabled,
+                capturePaused: settings.paused
+            )
         }
     }
 

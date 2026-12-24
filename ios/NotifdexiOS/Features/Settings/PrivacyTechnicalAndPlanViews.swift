@@ -1,5 +1,6 @@
 import NotifdexCore
 import SwiftUI
+import UIKit
 
 enum IOSPrivacyCopy {
     static let nonLegalAdviceDisclaimer =
@@ -11,7 +12,6 @@ enum IOSPrivacyCopy {
     static let remoteSnapshotRetentionSummary =
         "Standard Apple CloudKit Private DB encryption applies (Apple manages keys unless you enabled Apple Advanced Data Protection). Revoking a device or clearing local storage stops future sync on this device without automatically deleting previously uploaded remote iCloud snapshots."
 }
-import UIKit
 
 // MARK: - Layer 3 Drill-Down: Technical Details & Policy Export
 

@@ -23,18 +23,31 @@ public final class NotesStore {
 
     private let repository: NotesRepository
     private let changeBus: StoreChangeBus
+    @ObservationIgnored private let onLocalMutation: (() -> Void)?
     @ObservationIgnored private var busTask: Task<Void, Never>?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
 
-    public init(repository: NotesRepository, changeBus: StoreChangeBus) {
+    public init(
+        repository: NotesRepository,
+        changeBus: StoreChangeBus,
+        onLocalMutation: (() -> Void)? = nil
+    ) {
         self.repository = repository
         self.changeBus = changeBus
+        self.onLocalMutation = onLocalMutation
         startObservingChangeBus()
     }
 
-    public convenience init(service: CaptureService) {
-        self.init(repository: service.notesRepository, changeBus: service.changeBus)
+    public convenience init(
+        service: CaptureService,
+        onLocalMutation: (() -> Void)? = nil
+    ) {
+        self.init(
+            repository: service.notesRepository,
+            changeBus: service.changeBus,
+            onLocalMutation: onLocalMutation
+        )
     }
 
     deinit {
@@ -124,6 +137,7 @@ public final class NotesStore {
             } else {
                 isDirty = true
             }
+            onLocalMutation?()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -138,6 +152,7 @@ public final class NotesStore {
             } else {
                 isDirty = true
             }
+            onLocalMutation?()
         } catch {
             errorMessage = error.localizedDescription
         }

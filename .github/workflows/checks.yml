@@ -38,13 +38,13 @@ jobs:
         timeout-minutes: 2
       - name: Package native app and check resources
         run: bash tools/build-app.sh
-        timeout-minutes: 8
+        timeout-minutes: 15
       - name: Smoke-test menu bar startup and shutdown
         run: bash tools/smoke-app.sh
         timeout-minutes: 2
       - name: Package universal app
         run: NOTIFDEX_UNIVERSAL=1 bash tools/build-app.sh
-        timeout-minutes: 10
+        timeout-minutes: 15
       - run: ditto -c -k --sequesterRsrc --keepParent dist/Notifdex.app dist/Notifdex-macOS-universal.zip
       - uses: actions/upload-artifact@v4
         with:

@@ -251,7 +251,10 @@ final class StoreWorkflowIntegrationTests: XCTestCase {
         XCTAssertGreaterThan(snoozedDue1, try XCTUnwrap(originalDueByID[id1]))
 
         deps.performToastUndo()
-        await waitUntil { (try? service.entry(id: id1)?.dueAt) == originalDueByID[id1] }
+        await waitUntil {
+            (try? service.entry(id: id1)?.dueAt) == originalDueByID[id1]
+                && (try? service.entry(id: id2)?.dueAt) == originalDueByID[id2]
+        }
         XCTAssertEqual(try service.entry(id: id1)?.dueAt, originalDueByID[id1])
         XCTAssertEqual(try service.entry(id: id2)?.dueAt, originalDueByID[id2])
 

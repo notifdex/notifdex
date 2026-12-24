@@ -42,8 +42,11 @@ final class AppDependencies {
 
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var autoSyncEngine: AutoSyncEngine?
+    @ObservationIgnored private var sceneActivationTask: Task<Void, Never>?
     @ObservationIgnored private var isSceneActive: Bool = false
     @ObservationIgnored private var darwinRegistered: Bool = false
+    @ObservationIgnored private(set) var lastConfiguredAutoSync: (paired: Bool, autoEnabled: Bool)?
+    @ObservationIgnored private(set) var triggeredAutoSyncReasons: [AutoSyncTrigger] = []
 
     init(
         service: CaptureService = .shared,
@@ -71,12 +74,15 @@ final class AppDependencies {
             repository: service.inboxRepository,
             changeBus: service.changeBus,
             defaults: resolvedDefaults,
-            onToast: { msg, undo in toastRelay?(msg, undo) }
+            onToast: { msg, undo in toastRelay?(msg, undo) },
+            onLocalMutation: { syncTriggerRelay?(.localEdit) }
         )
         self.peopleStore = PeopleStore(
             repository: service.peopleRepository,
             changeBus: service.changeBus,
-            defaults: resolvedDefaults
+            defaults: resolvedDefaults,
+            onToast: { msg in toastRelay?(msg, nil) },
+            onLocalMutation: { syncTriggerRelay?(.localEdit) }
         )
         self.todayStore = TodayCalendarStore(
             repository: service.todayCalendarRepository,
@@ -85,7 +91,8 @@ final class AppDependencies {
         )
         self.notesStore = NotesStore(
             repository: service.notesRepository,
-            changeBus: service.changeBus
+            changeBus: service.changeBus,
+            onLocalMutation: { syncTriggerRelay?(.localEdit) }
         )
         self.settingsStore = SettingsSyncStore(
             repository: service.settingsSyncRepository,
@@ -109,7 +116,9 @@ final class AppDependencies {
             self?.showToast(message)
         }
         self.settingsStore.onSyncStateChanged = { [weak self] in
-            self?.reconfigureAutoSync()
+            guard let self else { return }
+            self.peopleStore.isSyncPaired = self.settingsStore.isSyncPaired
+            self.reconfigureAutoSync()
         }
 
         if !isScreenshotDemo {
@@ -120,6 +129,7 @@ final class AppDependencies {
 
     deinit {
         toastDismissTask?.cancel()
+        sceneActivationTask?.cancel()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
         }
@@ -139,10 +149,19 @@ final class AppDependencies {
         switch phase {
         case .active:
             isSceneActive = true
-            reconfigureAutoSync()
-            triggerAutoSync(.foreground)
+            if isScreenshotDemo {
+                reconfigureAutoSync()
+                triggerAutoSync(.foreground)
+            } else {
+                sceneActivationTask?.cancel()
+                sceneActivationTask = Task { @MainActor [weak self] in
+                    await self?.hydrateSyncFlagsAndActivateAutoSync()
+                }
+            }
         case .inactive, .background:
             isSceneActive = false
+            sceneActivationTask?.cancel()
+            sceneActivationTask = nil
             if let engine = autoSyncEngine {
                 Task {
                     await engine.configure(paired: settingsStore.isSyncPaired, autoEnabled: false)
@@ -153,12 +172,28 @@ final class AppDependencies {
         }
     }
 
+    func awaitSceneActivation() async {
+        await sceneActivationTask?.value
+    }
+
+    private func hydrateSyncFlagsAndActivateAutoSync() async {
+        if let flags = try? await settingsSyncRepository.fetchLightweightSyncFlags() {
+            guard !Task.isCancelled, isSceneActive else { return }
+            settingsStore.applyLightweightSyncFlags(flags)
+            peopleStore.isSyncPaired = flags.isSyncPaired
+        }
+        guard !Task.isCancelled, isSceneActive else { return }
+        reconfigureAutoSync()
+        triggerAutoSync(.foreground)
+    }
+
     func reconfigureAutoSync() {
         #if canImport(CloudKit)
         let entitled = CloudKitSyncTransport().hasCloudKitEntitlement()
         let paired = settingsStore.isSyncPaired
         let autoEnabled = settingsStore.autoSyncEnabled
         let effectiveAuto = isSceneActive && paired && autoEnabled && entitled
+        lastConfiguredAutoSync = (paired: paired, autoEnabled: effectiveAuto)
         if let engine = autoSyncEngine {
             Task {
                 await engine.configure(paired: paired, autoEnabled: effectiveAuto)
@@ -173,6 +208,7 @@ final class AppDependencies {
     }
 
     func triggerAutoSync(_ reason: AutoSyncTrigger) {
+        triggeredAutoSyncReasons.append(reason)
         guard let engine = autoSyncEngine else { return }
         Task {
             await engine.trigger(reason)
@@ -276,7 +312,7 @@ final class AppDependencies {
                 let deps = Unmanaged<AppDependencies>.fromOpaque(observer).takeUnretainedValue()
                 Task { @MainActor in
                     guard UIApplication.shared.applicationState == .active else { return }
-                    deps.changeBus.publish([.inbox, .settings])
+                    deps.changeBus.publish([.inbox, .settings], broadcastExternally: false)
                     deps.triggerAutoSync(.localCapture)
                 }
             },

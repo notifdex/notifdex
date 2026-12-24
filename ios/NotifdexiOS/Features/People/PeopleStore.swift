@@ -97,6 +97,7 @@ public final class PeopleStore {
     public var avatarCache: ContactAvatarCache { repository.avatarCache }
 
     private let defaults: UserDefaults?
+    private let onToast: (@MainActor (String) -> Void)?
     private let onLocalMutation: (@MainActor () -> Void)?
 
     @ObservationIgnored private var busTask: Task<Void, Never>?
@@ -113,6 +114,7 @@ public final class PeopleStore {
         defaults: UserDefaults? = .standard,
         isSyncPaired: Bool = false,
         observedApps: [String] = [],
+        onToast: (@MainActor (String) -> Void)? = nil,
         onLocalMutation: (@MainActor () -> Void)? = nil
     ) {
         self.repository = repository
@@ -120,6 +122,7 @@ public final class PeopleStore {
         self.defaults = defaults
         self.isSyncPaired = isSyncPaired
         self.observedApps = observedApps
+        self.onToast = onToast
         self.onLocalMutation = onLocalMutation
         self.directoryOrder = defaults.map { PeopleDirectoryOrder.load(from: $0) } ?? .alphabetical
         startObservingChangeBus()
@@ -130,6 +133,7 @@ public final class PeopleStore {
         defaults: UserDefaults? = .standard,
         isSyncPaired: Bool = false,
         observedApps: [String] = [],
+        onToast: (@MainActor (String) -> Void)? = nil,
         onLocalMutation: (@MainActor () -> Void)? = nil
     ) {
         self.init(
@@ -138,6 +142,7 @@ public final class PeopleStore {
             defaults: defaults,
             isSyncPaired: isSyncPaired,
             observedApps: observedApps,
+            onToast: onToast,
             onLocalMutation: onLocalMutation
         )
     }
@@ -692,6 +697,7 @@ public final class PeopleStore {
         defer { isApplyingLocalMutation = false }
         if let toast {
             toastMessage = toast
+            onToast?(toast)
         }
         needsReload = true
         needsRelationshipReload = true

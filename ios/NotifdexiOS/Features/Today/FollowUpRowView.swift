@@ -1,5 +1,6 @@
 import NotifdexCore
 import SwiftUI
+import UIKit
 
 struct TodayLinkedPersonBadge: View {
     let entry: InboxEntry
@@ -19,7 +20,6 @@ struct TodayLinkedPersonBadge: View {
         }
     }
 }
-import UIKit
 
 struct FollowUpRowView: View {
     let item: HybridInboxItem

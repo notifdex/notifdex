@@ -161,8 +161,11 @@ struct RootTabView: View {
         .animation(.snappy(duration: 0.28), value: dependencies.toastMessage)
         .onAppear {
             syncActiveStores(for: tabCoordinator.selectedTab)
-            if !dependencies.isScreenshotDemo && !hasSeenWelcome && dependencies.inboxStore.items.isEmpty {
-                showingWelcome = true
+            evaluateWelcomeSheetIfNeeded()
+        }
+        .onChange(of: dependencies.inboxStore.hasCompletedInitialLoad) { _, completed in
+            if completed {
+                evaluateWelcomeSheetIfNeeded()
             }
         }
         .sheet(isPresented: $showingWelcome, onDismiss: { hasSeenWelcome = true }) {
@@ -214,9 +217,22 @@ struct RootTabView: View {
         }
     }
 
+    private func evaluateWelcomeSheetIfNeeded() {
+        guard !dependencies.isScreenshotDemo,
+              !hasSeenWelcome,
+              dependencies.inboxStore.hasCompletedInitialLoad,
+              dependencies.inboxStore.items.isEmpty else {
+            return
+        }
+        showingWelcome = true
+    }
+
     private func syncActiveStores(for tab: Tab) {
         dependencies.inboxStore.setActive(tab == .inbox)
         dependencies.todayStore.setActive(tab == .today)
+        if tab == .people {
+            dependencies.peopleStore.observedApps = Array(dependencies.inboxStore.coreAppCounts.keys).sorted()
+        }
         dependencies.peopleStore.setActive(tab == .people)
         dependencies.notesStore.setActive(tab == .notes)
         dependencies.settingsStore.setActive(tab == .setup)

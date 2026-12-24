@@ -251,10 +251,17 @@ public final class SettingsSyncStore {
             hasLoadedCoreState = true
             isDirty = false
             errorMessage = nil
+            onSyncStateChanged?()
         } catch {
             guard !Task.isCancelled, coreReloadGeneration == generation else { return }
             errorMessage = error.localizedDescription
         }
+    }
+
+    func applyLightweightSyncFlags(_ flags: LightweightSyncFlags) {
+        isSyncPaired = flags.isSyncPaired
+        autoSyncEnabled = flags.autoSyncEnabled
+        settings.paused = flags.capturePaused
     }
 
     /// Lazily loads recent Shortcuts execution logs strictly when Capture Setup or Diagnostics is open.

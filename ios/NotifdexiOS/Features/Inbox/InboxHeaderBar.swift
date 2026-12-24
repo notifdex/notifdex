@@ -15,16 +15,24 @@ struct InboxScopePicker: View {
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemBackground))
     }
 }
 
 struct InboxHeaderBar: View {
     @Bindable var store: InboxStore
     let isInSelectionMode: Bool
+    let topInset: CGFloat
     let onOpenHideRules: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
+            if topInset > 0 {
+                Color.clear
+                    .frame(height: topInset)
+                    .accessibilityHidden(true)
+            }
             if !store.availableApps.isEmpty
                 || store.presentation.order == .byApp
                 || store.captureOrder == .oldestFirst

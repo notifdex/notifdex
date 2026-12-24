@@ -219,6 +219,23 @@ final class InboxModuleTests: XCTestCase {
         XCTAssertFalse(driver.isCollapsed)
     }
 
+    func testScopeBarScrollDriverHandlesFixedFrameScrollWithoutContainerResize() {
+        let driver = InboxScopeBarScrollDriver()
+        let fixedViewport: CGFloat = 744
+        let longContent: CGFloat = 1_600
+
+        // Continuous downward scroll with constant containerHeight collapses smoothly.
+        XCTAssertFalse(driver.update(with: InboxScrollMetrics(offsetY: 0, contentHeight: longContent, containerHeight: fixedViewport)))
+        XCTAssertFalse(driver.update(with: InboxScrollMetrics(offsetY: 24, contentHeight: longContent, containerHeight: fixedViewport)))
+        XCTAssertTrue(driver.update(with: InboxScrollMetrics(offsetY: 40, contentHeight: longContent, containerHeight: fixedViewport)))
+        // Continuing downward with no viewport resize stays collapsed.
+        XCTAssertTrue(driver.update(with: InboxScrollMetrics(offsetY: 120, contentHeight: longContent, containerHeight: fixedViewport)))
+        // Small upward jitter (< revealTravelThreshold) stays collapsed.
+        XCTAssertTrue(driver.update(with: InboxScrollMetrics(offsetY: 108, contentHeight: longContent, containerHeight: fixedViewport)))
+        // Sustained upward scroll (>= 20pt) reveals without needing a viewport resize.
+        XCTAssertFalse(driver.update(with: InboxScrollMetrics(offsetY: 96, contentHeight: longContent, containerHeight: fixedViewport)))
+    }
+
     // MARK: - 4. Generation Cancellation Prevents Stale Overwrites
 
     func testGenerationCancellationPreventsStaleLoadMoreOrFilterOverwrites() async throws {

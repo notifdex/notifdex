@@ -97,8 +97,8 @@ final class AppViewModel: ObservableObject {
     @Published var relationshipSnapshot: RelationshipNetworkSnapshot? = nil
     @Published var frequentUnlinkedSenders: [FrequentUnlinkedSender] = []
     @Published var peopleDirectoryFilter: PeopleDirectoryFilter = .all
-    @Published var appleContactAvatars: [String: Data] = [:]
     @Published var appleContactsSyncStatus: AppleContactsSyncStatus = AppleContactsSyncStatus()
+    @Published private(set) var avatarCacheRevision: Int = 0
     @Published var personalNotes: [PersonalNote] = []
     @Published var noteFolders: [NoteFolder] = []
     @Published var coreAppCounts: [String: Int] = [:]
@@ -227,6 +227,7 @@ final class AppViewModel: ObservableObject {
     @Published var storageResultMessage: String? = nil
 
     let service: CaptureService
+    let contactAvatarCache: ContactAvatarCache
     let isScreenshotDemo: Bool
     private let synchronousReloads: Bool
     private var observer: NSObjectProtocol?
@@ -252,6 +253,7 @@ final class AppViewModel: ObservableObject {
         defaults: UserDefaults? = nil
     ) {
         self.service = service
+        self.contactAvatarCache = ContactAvatarCache(service: service)
         self.isScreenshotDemo = isScreenshotDemo
         self.synchronousReloads = synchronousReloads ?? isScreenshotDemo
         let resolvedDefaults = defaults ?? (isScreenshotDemo ? nil : .standard)
@@ -528,8 +530,8 @@ final class AppViewModel: ObservableObject {
         )
     }
 
-    func appleContactLinks() -> [String: AppleContactLinkRecord] {
-        (try? service.appleContactLinks()) ?? [:]
+    func appleContactLinks() async -> [String: AppleContactLinkRecord] {
+        (try? await service.fetchAppleContactLinks()) ?? [:]
     }
 
     func applyAppleContactsSync(
@@ -537,15 +539,17 @@ final class AppViewModel: ObservableObject {
         includedAutoLinkIDs: Set<String>,
         nameMatchDecisions: [String: AppleContactMergeDecision],
         includedNewContactIDs: Set<String>
-    ) {
+    ) async {
         do {
-            let result = try service.applyAppleContactsSync(
+            let result = try await service.applyAppleContactsSyncAsync(
                 plan: plan,
                 includedAutoLinkIDs: includedAutoLinkIDs,
                 nameMatchDecisions: nameMatchDecisions,
                 includedNewContactIDs: includedNewContactIDs,
                 originLabel: "iPhone"
             )
+            contactAvatarCache.invalidateAll()
+            avatarCacheRevision &+= 1
             let total = result.createdCount + result.updatedCount + result.mergedCount
             showToast(total == 1 ? "Synced 1 contact" : "Synced \(total) contacts")
             reload()
@@ -555,9 +559,11 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func unlinkAppleContact(for personID: String) {
+    func unlinkAppleContact(for personID: String) async {
         do {
-            try service.unlinkAppleContact(for: personID)
+            try await service.unlinkAppleContactAsync(for: personID)
+            contactAvatarCache.invalidate(personID: personID)
+            avatarCacheRevision &+= 1
             showToast("Unlinked from Apple Contacts")
             reload()
             triggerAutoSync(.localEdit)
@@ -566,9 +572,11 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func disconnectAppleContacts(removeUntouched: Bool) {
+    func disconnectAppleContacts(removeUntouched: Bool) async {
         do {
-            let result = try service.disconnectAppleContacts(removeUntouched: removeUntouched)
+            let result = try await service.disconnectAppleContactsAsync(removeUntouched: removeUntouched)
+            contactAvatarCache.invalidateAll()
+            avatarCacheRevision &+= 1
             if removeUntouched && result.removedUntouchedCount > 0 {
                 showToast("Disconnected · Removed \(result.removedUntouchedCount) untouched")
             } else {
@@ -581,9 +589,12 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func mergePerson(sourceID: String, intoTargetID targetID: String) {
+    func mergePerson(sourceID: String, intoTargetID targetID: String) async {
         do {
-            try service.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+            try await service.mergePersonAsync(sourceID: sourceID, intoTargetID: targetID)
+            contactAvatarCache.invalidate(personID: sourceID)
+            contactAvatarCache.invalidate(personID: targetID)
+            avatarCacheRevision &+= 1
             showToast("Merged contacts")
             reload()
             triggerAutoSync(.localEdit)
@@ -595,17 +606,17 @@ final class AppViewModel: ObservableObject {
     func togglePinPerson(_ personID: String) {
         let existing = relationshipNode(for: personID)
         let nextPinned = !(existing?.pinned ?? false)
-        do {
+        let manualRing = existing?.manualRing
+        let category = existing?.category ?? ""
+        let excluded = existing?.excludedFromNetwork ?? false
+        performAction(triggersSync: false) { service in
             try service.setRelationshipProfile(
                 for: personID,
                 pinned: nextPinned,
-                manualRing: existing?.manualRing,
-                category: existing?.category ?? "",
-                excludedFromNetwork: existing?.excludedFromNetwork ?? false
+                manualRing: manualRing,
+                category: category,
+                excludedFromNetwork: excluded
             )
-            reload()
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
 
@@ -625,6 +636,35 @@ final class AppViewModel: ObservableObject {
                 rememberMatch: true,
                 matchRule: (app: platform, title: trimmedTitle, matchMode: .exact)
             )
+            showToast("Added \(trimmedTitle)")
+            reload()
+            return id
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    func quickAddFrequentSender(_ sender: FrequentUnlinkedSender) async -> String? {
+        let trimmedTitle = sender.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return nil }
+        let platform = ContactSuggestions.defaultPlatform(for: sender.app)
+        let identity: (platform: String, identifier: String)? =
+            ContactSuggestions.looksLikeIdentifier(trimmedTitle) ? (platform, trimmedTitle) : nil
+        let workspaceID = selectedWorkspaceID
+        let service = self.service
+        do {
+            let id = try await Task.detached(priority: .userInitiated) {
+                try service.createPerson(
+                    name: trimmedTitle,
+                    linking: sender.sampleObservationID,
+                    workspace: workspaceID,
+                    identity: identity,
+                    rememberMatch: true,
+                    matchRule: (app: platform, title: trimmedTitle, matchMode: .exact)
+                )
+            }.value
             showToast("Added \(trimmedTitle)")
             reload()
             return id
@@ -844,7 +884,7 @@ final class AppViewModel: ObservableObject {
         toastDismissTask?.cancel()
         toastMessage = nil
         toastUndoAction = nil
-        performAction(toast: "Undone.") {
+        performAction(toast: "Undone.") { service in
             switch undo {
             case .restoreAlerts(let ids):
                 try service.restoreAlerts(ids)
@@ -1240,8 +1280,7 @@ final class AppViewModel: ObservableObject {
         identitiesByPerson = snapshot.identitiesByPerson
         workspaceIDsByPerson = snapshot.workspaceIDsByPerson
         frequentUnlinkedSenders = snapshot.frequentUnlinkedSenders
-        appleContactAvatars = (try? service.appleContactAvatarsByPerson()) ?? [:]
-        appleContactsSyncStatus = (try? service.appleContactsSyncStatus()) ?? AppleContactsSyncStatus()
+        appleContactsSyncStatus = snapshot.appleContactsSyncStatus
 
         if let selectedWS = selectedWorkspaceID, !workspaces.contains(where: { $0.id == selectedWS }) {
             selectedWorkspaceID = nil
@@ -1401,16 +1440,33 @@ final class AppViewModel: ObservableObject {
     @discardableResult
     func markOpened(_ entry: InboxEntry) -> Bool {
         guard !entry.isRead else { return false }
-        do {
-            let transitioned = try service.setRead([entry.id], read: true)
-            guard !transitioned.isEmpty else { return false }
-            reload()
-            triggerAutoSync(.localEdit)
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
+        if synchronousReloads {
+            do {
+                let transitioned = try service.setRead([entry.id], read: true)
+                guard !transitioned.isEmpty else { return false }
+                reload()
+                triggerAutoSync(.localEdit)
+                return true
+            } catch {
+                errorMessage = error.localizedDescription
+                return false
+            }
         }
+        let service = self.service
+        let entryID = entry.id
+        Task { @MainActor [weak self] in
+            do {
+                let transitioned = try await Task.detached(priority: .userInitiated) {
+                    try service.setRead([entryID], read: true)
+                }.value
+                guard let self, !transitioned.isEmpty else { return }
+                self.reload()
+                self.triggerAutoSync(.localEdit)
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+        }
+        return true
     }
 
     func toggleRead(_ entry: InboxEntry) {
@@ -1419,37 +1475,44 @@ final class AppViewModel: ObservableObject {
 
     func setRead(_ ids: [Int64], read: Bool) {
         guard !ids.isEmpty else { return }
-        var transitioned: [Int64] = []
-        performAction {
-            transitioned = try service.setRead(ids, read: read)
-        }
-        if !transitioned.isEmpty {
-            let label = transitioned.count == 1 ? "alert" : "alerts"
-            showToast(
-                "Marked \(transitioned.count) \(label) \(read ? "read" : "unread").",
-                undoAction: .setRead(transitioned, read: !read)
-            )
-        }
+        let service = self.service
+        performAsyncAction(
+            work: {
+                try service.setRead(ids, read: read)
+            },
+            onSuccess: { [weak self] transitioned in
+                guard !transitioned.isEmpty else { return }
+                let label = transitioned.count == 1 ? "alert" : "alerts"
+                self?.showToast(
+                    "Marked \(transitioned.count) \(label) \(read ? "read" : "unread").",
+                    undoAction: .setRead(transitioned, read: !read)
+                )
+            }
+        )
     }
 
     func markAllScopedRead() {
         guard supportsScopedMarkAllRead else { return }
         let (scope, _) = currentInboxScopeAndReadFilter
-        var transitioned: [Int64] = []
-        performAction {
-            transitioned = try service.markAllRead(
-                scope: scope,
-                search: searchText,
-                excludeHidden: false
-            )
-        }
-        if !transitioned.isEmpty {
-            let label = transitioned.count == 1 ? "alert" : "alerts"
-            showToast(
-                "Marked \(transitioned.count) \(label) read.",
-                undoAction: .setRead(transitioned, read: false)
-            )
-        }
+        let search = searchText
+        let service = self.service
+        performAsyncAction(
+            work: {
+                try service.markAllRead(
+                    scope: scope,
+                    search: search,
+                    excludeHidden: false
+                )
+            },
+            onSuccess: { [weak self] transitioned in
+                guard !transitioned.isEmpty else { return }
+                let label = transitioned.count == 1 ? "alert" : "alerts"
+                self?.showToast(
+                    "Marked \(transitioned.count) \(label) read.",
+                    undoAction: .setRead(transitioned, read: false)
+                )
+            }
+        )
     }
 
     func toggleFlag(_ entry: InboxEntry) {
@@ -1462,7 +1525,7 @@ final class AppViewModel: ObservableObject {
         let msg = ids.count == 1
             ? (flagged ? "Alert flagged." : "Flag removed.")
             : (flagged ? "Flagged \(ids.count) \(label)." : "Removed flag from \(ids.count) \(label).")
-        performAction(toast: msg) {
+        performAction(toast: msg) { service in
             try service.setFlag(ids, flagged: flagged)
         }
     }
@@ -1477,22 +1540,25 @@ final class AppViewModel: ObservableObject {
         let msg = ids.count == 1
             ? (saved ? "Saved for later." : "Removed from Saved.")
             : (saved ? "Saved \(ids.count) \(label)." : "Removed \(ids.count) \(label) from Saved.")
-        performAction(toast: msg) {
+        performAction(toast: msg) { service in
             try service.setSaved(ids, saved: saved)
         }
     }
 
     func scheduleFollowUp(_ entry: InboxEntry, dueDate: Date) {
-        performAction(toast: "Follow-up scheduled.") {
-            try service.scheduleFollowUp(entry.id, dueAt: dueDate.timeIntervalSince1970)
+        let entryID = entry.id
+        let dueAt = dueDate.timeIntervalSince1970
+        performAction(toast: "Follow-up scheduled.") { service in
+            try service.scheduleFollowUp(entryID, dueAt: dueAt)
         }
     }
 
     func scheduleFollowUps(_ ids: [Int64], preset: FollowUpSchedulePreset) {
         guard !ids.isEmpty else { return }
         let label = ids.count == 1 ? "follow-up" : "follow-ups"
-        performAction(toast: "Scheduled \(ids.count) \(label) for \(preset.title).") {
-            try service.scheduleFollowUps(ids, dueAt: preset.targetDueAt())
+        let dueAt = preset.targetDueAt()
+        performAction(toast: "Scheduled \(ids.count) \(label) for \(preset.title).") { service in
+            try service.scheduleFollowUps(ids, dueAt: dueAt)
         }
     }
 
@@ -1503,8 +1569,9 @@ final class AppViewModel: ObservableObject {
             entry.dueAt.map { FollowUpRestorePoint(id: entry.id, dueAt: $0) }
         }
         let ids = openEntries.map(\.id)
-        performAction {
-            try service.scheduleFollowUps(ids, dueAt: preset.targetDueAt())
+        let dueAt = preset.targetDueAt()
+        performAction { service in
+            try service.scheduleFollowUps(ids, dueAt: dueAt)
         }
         let label = ids.count == 1 ? "follow-up" : "follow-ups"
         showToast(
@@ -1530,17 +1597,18 @@ final class AppViewModel: ObservableObject {
     }
 
     func linkCalendarEvent(_ event: CalendarEventRecord, to observationID: Int64, alsoScheduleFollowUp: Bool = false) {
-        performAction(toast: "Linked to \(event.displayTitle).") {
-            let link = CalendarEventLink(observationID: observationID, event: event)
+        let link = CalendarEventLink(observationID: observationID, event: event)
+        let startAt = event.startDate.timeIntervalSince1970
+        performAction(toast: "Linked to \(event.displayTitle).") { service in
             try service.coreStore.linkObservationToCalendarEvent(link)
             if alsoScheduleFollowUp {
-                try service.scheduleFollowUp(observationID, dueAt: event.startDate.timeIntervalSince1970)
+                try service.scheduleFollowUp(observationID, dueAt: startAt)
             }
         }
     }
 
     func unlinkCalendarEvent(_ key: CalendarEventLinkKey, from observationID: Int64) {
-        performAction(toast: "Calendar event unlinked.") {
+        performAction(toast: "Calendar event unlinked.") { service in
             try service.coreStore.unlinkObservationFromCalendarEvent(observationID: observationID, key: key)
         }
     }
@@ -1551,7 +1619,7 @@ final class AppViewModel: ObservableObject {
             entry.dueAt.map { FollowUpRestorePoint(id: entry.id, dueAt: $0) }
         }
         let ids = entries.map(\.id)
-        performAction {
+        performAction { service in
             try service.completeFollowUps(ids)
         }
         let msg = ids.count == 1 ? "Follow-up completed." : "Completed \(ids.count) follow-ups."
@@ -1567,7 +1635,7 @@ final class AppViewModel: ObservableObject {
 
     func hideAlerts(_ ids: [Int64]) {
         guard !ids.isEmpty else { return }
-        performAction {
+        performAction { service in
             try service.hideAlerts(ids)
         }
         let msg = ids.count == 1 ? "Alert hidden." : "Hid \(ids.count) alerts."
@@ -1581,7 +1649,7 @@ final class AppViewModel: ObservableObject {
     func restoreAlerts(_ ids: [Int64]) {
         guard !ids.isEmpty else { return }
         let msg = ids.count == 1 ? "Alert restored." : "Restored \(ids.count) alerts."
-        performAction(toast: msg) {
+        performAction(toast: msg) { service in
             try service.restoreAlerts(ids)
         }
     }
@@ -1592,26 +1660,29 @@ final class AppViewModel: ObservableObject {
 
     func addHideRules(_ matches: [InboxRuleMatch]) {
         guard !matches.isEmpty else { return }
-        var added: [InboxRuleMatch] = []
-        performAction {
-            added = try service.addHideRules(matches)
-        }
-        if !added.isEmpty {
-            let msg = added.count == 1
-                ? "Hid matching \(added[0].app) alerts."
-                : "Added \(added.count) hide rules."
-            showToast(msg, undoAction: .removeHideRules(added))
-        }
+        let service = self.service
+        performAsyncAction(
+            work: {
+                try service.addHideRules(matches)
+            },
+            onSuccess: { [weak self] added in
+                guard !added.isEmpty else { return }
+                let msg = added.count == 1
+                    ? "Hid matching \(added[0].app) alerts."
+                    : "Added \(added.count) hide rules."
+                self?.showToast(msg, undoAction: .removeHideRules(added))
+            }
+        )
     }
 
     func setHideRuleEnabled(_ match: InboxRuleMatch, enabled: Bool) {
-        performAction(toast: enabled ? "Hide rule resumed." : "Hide rule paused.") {
+        performAction(toast: enabled ? "Hide rule resumed." : "Hide rule paused.") { service in
             try service.setHideRuleEnabled(match, enabled: enabled)
         }
     }
 
     func removeHideRule(_ match: InboxRuleMatch) {
-        performAction(toast: "Hide rule removed.") {
+        performAction(toast: "Hide rule removed.") { service in
             try service.removeHideRule(match)
         }
     }
@@ -1625,20 +1696,22 @@ final class AppViewModel: ObservableObject {
     }
 
     func saveCustomHideRule(_ rule: CustomHideRule) {
-        performAction(toast: "Custom hide rule saved.") {
+        performAction(toast: "Custom hide rule saved.") { service in
             try service.saveCustomHideRule(rule)
         }
     }
 
     func setCustomHideRuleEnabled(_ rule: CustomHideRule, enabled: Bool) {
-        performAction(toast: enabled ? "Hide rule resumed." : "Hide rule paused.") {
-            try service.setCustomHideRuleEnabled(id: rule.id, enabled: enabled)
+        let ruleID = rule.id
+        performAction(toast: enabled ? "Hide rule resumed." : "Hide rule paused.") { service in
+            try service.setCustomHideRuleEnabled(id: ruleID, enabled: enabled)
         }
     }
 
     func removeCustomHideRule(_ rule: CustomHideRule) {
-        performAction(toast: "Hide rule removed.") {
-            try service.removeCustomHideRule(id: rule.id)
+        let ruleID = rule.id
+        performAction(toast: "Hide rule removed.") { service in
+            try service.removeCustomHideRule(id: ruleID)
         }
     }
 
@@ -1683,15 +1756,39 @@ final class AppViewModel: ObservableObject {
     func createWorkspace(name: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        var createdID: String?
-        performAction(toast: "Created workspace “\(trimmed)”.") {
-            createdID = try service.createWorkspace(name: trimmed)
+        do {
+            let createdID = try service.createWorkspace(name: trimmed)
+            showToast("Created workspace “\(trimmed)”.")
+            reload()
+            triggerAutoSync(.localEdit)
+            return createdID
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
         }
-        return createdID
+    }
+
+    @discardableResult
+    func createWorkspaceAsync(name: String) async -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let service = self.service
+        do {
+            let createdID = try await Task.detached(priority: .userInitiated) {
+                try service.createWorkspace(name: trimmed)
+            }.value
+            showToast("Created workspace “\(trimmed)”.")
+            reload()
+            triggerAutoSync(.localEdit)
+            return createdID
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
     }
 
     func setWorkspaceMembership(personID: String, workspaceID: String, isMember: Bool) {
-        performAction {
+        performAction { service in
             try service.setWorkspaceMembership(person: personID, workspace: workspaceID, isMember: isMember)
         }
     }
@@ -1705,7 +1802,7 @@ final class AppViewModel: ObservableObject {
     ) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        performAction(toast: "Saved \(trimmed).") {
+        performAction(toast: "Saved \(trimmed).") { service in
             _ = try service.createPerson(
                 name: trimmed,
                 linking: observationID,
@@ -1719,15 +1816,24 @@ final class AppViewModel: ObservableObject {
     func renamePerson(_ personID: String, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        performAction(toast: "Renamed to \(trimmed).") {
+        performAction(toast: "Renamed to \(trimmed).") { service in
             try service.renamePerson(personID, to: trimmed)
         }
     }
 
     func deletePerson(_ person: PersonRecord) {
-        performAction(toast: "Deleted \(person.name).") {
-            try service.deletePerson(person.id)
-        }
+        let personID = person.id
+        let service = self.service
+        performAsyncAction(
+            toast: "Deleted \(person.name).",
+            work: {
+                try service.deletePerson(personID)
+            },
+            onSuccess: { [weak self] _ in
+                self?.contactAvatarCache.invalidate(personID: personID)
+                self?.avatarCacheRevision &+= 1
+            }
+        )
     }
 
     func deleteAlert(_ item: HybridInboxItem) {
@@ -1740,19 +1846,19 @@ final class AppViewModel: ObservableObject {
         let msg = items.count == 1
             ? "Deleted alert from this iPhone."
             : "Deleted \(items.count) alerts from this iPhone."
-        performAction(toast: msg, triggersSync: false) {
+        performAction(toast: msg, triggersSync: false) { service in
             _ = try service.deleteObservations(allIDs)
         }
     }
 
     func link(_ observationID: Int64, to personID: String?) {
-        performAction {
+        performAction { service in
             try service.link(observationID, to: personID)
         }
     }
 
     func link(_ observationID: Int64, to personID: String, rememberMatch: Bool) {
-        performAction(toast: rememberMatch ? "Linked and saved auto-match." : "Linked person.") {
+        performAction(toast: rememberMatch ? "Linked and saved auto-match." : "Linked person.") { service in
             try service.link(observationID, to: personID)
             if rememberMatch {
                 try service.confirmPersonMatch(for: observationID, includeExisting: true)
@@ -1761,7 +1867,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func addIdentity(personID: String, platform: String, identifier: String, createMatchRule: Bool = false) {
-        performAction(toast: createMatchRule ? "Saved handle & auto-link." : "Saved handle.") {
+        performAction(toast: createMatchRule ? "Saved handle & auto-link." : "Saved handle.") { service in
             try service.addIdentity(
                 person: personID,
                 platform: platform,
@@ -1772,13 +1878,13 @@ final class AppViewModel: ObservableObject {
     }
 
     func removeIdentity(_ identityID: String, personID: String) {
-        performAction(toast: "Removed handle.") {
+        performAction(toast: "Removed handle.") { service in
             try service.removeIdentity(identityID, person: personID)
         }
     }
 
     func addPersonMatchRule(personID: String, app: String, title: String, includeExisting: Bool = false) {
-        performAction(toast: "Auto-link rule added.") {
+        performAction(toast: "Auto-link rule added.") { service in
             try service.addPersonMatchRule(
                 person: personID,
                 app: app,
@@ -1789,7 +1895,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func removePersonMatchRule(_ ruleID: String) {
-        performAction(toast: "Removed auto-link rule.") {
+        performAction(toast: "Removed auto-link rule.") { service in
             try service.removePersonMatchRule(ruleID)
         }
     }
@@ -1801,7 +1907,7 @@ final class AppViewModel: ObservableObject {
         category: String,
         excludedFromNetwork: Bool
     ) {
-        performAction {
+        performAction { service in
             try service.setRelationshipProfile(
                 for: personID,
                 pinned: pinned,
@@ -1847,25 +1953,25 @@ final class AppViewModel: ObservableObject {
     }
 
     func addPersonNote(personID: String, title: String, body: String) {
-        performAction(toast: "Added note.") {
+        performAction(toast: "Added note.") { service in
             try service.addPersonNote(personID: personID, title: title, body: body)
         }
     }
 
     func deletePersonNote(_ id: String, personID: String) {
-        performAction {
+        performAction { service in
             try service.deletePersonNote(id, personID: personID)
         }
     }
 
     func savePersonalNote(id: String? = nil, folderID: String?, title: String, body: String) {
-        performAction(toast: "Note saved.") {
+        performAction(toast: "Note saved.") { service in
             try service.savePersonalNote(id: id, folderID: folderID, title: title, body: body)
         }
     }
 
     func deletePersonalNote(_ id: String) {
-        performAction {
+        performAction { service in
             try service.deletePersonalNote(id)
         }
     }
@@ -1877,40 +1983,76 @@ final class AppViewModel: ObservableObject {
     }
 
     func toggleApp(id: String) {
-        performAction {
-            settings = try service.updateSettings { state in
-                guard let idx = state.apps.firstIndex(where: { $0.id == id }) else { return }
-                state.apps[idx].enabled.toggle()
-                if state.apps[idx].enabled {
-                    let matched = state.apps[idx]
-                    state.dismissedSkippedAppLabels.removeAll { matched.matches(appLabel: $0) }
+        let service = self.service
+        performAsyncAction(
+            work: {
+                try service.updateSettings { state in
+                    guard let idx = state.apps.firstIndex(where: { $0.id == id }) else { return }
+                    state.apps[idx].enabled.toggle()
+                    if state.apps[idx].enabled {
+                        let matched = state.apps[idx]
+                        state.dismissedSkippedAppLabels.removeAll { matched.matches(appLabel: $0) }
+                    }
                 }
+            },
+            onSuccess: { [weak self] updated in
+                self?.settings = updated
             }
-        }
+        )
     }
 
     func setPaused(_ paused: Bool) {
-        performAction {
-            settings = try service.updateSettings { $0.paused = paused }
-        }
+        let service = self.service
+        performAsyncAction(
+            work: {
+                try service.updateSettings { $0.paused = paused }
+            },
+            onSuccess: { [weak self] updated in
+                self?.settings = updated
+            }
+        )
     }
 
     func addCustomApp(name: String) {
-        performAction(toast: "Added \(CaptureNormalizer.normalizeAppLabel(name)).") {
-            settings = try service.addCustomApp(name: name)
-        }
+        let service = self.service
+        performAsyncAction(
+            toast: "Added \(CaptureNormalizer.normalizeAppLabel(name)).",
+            work: {
+                try service.addCustomApp(name: name)
+            },
+            onSuccess: { [weak self] updated in
+                self?.settings = updated
+            }
+        )
     }
 
     func removeCustomApp(_ app: CaptureAppConfig) {
-        performAction(toast: "Removed \(app.name) from Capture.", triggersSync: false) {
-            settings = try service.removeCustomApp(id: app.id)
-        }
+        let appID = app.id
+        let service = self.service
+        performAsyncAction(
+            toast: "Removed \(app.name) from Capture.",
+            triggersSync: false,
+            work: {
+                try service.removeCustomApp(id: appID)
+            },
+            onSuccess: { [weak self] updated in
+                self?.settings = updated
+            }
+        )
     }
 
     func resetCaptureAppsToDefaults() {
-        performAction(toast: "Restored default Capture apps.", triggersSync: false) {
-            settings = try service.resetCaptureAppsToDefaults()
-        }
+        let service = self.service
+        performAsyncAction(
+            toast: "Restored default Capture apps.",
+            triggersSync: false,
+            work: {
+                try service.resetCaptureAppsToDefaults()
+            },
+            onSuccess: { [weak self] updated in
+                self?.settings = updated
+            }
+        )
     }
 
     func capturedCount(for app: CaptureAppConfig) -> Int {
@@ -1920,39 +2062,77 @@ final class AppViewModel: ObservableObject {
     }
 
     func enableSkippedApp(_ suggestion: SkippedAppSuggestion) {
-        performAction(toast: "Enabled \(suggestion.appLabel) capture.") {
-            settings = try service.enableOrAddApp(named: suggestion.appLabel)
-        }
+        let appLabel = suggestion.appLabel
+        let service = self.service
+        performAsyncAction(
+            toast: "Enabled \(appLabel) capture.",
+            work: {
+                try service.enableOrAddApp(named: appLabel)
+            },
+            onSuccess: { [weak self] updated in
+                self?.settings = updated
+            }
+        )
     }
 
     func dismissSkippedApp(_ suggestion: SkippedAppSuggestion) {
-        performAction(triggersSync: false) {
-            settings = try service.dismissSkippedAppSuggestion(appLabel: suggestion.appLabel)
-        }
+        let appLabel = suggestion.appLabel
+        let service = self.service
+        performAsyncAction(
+            triggersSync: false,
+            work: {
+                try service.dismissSkippedAppSuggestion(appLabel: appLabel)
+            },
+            onSuccess: { [weak self] updated in
+                self?.settings = updated
+            }
+        )
     }
 
     func enableCloudKitSync() {
-        performAction(toast: "iPhone paired for opt-in iCloud Sync.", triggersSync: false) {
-            try service.enableAndPairLocalSync(displayName: UIDevice.current.name)
-        }
-        reconfigureAutoSync()
+        let displayName = UIDevice.current.name
+        let service = self.service
+        performAsyncAction(
+            toast: "iPhone paired for opt-in iCloud Sync.",
+            triggersSync: false,
+            work: {
+                try service.enableAndPairLocalSync(displayName: displayName)
+            },
+            onSuccess: { [weak self] _ in
+                self?.reconfigureAutoSync()
+            }
+        )
     }
 
     func setAutoSyncEnabled(_ enabled: Bool) {
-        performAction(triggersSync: false) {
-            try service.setAutoSyncEnabled(enabled)
-        }
-        reconfigureAutoSync()
+        let service = self.service
+        performAsyncAction(
+            triggersSync: false,
+            work: {
+                try service.setAutoSyncEnabled(enabled)
+            },
+            onSuccess: { [weak self] _ in
+                self?.reconfigureAutoSync()
+            }
+        )
     }
 
     func revokeSyncDevice(_ deviceID: String) {
-        performAction(toast: "Device revoked from sync. Local data preserved.", triggersSync: false) {
-            try service.revokeSyncDevice(deviceID)
-        }
-        if deviceID == settings.deviceID {
-            lastSyncError = nil
-        }
-        reconfigureAutoSync()
+        let localDeviceID = settings.deviceID
+        let service = self.service
+        performAsyncAction(
+            toast: "Device revoked from sync. Local data preserved.",
+            triggersSync: false,
+            work: {
+                try service.revokeSyncDevice(deviceID)
+            },
+            onSuccess: { [weak self] _ in
+                if deviceID == localDeviceID {
+                    self?.lastSyncError = nil
+                }
+                self?.reconfigureAutoSync()
+            }
+        )
     }
 
     // MARK: - Privacy Control Center (Issue #356)
@@ -2041,7 +2221,7 @@ final class AppViewModel: ObservableObject {
         let service = self.service
         privacyProbeTask = Task { @MainActor [weak self] in
             defer { self?.isProbingPrivacyStatus = false }
-            let prunedBefore = try? service.localPrunedBeforeTimestamp()
+            let prunedBefore = try? await service.fetchLocalPrunedBeforeTimestamp()
             #if canImport(CloudKit)
             let transport = CloudKitSyncTransport()
             let entitled = transport.hasCloudKitEntitlement()
@@ -2134,11 +2314,20 @@ final class AppViewModel: ObservableObject {
         }
 
         if !isSyncPaired && target.cloudKitSync.enabled {
-            performAction(toast: "iPhone paired for Private Apple iCloud Sync.", triggersSync: false) {
-                try service.enableAndPairLocalSync(displayName: UIDevice.current.name)
-                try service.setAutoSyncEnabled(target.cloudKitSync.autoSyncEnabled)
-            }
-            reconfigureAutoSync()
+            let displayName = UIDevice.current.name
+            let autoSync = target.cloudKitSync.autoSyncEnabled
+            let service = self.service
+            performAsyncAction(
+                toast: "iPhone paired for Private Apple iCloud Sync.",
+                triggersSync: false,
+                work: {
+                    try service.enableAndPairLocalSync(displayName: displayName)
+                    try service.setAutoSyncEnabled(autoSync)
+                },
+                onSuccess: { [weak self] _ in
+                    self?.reconfigureAutoSync()
+                }
+            )
         } else if isSyncPaired && !target.cloudKitSync.enabled {
             revokeSyncDevice(settings.deviceID)
         } else if isSyncPaired && autoSyncEnabled != target.cloudKitSync.autoSyncEnabled {
@@ -2228,39 +2417,58 @@ final class AppViewModel: ObservableObject {
     }
 
     func simulateTestCapture(app: String, title: String, subtitle: String?, body: String) {
-        performAction {
-            let payload = IncomingNotificationPayload(
-                app: app,
-                title: title,
-                subtitle: subtitle,
-                body: body,
-                receivedAt: Date(),
-                channel: .manualTest,
-                sourceMetadata: ["origin_ui": "settings_simulator"]
-            )
-            let outcome = try service.ingest(payload)
-            showToast(outcome.summaryMessage)
-        }
+        let service = self.service
+        let payload = IncomingNotificationPayload(
+            app: app,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            receivedAt: Date(),
+            channel: .manualTest,
+            sourceMetadata: ["origin_ui": "settings_simulator"]
+        )
+        performAsyncAction(
+            work: {
+                let outcome = try service.ingest(payload)
+                return outcome.summaryMessage
+            },
+            onSuccess: { [weak self] summary in
+                self?.showToast(summary)
+            }
+        )
     }
 
     func loadSampleAlerts() {
-        performAction(triggersSync: false) {
-            let added = try service.seedSampleAlerts()
-            if added > 0 {
-                showToast("Loaded \(added) sample alerts. Swipe any row to flag, save, or hide.")
-            } else {
-                showToast("Sample alerts are already in your Inbox.")
+        let service = self.service
+        performAsyncAction(
+            triggersSync: false,
+            work: {
+                try service.seedSampleAlerts()
+            },
+            onSuccess: { [weak self] added in
+                if added > 0 {
+                    self?.showToast("Loaded \(added) sample alerts. Swipe any row to flag, save, or hide.")
+                } else {
+                    self?.showToast("Sample alerts are already in your Inbox.")
+                }
             }
-        }
+        )
     }
 
     func clearExecutionLogs() {
-        performAction(toast: "Cleared Shortcuts execution log.", triggersSync: false) {
-            try service.clearExecutionLogs()
-        }
-        if storageReport != nil {
-            refreshStorageUsage()
-        }
+        let service = self.service
+        performAsyncAction(
+            toast: "Cleared Shortcuts execution log.",
+            triggersSync: false,
+            work: {
+                try service.clearExecutionLogs()
+            },
+            onSuccess: { [weak self] _ in
+                if self?.storageReport != nil {
+                    self?.refreshStorageUsage()
+                }
+            }
+        )
     }
 
     func openShortcutInstallLink(afterSheetDismissal: Bool = false) {
@@ -2331,16 +2539,51 @@ final class AppViewModel: ObservableObject {
         errorMessage = "Could not open Apple Shortcuts. Open the Shortcuts app manually and tap Automation."
     }
 
-    private func performAction(toast: String? = nil, triggersSync: Bool = true, _ work: () throws -> Void) {
-        do {
-            try work()
-            if let toast { showToast(toast) }
-            reload()
-            if triggersSync {
-                triggerAutoSync(.localEdit)
+    private func performAsyncAction<T: Sendable>(
+        toast: String? = nil,
+        triggersSync: Bool = true,
+        work: @escaping @Sendable () throws -> T,
+        onSuccess: (@MainActor (T) -> Void)? = nil
+    ) {
+        if synchronousReloads {
+            do {
+                let value = try work()
+                onSuccess?(value)
+                if let toast { showToast(toast) }
+                reload()
+                if triggersSync {
+                    triggerAutoSync(.localEdit)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
             }
-        } catch {
-            errorMessage = error.localizedDescription
+            return
         }
+
+        Task { @MainActor [weak self] in
+            do {
+                let value = try await Task.detached(priority: .userInitiated) {
+                    try work()
+                }.value
+                guard let self else { return }
+                onSuccess?(value)
+                if let toast { self.showToast(toast) }
+                self.reload()
+                if triggersSync {
+                    self.triggerAutoSync(.localEdit)
+                }
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func performAction(
+        toast: String? = nil,
+        triggersSync: Bool = true,
+        _ work: @escaping @Sendable (CaptureService) throws -> Void
+    ) {
+        let service = self.service
+        performAsyncAction(toast: toast, triggersSync: triggersSync, work: { try work(service) })
     }
 }

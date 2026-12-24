@@ -674,8 +674,12 @@ final class NotifdexCaptureTests: XCTestCase {
                 "Shortcut error must not fall back to generic StoreError error 1; got: \(message)"
             )
             XCTAssertTrue(
+                message.contains("record_direct_observation:step") && message.contains("sqlite 19/"),
+                "Shortcut error should preserve structured zero-PII SQLite diagnostic; got: \(message)"
+            )
+            XCTAssertFalse(
                 message.contains("simulated_sqlite_storage_failure"),
-                "Shortcut error should preserve underlying SQLite cause; got: \(message)"
+                "Shortcut error must not leak raw SQLite error text (#384); got: \(message)"
             )
             XCTAssertTrue(
                 message.lowercased().contains("try again") || message.lowercased().contains("retry") || message.lowercased().contains("open notifdex"),
@@ -690,7 +694,8 @@ final class NotifdexCaptureTests: XCTestCase {
         let logs = try service.executionLogs(limit: 5)
         let failedLog = try XCTUnwrap(logs.first(where: { $0.outcome == "failed" }))
         XCTAssertFalse(failedLog.detail.contains("StoreError error 1"))
-        XCTAssertTrue(failedLog.detail.contains("simulated_sqlite_storage_failure"))
+        XCTAssertTrue(failedLog.detail.contains("record_direct_observation:step") && failedLog.detail.contains("sqlite 19/"))
+        XCTAssertFalse(failedLog.detail.contains("simulated_sqlite_storage_failure"))
         XCTAssertFalse(failedLog.detail.contains(secretTitle))
         XCTAssertFalse(failedLog.detail.contains(secretBody))
 

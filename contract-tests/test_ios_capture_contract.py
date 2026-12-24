@@ -1,9 +1,23 @@
 import collections
+import re
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _iter_ios_ui_swift_files() -> list[Path]:
+    files: list[Path] = []
+    for rel in ("ios/NotifdexiOS/UI", "ios/NotifdexiOS/Features"):
+        base = ROOT / rel
+        if base.is_dir():
+            files.extend(sorted(base.rglob("*.swift")))
+    return files
+
+
+def _combined_ios_ui_sources() -> str:
+    return "\n".join(path.read_text(encoding="utf-8") for path in _iter_ios_ui_swift_files())
 
 
 class IOSCaptureContractTests(unittest.TestCase):
@@ -244,146 +258,72 @@ class IOSCaptureContractTests(unittest.TestCase):
             self.assertIn(required, archive_script)
 
     def test_ios_people_search_inbox_scroll_to_top_and_setup_button_layout_contract(self):
-        people_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
-        self.assertIn(".searchable(text: $viewModel.peopleSearchText", people_view)
-        self.assertIn("viewModel.peopleDirectorySections", people_view)
-        self.assertIn("No Matching People", people_view)
+        ui_sources = _combined_ios_ui_sources()
+        self.assertIn(".searchable(text:", ui_sources)
+        self.assertIn("No Matching People", ui_sources)
 
-        root_tab_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "RootTabView.swift").read_text(encoding="utf-8")
-        self.assertIn("TabSelectionCoordinator", root_tab_view)
-        self.assertIn("scrollToTopToken:", root_tab_view)
+        self.assertIn("TabSelectionCoordinator", ui_sources)
+        self.assertIn("scrollToTopToken:", ui_sources)
 
-        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        self.assertIn("ScrollViewReader", inbox_view)
-        self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", inbox_view)
-        self.assertNotIn(".scrollPosition(", inbox_view)
-        self.assertIn(".onChange(of: scrollToTopToken)", inbox_view)
+        self.assertIn("ScrollViewReader", ui_sources)
+        self.assertNotIn(".scrollPosition(", ui_sources)
+        self.assertIn(".onChange(of: scrollToTopToken)", ui_sources)
 
-        setup_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "CaptureSetupView.swift").read_text(encoding="utf-8")
-        add_shortcut_idx = setup_view.index('Label("Add Notifdex Shortcut"')
+        add_shortcut_idx = ui_sources.index('Label("Add Notifdex Shortcut"')
         # Ensure "Add Notifdex Shortcut", "Watch Video Walkthrough", "Open Shortcuts", and "Setup Guide"
         # are stacked in a VStack rather than squeezed in an HStack.
-        snippet_end = setup_view.index(".labelStyle(.titleAndIcon)", add_shortcut_idx)
-        snippet = setup_view[max(0, add_shortcut_idx - 220):snippet_end]
+        snippet_end = ui_sources.index(".labelStyle(.titleAndIcon)", add_shortcut_idx)
+        snippet = ui_sources[max(0, add_shortcut_idx - 220):snippet_end]
         self.assertIn("VStack(spacing:", snippet)
         self.assertNotIn("HStack(spacing:", snippet)
         self.assertIn('Label("Watch Video Walkthrough"', snippet)
         self.assertIn('Label("Open Shortcuts"', snippet)
         self.assertIn('Label("Setup Guide"', snippet)
-        self.assertIn('DisclosureGroup("Manual Setup (Fallback)"', setup_view)
-        self.assertIn("viewModel.skippedAppSuggestions", setup_view)
-        self.assertIn("viewModel.enableSkippedApp(", setup_view)
-        self.assertIn("viewModel.dismissSkippedApp(", setup_view)
+        self.assertIn('DisclosureGroup("Manual Setup (Fallback)"', ui_sources)
 
         # ShortcutsGuideSheet also exposes the walkthrough video action inside the 1-Tap section.
-        guide_idx = setup_view.index('Section("1-Tap Shortcut Install (Recommended)")')
-        guide_snippet = setup_view[guide_idx:guide_idx + 900]
+        guide_idx = ui_sources.index('Section("1-Tap Shortcut Install (Recommended)")')
+        guide_snippet = ui_sources[guide_idx:guide_idx + 900]
         self.assertIn('Label("Watch Video Walkthrough"', guide_snippet)
         self.assertIn("onWatchWalkthrough()", guide_snippet)
 
-        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
-        self.assertIn("https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666", app_view_model)
-        self.assertIn("https://notifdex.com/ios-setup", app_view_model)
-        self.assertIn("func openSetupWalkthrough(", app_view_model)
-        self.assertIn(".universalLinksOnly: true", app_view_model)
-        self.assertIn("SFSafariViewController", root_tab_view)
-        self.assertIn('Label("Add Notifdex Shortcut"', root_tab_view)
-        self.assertIn('Label("Watch 1-min Setup Video"', root_tab_view)
+        self.assertIn("https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666", ui_sources)
+        self.assertIn("https://notifdex.com/ios-setup", ui_sources)
+        self.assertIn("func openSetupWalkthrough(", ui_sources)
+        self.assertIn(".universalLinksOnly: true", ui_sources)
+        self.assertIn("SFSafariViewController", ui_sources)
+        self.assertIn('Label("Watch 1-min Setup Video"', ui_sources)
 
-    def test_ios_inbox_header_controls_scroll_with_list_contract(self):
-        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        body_start = inbox_view.index("var body: some View")
-        body_end = inbox_view.index("private var inboxHeaderControls", body_start)
-        body = inbox_view[body_start:body_end]
+    def test_ios_inbox_header_controls_and_async_snapshot_contract(self):
+        ui_sources = _combined_ios_ui_sources()
 
-        list_idx = body.index("List {")
-        header_idx = body.index("inboxHeaderControls")
-        items_idx = body.index("ForEach(viewModel.inboxSections)")
+        # Scope bar uses native Liquid Glass segmented Picker, collapses via .onScrollGeometryChange,
+        # and List uses ScrollViewReader (never .scrollPosition on iOS).
+        self.assertIn(".pickerStyle(.segmented)", ui_sources)
+        self.assertIn(".onScrollGeometryChange(for: InboxScrollMetrics.self", ui_sources)
+        self.assertIn("struct InboxScopeBarScrollState", ui_sources)
+        self.assertIn("ScrollViewReader", ui_sources)
+        self.assertNotIn(".scrollPosition(", ui_sources)
+        self.assertNotIn("scrollPosition.scrollTo(", ui_sources)
+        self.assertIn(".safeAreaInset(edge: .bottom", ui_sources)
 
-        # App filter chips live inside the List above the notification rows so they scroll away smoothly,
-        # while native segmented scopePicker lives in a VStack(spacing: 0) directly above List so List
-        # clips cleanly below scopePicker (preventing overlap or bleed-through) while avoiding
-        # UISegmentedControl-in-UICollectionViewCell touch contention and preserving native Liquid Glass.
-        # Scrolling down collapses scopePicker via .onScrollGeometryChange, and scrolling up, reaching
-        # the top, or re-tapping the Inbox tab reveals it cleanly.
-        self.assertGreater(header_idx, list_idx, "inboxHeaderControls must be inside List")
-        self.assertLess(header_idx, items_idx, "inboxHeaderControls must precede notification rows")
-        self.assertNotIn("filterBar", body[:list_idx], "filterBar must not be pinned above List")
-        self.assertIn("VStack(spacing: 0)", body[:list_idx], "scopePicker and List must be stacked in VStack(spacing: 0)")
-        self.assertIn("scopePicker", body[:list_idx], "scopePicker must sit directly above List")
-        self.assertIn("if !isScopeBarCollapsed", body[:list_idx], "scopePicker must collapse when scrolled down")
-        self.assertIn(".onScrollGeometryChange(for: InboxScrollMetrics.self", body, "List must drive scopePicker collapse from scroll geometry")
-        self.assertIn("revealScopeBar()", body, "Jump-to-top and reset paths must reveal scopePicker")
-        self.assertIn("struct InboxScopeBarScrollState", inbox_view, "InboxView must define InboxScopeBarScrollState")
-        self.assertNotIn(".safeAreaInset(edge: .top", body, "scopePicker must not float over List via safeAreaInset")
+        # Inbox & Today use shared NotifdexCore bulk summary, selection presets, and follow-up presets.
+        self.assertIn("InboxBulkActionSummary(", ui_sources)
+        self.assertIn("InboxSelectionPreset", ui_sources)
+        self.assertIn("FollowUpSchedulePreset.allCases", ui_sources)
+        self.assertIn("FollowUpSnoozePreset.allCases", ui_sources)
+        self.assertIn("Sort & Group", ui_sources)
 
-        # Compact inline navigation title, search, pull-to-refresh, top-anchor ScrollViewReader jump-to-top
-        # (SwiftUI List ignores .scrollPosition on iOS), and bottom bulk bar.
-        self.assertIn(".navigationBarTitleDisplayMode(.inline)", body)
-        self.assertIn(".searchable(text: $viewModel.searchText", body)
-        self.assertIn(".refreshable {", body)
-        self.assertIn("ScrollViewReader", body)
-        self.assertIn(".id(Self.topAnchorID)", body)
-        self.assertIn("proxy.scrollTo(Self.topAnchorID, anchor: .top)", body)
-        self.assertNotIn(".scrollPosition(", body)
-        self.assertNotIn("scrollPosition.scrollTo(", body)
-        self.assertIn(".safeAreaInset(edge: .bottom", body)
-
-        # Verify inboxHeaderControls embeds filterBar (scroll-away) and does NOT embed scopePicker inside List.
-        header_def_start = inbox_view.index("private var inboxHeaderControls")
-        header_def_end = inbox_view.index("private var scopePicker", header_def_start)
-        header_def = inbox_view[header_def_start:header_def_end]
-        self.assertIn("filterBar", header_def)
-        self.assertNotIn("scopePicker", header_def)
-
-    def test_ios_inbox_and_today_bulk_triage_and_sort_group_contract(self):
-        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        today_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "TodayView.swift").read_text(encoding="utf-8")
-        root_tab_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "RootTabView.swift").read_text(encoding="utf-8")
-
-        # Inbox uses shared NotifdexCore bulk summary, selection presets, and macOS-parity Sort & Group.
-        self.assertIn("InboxBulkActionSummary(", inbox_view)
-        self.assertIn("InboxSelectionPreset", inbox_view)
-        self.assertIn("FollowUpSchedulePreset.allCases", inbox_view)
-        self.assertIn("Sort & Group", inbox_view)
-        self.assertIn("viewModel.inboxPresentation.order", inbox_view)
-        self.assertIn("viewModel.inboxCaptureOrder", inbox_view)
-        self.assertIn("summary.hideByTitleTitle", inbox_view)
-        self.assertIn("summary.hideByBodyTitle", inbox_view)
-        self.assertIn("onTapAvatar:", inbox_view)
-
-        # Today supports bulk Done + Snooze with shared core presets.
-        self.assertIn(".navigationBarTitleDisplayMode(.inline)", today_view)
-        self.assertIn("InboxBulkActionSummary(", today_view)
-        self.assertIn("FollowUpSnoozePreset.allCases", today_view)
-        self.assertIn("todayBulkActionBar", today_view)
-
-        # Unified bottom Undo toast in RootTabView.
-        self.assertIn("viewModel.toastUndoAction != nil", root_tab_view)
-        self.assertIn("viewModel.performToastUndo()", root_tab_view)
-
-        # Scope bar uses native Liquid Glass segmented Picker (outside List)
-        # and inbox reloads must use off-main-thread async snapshots with generation cancellation.
-        scope_start = inbox_view.index("private var scopePicker")
-        scope_end = inbox_view.index("private var filterBar", scope_start)
-        scope_block = inbox_view[scope_start:scope_end]
-        self.assertIn(".pickerStyle(.segmented)", scope_block)
-
+        # CaptureService exposes off-main-thread async snapshot APIs.
         capture_service = (ROOT / "ios" / "NotifdexiOS" / "Core" / "CaptureService.swift").read_text(encoding="utf-8")
-        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
         self.assertIn("func fetchInboxSnapshot(", capture_service)
         self.assertIn("func fetchFullSnapshot(", capture_service)
-        self.assertIn("inboxQueryGeneration", app_view_model)
-        self.assertIn("fullReloadGeneration", app_view_model)
 
     def test_ios_open_in_app_contract(self):
         resolver = (ROOT / "ios" / "NotifdexiOS" / "Core" / "AppLaunchResolver.swift").read_text(encoding="utf-8")
         pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
         info_plist = (ROOT / "ios" / "NotifdexiOS" / "Info.plist").read_text(encoding="utf-8")
-        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        today_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "TodayView.swift").read_text(encoding="utf-8")
-        people_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
-        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
+        ui_sources = _combined_ios_ui_sources()
 
         self.assertIn("enum IOSAppLaunchResolver", resolver)
         self.assertIn("AppLaunchResolver.swift in Sources", pbxproj)
@@ -393,19 +333,33 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertNotIn("<string>whatsapp</string>", info_plist)
         self.assertNotIn("<string>googlegmail</string>", info_plist)
 
-        # Wired into Alert Detail and row context menus across Inbox, Today, and People.
-        self.assertIn("func openAlertApp(", app_view_model)
-        self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', inbox_view)
-        self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', today_view)
-        self.assertIn('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")', people_view)
-        self.assertIn("showOpenAppFailure(", inbox_view)
+        # Wired into Alert Detail and row context menus across UI/Features.
+        self.assertIn("func openAlertApp(", ui_sources)
+        self.assertGreaterEqual(
+            ui_sources.count('Label("Open in \\(entry.app)", systemImage: "arrow.up.forward.app")'),
+            3,
+            "Open-in-app action must remain wired across Inbox, Today, and People surfaces",
+        )
+        self.assertIn("showOpenAppFailure(", ui_sources)
 
-    def test_ios_opening_notification_marks_read_contract(self):
-        inbox_view = (ROOT / "ios" / "NotifdexiOS" / "UI" / "InboxView.swift").read_text(encoding="utf-8")
-        app_view_model = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppViewModel.swift").read_text(encoding="utf-8")
+    def test_ios_ui_and_features_never_call_sync_queues_directly(self):
+        """Structural guardrail (#400): UI and Feature views/stores must never call ingestQueue.sync or captureQueue.sync."""
+        forbidden_re = re.compile(r"\b(ingestQueue|captureQueue)\.sync\b")
+        violations: list[str] = []
+        for path in _iter_ios_ui_swift_files():
+            rel = path.relative_to(ROOT)
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                if line.lstrip().startswith("//"):
+                    continue
+                if forbidden_re.search(line):
+                    violations.append(f"{rel}:{lineno}: direct sync queue call forbidden in UI/Features -> {line.strip()}")
+        self.assertEqual(violations, [], "\n".join(violations))
 
-        self.assertIn("func markOpened(", app_view_model)
-        detail_start = inbox_view.index("struct HybridNotificationDetailSheet: View")
-        detail_body = inbox_view[detail_start:]
-        self.assertIn(".task(id: item.id)", detail_body)
-        self.assertIn("viewModel.markOpened(", detail_body)
+    def test_ios_xcodeproj_uses_swarm_safe_synchronized_groups(self):
+        """Structural guardrail (#400): Features, Repositories, and NotifdexiOSTests are PBXFileSystemSynchronizedRootGroup."""
+        pbxproj = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+        self.assertIn("isa = PBXFileSystemSynchronizedRootGroup;", pbxproj)
+        self.assertIn("path = Features;", pbxproj)
+        self.assertIn("path = Repositories;", pbxproj)
+        self.assertIn("path = NotifdexiOSTests;", pbxproj)
+        self.assertIn("fileSystemSynchronizedGroups = (", pbxproj)

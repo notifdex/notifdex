@@ -98,8 +98,11 @@ struct PeopleView: View {
             .alert("New Workspace", isPresented: $showingNewWorkspaceAlert) {
                 TextField("Workspace Name (e.g. Work, Friends)", text: $newWorkspaceName)
                 Button("Create") {
-                    if let createdID = viewModel.createWorkspace(name: newWorkspaceName) {
-                        viewModel.selectedWorkspaceID = createdID
+                    let name = newWorkspaceName
+                    Task {
+                        if let createdID = await viewModel.createWorkspaceAsync(name: name) {
+                            viewModel.selectedWorkspaceID = createdID
+                        }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -313,8 +316,10 @@ struct PeopleView: View {
                         }
                         Spacer(minLength: 8)
                         Button {
-                            if let newID = viewModel.quickAddFrequentSender(sender) {
-                                navigationPath.append(newID)
+                            Task {
+                                if let newID = await viewModel.quickAddFrequentSender(sender) {
+                                    navigationPath.append(newID)
+                                }
                             }
                         } label: {
                             Label("Add", systemImage: "plus")
@@ -427,14 +432,15 @@ struct PeopleView: View {
 
     private func personRow(_ entry: PeopleDirectoryEntry) -> some View {
         HStack(spacing: 12) {
-            Circle()
-                .fill(NotifdexTheme.prussian.opacity(entry.pinned ? 0.22 : 0.14))
-                .frame(width: 38, height: 38)
-                .overlay(
-                    Text(entry.initials)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(NotifdexTheme.prussian)
-                )
+            ContactAvatarView(
+                personID: entry.person.id,
+                initials: entry.initials,
+                size: 38,
+                fillOpacity: entry.pinned ? 0.22 : 0.14,
+                font: .subheadline.weight(.semibold),
+                cache: viewModel.contactAvatarCache,
+                cacheRevision: viewModel.avatarCacheRevision
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -559,7 +565,10 @@ struct PersonProfileView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Button("Unlink from Apple Contacts") {
-                        viewModel.unlinkAppleContact(for: livePerson.id)
+                        let personID = livePerson.id
+                        Task {
+                            await viewModel.unlinkAppleContact(for: personID)
+                        }
                     }
                 }
 
@@ -579,7 +588,11 @@ struct PersonProfileView: View {
                         }
                         Spacer()
                         Button("Merge") {
-                            viewModel.mergePerson(sourceID: candidate.id, intoTargetID: livePerson.id)
+                            let sourceID = candidate.id
+                            let targetID = livePerson.id
+                            Task {
+                                await viewModel.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+                            }
                         }
                         .buttonStyle(.bordered)
                     }
@@ -734,14 +747,15 @@ struct PersonProfileView: View {
 
         return Section {
             VStack(spacing: 10) {
-                Circle()
-                    .fill(NotifdexTheme.prussian.opacity(0.16))
-                    .frame(width: 64, height: 64)
-                    .overlay(
-                        Text(ContactSuggestions.initials(for: livePerson.name))
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(NotifdexTheme.prussian)
-                    )
+                ContactAvatarView(
+                    personID: livePerson.id,
+                    initials: ContactSuggestions.initials(for: livePerson.name),
+                    size: 64,
+                    fillOpacity: 0.16,
+                    font: .title2.weight(.semibold),
+                    cache: viewModel.contactAvatarCache,
+                    cacheRevision: viewModel.avatarCacheRevision
+                )
 
                 VStack(spacing: 4) {
                     Text(livePerson.name)
@@ -1265,9 +1279,12 @@ struct PersonWorkspacesSheet: View {
                     HStack {
                         TextField("Workspace name", text: $newWorkspaceName)
                         Button("Add") {
-                            if let createdID = viewModel.createWorkspace(name: newWorkspaceName) {
-                                viewModel.setWorkspaceMembership(personID: personID, workspaceID: createdID, isMember: true)
-                                newWorkspaceName = ""
+                            let name = newWorkspaceName
+                            newWorkspaceName = ""
+                            Task {
+                                if let createdID = await viewModel.createWorkspaceAsync(name: name) {
+                                    viewModel.setWorkspaceMembership(personID: personID, workspaceID: createdID, isMember: true)
+                                }
                             }
                         }
                         .disabled(newWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1366,9 +1383,12 @@ struct NewPersonSheet: View {
                     HStack {
                         TextField("New workspace…", text: $newWorkspaceName)
                         Button("Add") {
-                            if let createdID = viewModel.createWorkspace(name: newWorkspaceName) {
-                                selectedWorkspaceIDs.insert(createdID)
-                                newWorkspaceName = ""
+                            let name = newWorkspaceName
+                            newWorkspaceName = ""
+                            Task {
+                                if let createdID = await viewModel.createWorkspaceAsync(name: name) {
+                                    selectedWorkspaceIDs.insert(createdID)
+                                }
                             }
                         }
                         .disabled(newWorkspaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1478,6 +1498,64 @@ private struct AddPersonHandleSheet: View {
                     }
                     .disabled(identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
+        }
+    }
+}
+
+private struct ContactAvatarView: View {
+    let personID: String
+    let initials: String
+    let size: CGFloat
+    let fillOpacity: Double
+    let font: Font
+    let cache: ContactAvatarCache
+    let cacheRevision: Int
+
+    @State private var image: UIImage?
+
+    init(
+        personID: String,
+        initials: String,
+        size: CGFloat,
+        fillOpacity: Double,
+        font: Font,
+        cache: ContactAvatarCache,
+        cacheRevision: Int
+    ) {
+        self.personID = personID
+        self.initials = initials
+        self.size = size
+        self.fillOpacity = fillOpacity
+        self.font = font
+        self.cache = cache
+        self.cacheRevision = cacheRevision
+        _image = State(initialValue: cache.cachedImage(for: personID))
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+            } else {
+                Circle()
+                    .fill(NotifdexTheme.prussian.opacity(fillOpacity))
+                    .frame(width: size, height: size)
+                    .overlay(
+                        Text(initials)
+                            .font(font)
+                            .foregroundStyle(NotifdexTheme.prussian)
+                    )
+            }
+        }
+        .task(id: "\(personID):\(cacheRevision)") {
+            let loaded = await cache.image(for: personID)
+            if !Task.isCancelled {
+                image = loaded
             }
         }
     }

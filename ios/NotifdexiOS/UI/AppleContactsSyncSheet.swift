@@ -41,6 +41,7 @@ struct IOSAppleContactsSyncSheet: View {
     @State private var includedNewContactIDs: Set<String> = []
     @State private var showAutoLinkedDetails = false
     @State private var showingDisconnectDialog = false
+    @State private var recomputeTask: Task<Void, Never>?
 
     private var totalSelectedToApply: Int {
         guard let plan else { return 0 }
@@ -99,12 +100,16 @@ struct IOSAppleContactsSyncSheet: View {
                 titleVisibility: .visible
             ) {
                 Button("Stop syncing, keep imported people") {
-                    viewModel.disconnectAppleContacts(removeUntouched: false)
-                    dismiss()
+                    Task {
+                        await viewModel.disconnectAppleContacts(removeUntouched: false)
+                        dismiss()
+                    }
                 }
                 Button("Stop syncing & remove untouched contacts", role: .destructive) {
-                    viewModel.disconnectAppleContacts(removeUntouched: true)
-                    dismiss()
+                    Task {
+                        await viewModel.disconnectAppleContacts(removeUntouched: true)
+                        dismiss()
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -444,36 +449,50 @@ struct IOSAppleContactsSyncSheet: View {
             }
         }
 
-        let existingLinks = viewModel.appleContactLinks()
-        let computed = AppleContactsSyncPlanner.plan(
-            contacts: snapshot.contacts,
-            existingPeople: viewModel.people,
-            identitiesByPerson: viewModel.identitiesByPerson,
-            existingLinks: existingLinks,
-            frequentSenders: viewModel.frequentUnlinkedSenders,
-            scope: scope
-        )
-        plan = computed
-        includedAutoLinkIDs = Set(computed.autoLinked.map(\.id))
-        includedNewContactIDs = Set(computed.newContacts.map(\.id))
-        var decisions: [String: AppleContactMergeDecision] = [:]
-        for item in computed.nameMatches {
-            decisions[item.id] = nameMatchDecisions[item.id] ?? .keepSeparate
+        let contacts = snapshot.contacts
+        let existingPeople = viewModel.people
+        let identitiesByPerson = viewModel.identitiesByPerson
+        let frequentSenders = viewModel.frequentUnlinkedSenders
+
+        recomputeTask?.cancel()
+        recomputeTask = Task {
+            let existingLinks = await viewModel.appleContactLinks()
+            guard !Task.isCancelled else { return }
+            let computed = AppleContactsSyncPlanner.plan(
+                contacts: contacts,
+                existingPeople: existingPeople,
+                identitiesByPerson: identitiesByPerson,
+                existingLinks: existingLinks,
+                frequentSenders: frequentSenders,
+                scope: scope
+            )
+            plan = computed
+            includedAutoLinkIDs = Set(computed.autoLinked.map(\.id))
+            includedNewContactIDs = Set(computed.newContacts.map(\.id))
+            var decisions: [String: AppleContactMergeDecision] = [:]
+            for item in computed.nameMatches {
+                decisions[item.id] = nameMatchDecisions[item.id] ?? .keepSeparate
+            }
+            nameMatchDecisions = decisions
         }
-        nameMatchDecisions = decisions
     }
 
     private func applySync() {
         guard let plan else { return }
         applying = true
-        viewModel.applyAppleContactsSync(
-            plan: plan,
-            includedAutoLinkIDs: includedAutoLinkIDs,
-            nameMatchDecisions: nameMatchDecisions,
-            includedNewContactIDs: includedNewContactIDs
-        )
-        applying = false
-        dismiss()
+        let autoLinkIDs = includedAutoLinkIDs
+        let decisions = nameMatchDecisions
+        let newContactIDs = includedNewContactIDs
+        Task {
+            await viewModel.applyAppleContactsSync(
+                plan: plan,
+                includedAutoLinkIDs: autoLinkIDs,
+                nameMatchDecisions: decisions,
+                includedNewContactIDs: newContactIDs
+            )
+            applying = false
+            dismiss()
+        }
     }
 }
 
@@ -533,9 +552,13 @@ struct IOSMergePersonSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Merge") {
                         guard !selectedTargetID.isEmpty else { return }
-                        viewModel.mergePerson(sourceID: sourcePerson.id, intoTargetID: selectedTargetID)
-                        onMerged(selectedTargetID)
-                        dismiss()
+                        let targetID = selectedTargetID
+                        let sourceID = sourcePerson.id
+                        Task {
+                            await viewModel.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+                            onMerged(targetID)
+                            dismiss()
+                        }
                     }
                     .disabled(selectedTargetID.isEmpty)
                 }

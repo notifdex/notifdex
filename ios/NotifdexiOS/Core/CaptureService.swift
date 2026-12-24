@@ -1,5 +1,6 @@
 import Foundation
 import NotifdexCore
+import SQLite3
 
 public extension Notification.Name {
     static let notifdexCaptureStoreDidChange = Notification.Name("com.notifdex.ios.captureStoreDidChange")
@@ -32,6 +33,7 @@ public struct AppReloadSnapshot: @unchecked Sendable {
     public let hasMoreInboxItems: Bool
     public let scopedUnreadCount: Int
     public let frequentUnlinkedSenders: [FrequentUnlinkedSender]
+    public let appleContactsSyncStatus: AppleContactsSyncStatus
 }
 
 public struct InboxSnapshot: @unchecked Sendable {
@@ -537,6 +539,7 @@ public final class CaptureService: @unchecked Sendable {
         let identitiesByPerson = try coreStore.allIdentitiesByPerson()
         let relationshipSnapshot = try coreStore.relationshipNetworkSnapshot(window: mapActivityWindow, includeExcluded: true)
         let frequentUnlinkedSenders = try coreStore.frequentUnlinkedSenders(limit: 8)
+        let appleContactsSyncStatus = try coreStore.appleContactsSyncStatus()
 
         var wsMap: [String: Set<String>] = [:]
         for node in relationshipSnapshot.nodes {
@@ -644,7 +647,8 @@ public final class CaptureService: @unchecked Sendable {
             hybridItems: hybridItems,
             hasMoreInboxItems: hasMoreInboxItems,
             scopedUnreadCount: scopedUnreadCount,
-            frequentUnlinkedSenders: frequentUnlinkedSenders
+            frequentUnlinkedSenders: frequentUnlinkedSenders,
+            appleContactsSyncStatus: appleContactsSyncStatus
         )
     }
 
@@ -990,6 +994,131 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func fetchAppleContactLinks() async throws -> [String: AppleContactLinkRecord] {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [coreStore] in
+                do {
+                    continuation.resume(returning: try coreStore.appleContactLinks())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Fetches a single person's cached device-local Apple Contact avatar thumbnail off the main thread.
+    public func fetchAppleContactAvatarData(for personID: String) async throws -> Data? {
+        let dbPath = coreDatabaseURL.path
+        return try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async {
+                var db: OpaquePointer?
+                guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+                      let handle = db else {
+                    if let db { sqlite3_close(db) }
+                    continuation.resume(returning: nil)
+                    return
+                }
+                defer { sqlite3_close(handle) }
+                sqlite3_busy_timeout(handle, 2000)
+
+                var statement: OpaquePointer?
+                let sql = """
+                    SELECT avatar_data
+                    FROM apple_contact_links
+                    WHERE person_id = ?1 AND avatar_data IS NOT NULL AND length(avatar_data) > 0
+                    LIMIT 1
+                    """
+                guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK,
+                      let stmt = statement else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                defer { sqlite3_finalize(stmt) }
+                let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+                sqlite3_bind_text(stmt, 1, personID, -1, transient)
+
+                if sqlite3_step(stmt) == SQLITE_ROW, let blobPtr = sqlite3_column_blob(stmt, 0) {
+                    let count = Int(sqlite3_column_bytes(stmt, 0))
+                    if count > 0 {
+                        continuation.resume(returning: Data(bytes: blobPtr, count: count))
+                        return
+                    }
+                }
+                continuation.resume(returning: nil)
+            }
+        }
+    }
+
+    @discardableResult
+    public func applyAppleContactsSyncAsync(
+        plan: AppleContactsSyncPlan,
+        includedAutoLinkIDs: Set<String>,
+        nameMatchDecisions: [String: AppleContactMergeDecision],
+        includedNewContactIDs: Set<String>,
+        originLabel: String = "iPhone"
+    ) async throws -> AppleContactsSyncResult {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [self] in
+                do {
+                    let result = try self.coreStore.applyAppleContactsSync(
+                        plan: plan,
+                        includedAutoLinkIDs: includedAutoLinkIDs,
+                        nameMatchDecisions: nameMatchDecisions,
+                        includedNewContactIDs: includedNewContactIDs,
+                        originLabel: originLabel
+                    )
+                    self.notifyChanged()
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    public func unlinkAppleContactAsync(for personID: String) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [self] in
+                do {
+                    try self.coreStore.unlinkAppleContact(for: personID)
+                    self.notifyChanged()
+                    continuation.resume(returning: ())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func disconnectAppleContactsAsync(removeUntouched: Bool) async throws -> AppleContactsDisconnectResult {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [self] in
+                do {
+                    let result = try self.coreStore.disconnectAppleContacts(removeUntouched: removeUntouched)
+                    self.notifyChanged()
+                    continuation.resume(returning: result)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    public func mergePersonAsync(sourceID: String, intoTargetID targetID: String) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [self] in
+                do {
+                    try self.coreStore.mergePerson(sourceID: sourceID, intoTargetID: targetID)
+                    self.notifyChanged()
+                    continuation.resume(returning: ())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     @discardableResult
     public func deleteObservations(_ ids: [Int64]) throws -> Int {
         try ingestQueue.sync {
@@ -1210,6 +1339,18 @@ public final class CaptureService: @unchecked Sendable {
     public func localPrunedBeforeTimestamp() throws -> Double? {
         try ingestQueue.sync {
             try coreStore.localPrunedBeforeTimestamp()
+        }
+    }
+
+    public func fetchLocalPrunedBeforeTimestamp() async throws -> Double? {
+        try await withCheckedThrowingContinuation { continuation in
+            ingestQueue.async { [coreStore] in
+                do {
+                    continuation.resume(returning: try coreStore.localPrunedBeforeTimestamp())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
         }
     }
 

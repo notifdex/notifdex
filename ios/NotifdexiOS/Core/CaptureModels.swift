@@ -397,8 +397,65 @@ public struct CaptureStats: Equatable, Sendable {
     }
 }
 
-public struct CaptureStoreError: Error, LocalizedError, Equatable {
+public struct CaptureStoreError: Error, LocalizedError, CustomStringConvertible, CustomDebugStringConvertible, Equatable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    public let sqliteCode: Int32?
+    public init(_ message: String, sqliteCode: Int32? = nil) {
+        self.message = message
+        self.sqliteCode = sqliteCode
+    }
     public var errorDescription: String? { message }
+    public var description: String {
+        if let sqliteCode {
+            return "CaptureStoreError(sqlite: \(sqliteCode))"
+        }
+        return "CaptureStoreError(redacted)"
+    }
+    public var debugDescription: String { description }
+}
+
+// MARK: - Redacted Model Descriptions (Issue #384)
+// Guarantees `String(describing:)` and `String(reflecting:)` never emit notification text,
+// sender names, app labels, or metadata payloads into crash logs or diagnostics.
+
+extension IncomingNotificationPayload: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "IncomingNotificationPayload(receivedAt: \(Int64(receivedAt.timeIntervalSince1970)), channel: \(channel.rawValue), content: <redacted>)"
+    }
+    public var debugDescription: String { description }
+}
+
+extension NormalizedNotification: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "NormalizedNotification(capturedAt: \(Int64(capturedAt)), channel: \(channel.rawValue), origin: \(origin.rawValue), content: <redacted>)"
+    }
+    public var debugDescription: String { description }
+}
+
+extension CapturedNotification: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "CapturedNotification(id: \(id), capturedAt: \(Int64(capturedAt)), channel: \(captureChannel.rawValue), origin: \(origin.rawValue), content: <redacted>)"
+    }
+    public var debugDescription: String { description }
+}
+
+extension CaptureOutcome: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        switch self {
+        case .captured(let record):
+            return "CaptureOutcome.captured(id: \(record.id))"
+        case .duplicate(let record):
+            return "CaptureOutcome.duplicate(id: \(record.id))"
+        case .skipped:
+            return "CaptureOutcome.skipped(reason: <redacted>)"
+        }
+    }
+    public var debugDescription: String { description }
+}
+
+extension IntentExecutionLogEntry: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "IntentExecutionLogEntry(id: \(id), timestamp: \(Int64(timestamp)), outcome: \(outcome), detail: <redacted>)"
+    }
+    public var debugDescription: String { description }
 }

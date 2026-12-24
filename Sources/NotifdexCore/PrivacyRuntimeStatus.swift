@@ -80,6 +80,11 @@ public struct PrivacyAuditSummary: Codable, Equatable, Sendable {
 }
 
 public struct PrivacyRuntimeStatus: Codable, Equatable, Sendable {
+    /// Apple's OS-level opt-in crash reporting boundary (TestFlight / App Store Connect Organizer).
+    public static var crashReportingBoundary: String {
+        PrivacyCrashBoundary.appleOptInCrashReportingSummary
+    }
+
     public var probedAt: Double
     public var platform: PrivacyPlatform
 

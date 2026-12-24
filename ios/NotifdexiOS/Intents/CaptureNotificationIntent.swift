@@ -86,11 +86,14 @@ public enum CaptureIntentDiagnostics {
             sink(line)
             return
         }
+        // Release builds emit zero OSLog diagnostic lines to uphold Notifdex's zero-logging privacy posture.
+        #if DEBUG
         if error != nil {
             logger.error("\(line, privacy: .private)")
         } else {
             logger.info("\(line, privacy: .private)")
         }
+        #endif
     }
 }
 
@@ -112,12 +115,10 @@ public struct CaptureIntentError: Error, LocalizedError, CustomLocalizedStringRe
             return existing
         }
         let detail: String
-        if let storeError = error as? StoreError {
-            detail = storeError.diagnosticSummary
-        } else if let captureError = error as? CaptureStoreError {
-            detail = captureError.message
+        if let captureError = error as? CaptureStoreError {
+            detail = captureError.description
         } else {
-            detail = error.localizedDescription
+            detail = SafeErrorFormatter.format(error)
         }
         return CaptureIntentError(
             message: "Notifdex couldn't save this notification (\(detail)). Open Notifdex or try again."

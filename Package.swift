@@ -56,6 +56,7 @@ let package = Package(
                 "Sources/NotifdexCore/PersonChannels.swift",
                 "Sources/NotifdexCore/PrivacyChangePlanner.swift",
                 "Sources/NotifdexCore/PrivacyControlPlane.swift",
+                "Sources/NotifdexCore/PrivacyRedaction.swift",
                 "Sources/NotifdexCore/PrivacyRuntimeStatus.swift",
                 "Sources/NotifdexCore/RelationshipNetwork.swift",
                 "Sources/NotifdexCore/RelationshipTemplate.swift",

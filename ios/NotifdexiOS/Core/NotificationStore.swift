@@ -18,11 +18,13 @@ public final class NotificationStore: @unchecked Sendable {
         Self.applyBackgroundFriendlyProtection(toDatabaseAt: databaseURL)
 
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(databaseURL.path, &db, flags, nil) == SQLITE_OK else {
+        let openStatus = sqlite3_open_v2(databaseURL.path, &db, flags, nil)
+        guard openStatus == SQLITE_OK else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "Unable to open SQLite database"
+            let code = db.map { sqlite3_errcode($0) } ?? openStatus
             sqlite3_close(db)
             db = nil
-            throw CaptureStoreError(message)
+            throw CaptureStoreError(message, sqliteCode: code)
         }
         Self.applyBackgroundFriendlyProtection(to: databaseURL)
 
@@ -509,6 +511,7 @@ public final class NotificationStore: @unchecked Sendable {
 
     private func lastError() -> CaptureStoreError {
         let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "Unknown SQLite error"
-        return CaptureStoreError(message)
+        let code = db.map { sqlite3_errcode($0) }
+        return CaptureStoreError(message, sqliteCode: code)
     }
 }

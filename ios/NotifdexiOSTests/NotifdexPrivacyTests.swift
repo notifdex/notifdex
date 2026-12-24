@@ -225,4 +225,87 @@ final class NotifdexPrivacyTests: XCTestCase {
         XCTAssertEqual(vm.pairedWatchDevices.count, 1)
         XCTAssertTrue(vm.appleWatchSyncSummary.contains("1 paired Apple Watch"))
     }
+
+    func testIOSModelsAndCaptureIntentErrorRedactSentinelPII() {
+        let sentinels = [
+            "SENTINEL_IOS_APP",
+            "SENTINEL_IOS_TITLE",
+            "SENTINEL_IOS_SUBTITLE",
+            "SENTINEL_IOS_BODY_991234",
+            "sentinel@example.com",
+            "/Users/sentinel_user/ios-capture.db"
+        ]
+
+        let payload = IncomingNotificationPayload(
+            app: "SENTINEL_IOS_APP",
+            title: "SENTINEL_IOS_TITLE",
+            subtitle: "SENTINEL_IOS_SUBTITLE",
+            body: "SENTINEL_IOS_BODY_991234",
+            sourceMetadata: ["email": "sentinel@example.com"]
+        )
+        let normalized = NormalizedNotification(
+            appLabel: "SENTINEL_IOS_APP",
+            title: "SENTINEL_IOS_TITLE",
+            subtitle: "SENTINEL_IOS_SUBTITLE",
+            body: "SENTINEL_IOS_BODY_991234",
+            dedupKey: "dedup-ios-1",
+            capturedAt: 1_766_200_000,
+            channel: .iosShortcuts,
+            origin: .iphone,
+            metadataJSON: "{\"email\":\"sentinel@example.com\"}"
+        )
+        let captured = CapturedNotification(
+            id: 77,
+            captureUUID: "uuid-77",
+            sourceID: "ios-src",
+            sourceEventID: "evt-77",
+            captureChannel: .iosShortcuts,
+            origin: .iphone,
+            appLabel: "SENTINEL_IOS_APP",
+            title: "SENTINEL_IOS_TITLE",
+            subtitle: "SENTINEL_IOS_SUBTITLE",
+            body: "SENTINEL_IOS_BODY_991234",
+            capturedAt: 1_766_200_000,
+            deviceID: "dev-ios",
+            metadataJSON: "{\"email\":\"sentinel@example.com\"}"
+        )
+        let logEntry = IntentExecutionLogEntry(
+            id: 1,
+            timestamp: 1_766_200_000,
+            appLabel: "SENTINEL_IOS_APP",
+            outcome: "captured",
+            detail: "SENTINEL_IOS_BODY_991234"
+        )
+        let storeErr = CaptureStoreError("SQLite failed at /Users/sentinel_user/ios-capture.db: SENTINEL_IOS_BODY_991234", sqliteCode: 14)
+        let intentErrFromNSError = CaptureIntentError.from(
+            NSError(
+                domain: NSCocoaErrorDomain,
+                code: 513,
+                userInfo: [NSLocalizedDescriptionKey: "Cannot write /Users/sentinel_user/ios-capture.db for SENTINEL_IOS_BODY_991234"]
+            )
+        )
+        let intentErrFromStore = CaptureIntentError.from(storeErr)
+
+        let values: [(String, Any)] = [
+            ("IncomingNotificationPayload", payload),
+            ("NormalizedNotification", normalized),
+            ("CapturedNotification", captured),
+            ("CaptureOutcome", CaptureOutcome.captured(captured)),
+            ("IntentExecutionLogEntry", logEntry),
+            ("CaptureStoreError", storeErr),
+            ("CaptureIntentError(NSError)", intentErrFromNSError.message),
+            ("CaptureIntentError(CaptureStoreError)", intentErrFromStore.message)
+        ]
+
+        for (label, value) in values {
+            let desc = String(describing: value)
+            let refl = String(reflecting: value)
+            for sentinel in sentinels {
+                XCTAssertFalse(desc.contains(sentinel), "\(label) description leaked '\(sentinel)': \(desc)")
+                XCTAssertFalse(refl.contains(sentinel), "\(label) debugDescription leaked '\(sentinel)': \(refl)")
+            }
+        }
+        XCTAssertTrue(intentErrFromStore.message.contains("sqlite: 14"))
+        XCTAssertTrue(intentErrFromNSError.message.contains("NSCocoaErrorDomain (code 513)"))
+    }
 }

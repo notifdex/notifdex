@@ -420,7 +420,7 @@ struct NotifdexLauncher {
                 print("Packaged SQLite resources and replay check passed.")
                 exit(0)
             } catch {
-                fputs("Package check failed: \(error)\n", stderr)
+                fputs("Package check failed: \(SafeErrorFormatter.format(error))\n", stderr)
                 exit(1)
             }
         }

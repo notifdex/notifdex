@@ -107,8 +107,92 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="watchos" aria-pressed="false">watchOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 25 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 26 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios watchos">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.7.0" rel="noopener">v0.7.0</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span class="platform-pill platform-watchos">watchOS</span>
+        <span>December 23, 2026</span>
+      </div>
+      <h2>Calendar integration, opt-in Apple Contacts sync, redesigned Hide Rules &amp; zero-PII logging</h2>
+      <div class="release-platform-group" data-platform="macos ios">
+        <h3>macOS &amp; iOS</h3>
+        <ul>
+          <li>
+            <strong>Calendar integration (EventKit):</strong> Added a dedicated <strong>Calendar</strong>
+            workspace on macOS (with an interactive 7-column Mini Month rail and anchored day
+            navigation) and Calendar Agenda on iOS—view upcoming events alongside follow-ups, link
+            notifications to calendar events, and quick-create events directly from alerts.
+          </li>
+          <li>
+            <strong>Opt-in Apple Contacts sync &amp; 3-tier merge preview:</strong> Sync existing
+            contacts from Apple Contacts into <strong>People</strong> with an interactive 3-tier
+            merge preview, 1-click inline match pills, and an opt-in MCP privacy gate so synced
+            contact details stay protected by default.
+          </li>
+          <li>
+            <strong>Row-based Custom Hide Rule editor:</strong> Redesigned the custom hide rule
+            editor as a structured row-based condition builder so multi-condition filters across apps
+            and fields are easier to compose, inspect, and sync across devices.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos ios watchos">
+        <h3>macOS, iOS &amp; watchOS</h3>
+        <ul>
+          <li>
+            <strong>Zero-PII crash &amp; Release log hardening:</strong> Hardened crash logs,
+            diagnostics, and Release logging across all platforms with centralized redaction and
+            automated guardrails to guarantee personal notification content never leaks into logs.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            <strong>Unread tab selection stability:</strong> Clicking a notification in the
+            <strong>Unread</strong> tab now keeps it visible in place until you navigate away, so
+            you can inspect and triage alerts without them immediately disappearing mid-read.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            <strong>Inbox pagination &amp; accurate counts:</strong> Removed the 1,000-item count
+            cap, added Inbox pagination for large notification histories, and fixed scope chip counts
+            across tabs.
+          </li>
+          <li>
+            <strong>Scroll ergonomics &amp; jump-to-top:</strong> Collapsed the Inbox segmented scope
+            picker on scroll down for extra reading room and restored reliable tap-to-scroll-to-top
+            via <code>ScrollViewReader</code>.
+          </li>
+          <li>
+            <strong>Shortcuts capture reliability:</strong> Hardened
+            <code>CaptureNotificationIntent</code> and the background capture queue against
+            initialization crashes, queue stalls, and missed-notification blind spots.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="watchos">
+        <h3>watchOS</h3>
+        <ul>
+          <li>
+            <strong>Watch storage &amp; suspend stability:</strong> Moved Watch
+            <code>capture.db</code> out of the App Group container, closed SQLite cleanly on app
+            suspend, and enabled watchOS-safe SQLite pragmas to prevent background file-lock
+            terminations.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios">
       <div class="release-meta">

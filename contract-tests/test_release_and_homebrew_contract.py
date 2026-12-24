@@ -262,5 +262,22 @@ class ReleaseAndHomebrewContractTests(unittest.TestCase):
             self.assertIn(secret_name, ops)
 
 
+    def test_macos_entitlements_and_build_script_configure_calendar_access(self):
+        import plistlib
+
+        for ent_name in ("NotifdexMac.entitlements", "NotifdexMacRelease.entitlements"):
+            ent = plistlib.loads((ROOT / "Resources" / ent_name).read_bytes())
+            self.assertIs(
+                ent.get("com.apple.security.personal-information.calendars"),
+                True,
+                f"{ent_name} must grant com.apple.security.personal-information.calendars under Hardened Runtime",
+            )
+
+        script = BUILD_APP.read_text(encoding="utf-8")
+        self.assertIn("NSCalendarsFullAccessUsageDescription", script)
+        self.assertIn("NSCalendarsUsageDescription", script)
+        self.assertIn("com.apple.security.personal-information.calendars", script)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,5 @@
 import Foundation
 import NotifdexCore
-import SQLite3
 
 public extension Notification.Name {
     static let notifdexCaptureStoreDidChange = Notification.Name("com.notifdex.ios.captureStoreDidChange")
@@ -78,9 +77,15 @@ public final class CaptureService: @unchecked Sendable {
     public let store: NotificationStore
     public let coreStore: CaptureStore
     public let coreDatabaseURL: URL
-    /// Dedicated high-priority serial queue for Shortcuts notification ingestion so live captures
-    /// never wait behind heavy UI snapshot queries or database maintenance on `ingestQueue`.
-    private let captureQueue = DispatchQueue(label: "com.notifdex.ios.capture", qos: .userInitiated)
+    public let changeBus: StoreChangeBus
+    public let coordinator: DatabaseCoordinator
+    public let ingestService: CaptureIngestService
+    public let inboxRepository: InboxRepository
+    public let peopleRepository: PeopleRepository
+    public let todayCalendarRepository: TodayCalendarRepository
+    public let notesRepository: NotesRepository
+    public let settingsSyncRepository: SettingsSyncRepository
+
     private let ingestQueue = DispatchQueue(label: "com.notifdex.ios.ingest", qos: .userInitiated)
 
     public init(store: NotificationStore, coreStore: CaptureStore? = nil, coreDatabaseURL: URL? = nil) {
@@ -89,15 +94,44 @@ public final class CaptureService: @unchecked Sendable {
             .deletingLastPathComponent()
             .appendingPathComponent("notifdex-core.db")
         self.coreDatabaseURL = resolvedCoreURL
+        let resolvedCoreStore: CaptureStore
         if let coreStore {
-            self.coreStore = coreStore
+            resolvedCoreStore = coreStore
         } else {
             do {
-                self.coreStore = try CaptureStore(path: resolvedCoreURL.path)
+                resolvedCoreStore = try CaptureStore(path: resolvedCoreURL.path)
             } catch {
                 fatalError("NDX-IOS-STORE-002")
             }
         }
+        self.coreStore = resolvedCoreStore
+
+        let bus = StoreChangeBus { _ in
+            CaptureService.postLegacyChangeNotifications()
+        }
+        self.changeBus = bus
+        self.coordinator = DatabaseCoordinator(
+            coreStore: resolvedCoreStore,
+            legacyStore: store,
+            coreDatabaseURL: resolvedCoreURL
+        )
+        self.ingestService = CaptureIngestService(
+            store: store,
+            coreStore: resolvedCoreStore,
+            coreDatabaseURL: resolvedCoreURL,
+            onIngestChange: { domains in
+                bus.publish(domains)
+            }
+        )
+        self.inboxRepository = InboxRepository(coordinator: self.coordinator, changeBus: bus)
+        self.peopleRepository = PeopleRepository(coordinator: self.coordinator, changeBus: bus)
+        self.todayCalendarRepository = TodayCalendarRepository(coordinator: self.coordinator, changeBus: bus)
+        self.notesRepository = NotesRepository(coordinator: self.coordinator, changeBus: bus)
+        self.settingsSyncRepository = SettingsSyncRepository(
+            coordinator: self.coordinator,
+            ingestService: self.ingestService,
+            changeBus: bus
+        )
         migratePhase1ObservationsIfNeeded()
     }
 
@@ -143,117 +177,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func ingest(_ payload: IncomingNotificationPayload) throws -> CaptureOutcome {
-        try captureQueue.sync {
-            let now = payload.receivedAt.timeIntervalSince1970
-            guard let normalized = CaptureNormalizer.normalize(payload) else {
-                let cleanedApp = CaptureNormalizer.normalizeAppLabel(payload.app)
-                try? store.recordExecutionLog(
-                    appLabel: cleanedApp.isEmpty ? "(empty)" : cleanedApp,
-                    outcome: "skipped",
-                    detail: CaptureSkipReason.emptyPayload.message,
-                    at: now
-                )
-                notifyChanged()
-                return .skipped(.emptyPayload)
-            }
-
-            // Only real Shortcuts invocations verify that an Apple Shortcuts automation is delivering for this app.
-            var settings = try store.loadOrCreateSettings()
-            if payload.channel == .iosShortcuts {
-                settings = try store.markAppVerified(normalized.appLabel)
-            }
-
-            if settings.paused {
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: "skipped",
-                    detail: CaptureSkipReason.capturePaused.message,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                return .skipped(.capturePaused)
-            }
-
-            if let matchedApp = settings.appConfig(for: normalized.appLabel) {
-                if !matchedApp.enabled {
-                    let reason = CaptureSkipReason.appDisabled(normalized.appLabel)
-                    try? store.recordExecutionLog(
-                        appLabel: normalized.appLabel,
-                        outcome: "skipped",
-                        detail: reason.message,
-                        at: normalized.capturedAt
-                    )
-                    notifyChanged()
-                    return .skipped(reason)
-                }
-            } else {
-                let reason = CaptureSkipReason.appNotConfigured(normalized.appLabel)
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: "skipped",
-                    detail: reason.message,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                return .skipped(reason)
-            }
-
-            do {
-                let coreChannel: SyncCaptureChannel = payload.channel == .manualTest ? .manualTest : .iosShortcuts
-                let (observationID, syncUUID, inserted) = try coreStore.recordDirectObservation(
-                    sourceID: settings.sourceID,
-                    originDeviceID: settings.deviceID,
-                    appLabel: normalized.appLabel,
-                    title: normalized.title,
-                    subtitle: normalized.subtitle,
-                    body: normalized.body,
-                    capturedAt: normalized.capturedAt,
-                    origin: .iphone,
-                    channel: coreChannel,
-                    dedupWindowSeconds: CaptureNormalizer.dedupBucketSeconds
-                )
-                let record = CapturedNotification(
-                    id: observationID,
-                    captureUUID: syncUUID,
-                    sourceID: settings.sourceID,
-                    sourceEventID: normalized.dedupKey,
-                    captureChannel: normalized.channel,
-                    origin: normalized.origin,
-                    appLabel: normalized.appLabel,
-                    title: normalized.title,
-                    subtitle: normalized.subtitle,
-                    body: normalized.body,
-                    capturedAt: normalized.capturedAt,
-                    deviceID: settings.deviceID,
-                    metadataJSON: normalized.metadataJSON
-                )
-
-                let outcome: CaptureOutcome = inserted ? .captured(record) : .duplicate(record)
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: inserted ? "captured" : "duplicate",
-                    detail: outcome.summaryMessage,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                return outcome
-            } catch {
-                let detail: String
-                if let captureError = error as? CaptureStoreError {
-                    detail = captureError.description
-                } else {
-                    detail = SafeErrorFormatter.format(error)
-                }
-                try? store.recordExecutionLog(
-                    appLabel: normalized.appLabel,
-                    outcome: "failed",
-                    detail: detail,
-                    at: normalized.capturedAt
-                )
-                notifyChanged()
-                throw error
-            }
-        }
+        try ingestService.ingest(payload)
     }
 
     // MARK: - Core Store Workflows (Shared with macOS)
@@ -367,8 +291,8 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    /// Executes the collapsed inbox page, scoped per-app counts, and optional unread count off the main thread,
-    /// serialized on `ingestQueue` so reads never block `@MainActor` or race with background writes.
+    /// Executes the collapsed inbox page, scoped per-app counts, and optional unread count off the main thread
+    /// via `InboxRepository` on a pooled read-only WAL connection.
     public func fetchInboxSnapshot(
         scope: InboxQuery.Scope,
         readFilter: InboxQuery.ReadFilter,
@@ -377,60 +301,28 @@ public final class CaptureService: @unchecked Sendable {
         limit: Int = CaptureService.defaultInboxPageSize,
         includeUnreadCount: Bool
     ) async throws -> InboxSnapshot {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [self] in
-                do {
-                    let snapshot = try self.loadInboxSnapshotLocked(
-                        scope: scope,
-                        readFilter: readFilter,
-                        search: search,
-                        order: order,
-                        limit: limit,
-                        includeUnreadCount: includeUnreadCount
-                    )
-                    continuation.resume(returning: snapshot)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await inboxRepository.fetchSnapshot(
+            scope: scope,
+            readFilter: readFilter,
+            search: search,
+            order: order,
+            limit: limit,
+            includeUnreadCount: includeUnreadCount
+        )
     }
 
     public func fetchTodayFollowUps(
         workspaceID: String? = nil,
         order: InboxQuery.Order = .oldestFirst
     ) async throws -> [HybridInboxItem] {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [coreStore] in
-                do {
-                    let items = try coreStore.collapsedInbox(
-                        InboxQuery(scope: .followUps, limit: 400, order: order, workspaceID: workspaceID)
-                    )
-                    continuation.resume(returning: items)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await todayCalendarRepository.fetchFollowUps(workspaceID: workspaceID, order: order)
     }
 
     public func fetchRelationshipSnapshot(
         window: RelationshipActivityWindow,
         includeExcluded: Bool = true
     ) async throws -> RelationshipNetworkSnapshot {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [coreStore] in
-                do {
-                    let snapshot = try coreStore.relationshipNetworkSnapshot(
-                        window: window,
-                        includeExcluded: includeExcluded
-                    )
-                    continuation.resume(returning: snapshot)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await peopleRepository.fetchRelationshipSnapshot(window: window, includeExcluded: includeExcluded)
     }
 
     /// Loads a full, consistent app state snapshot synchronously on `ingestQueue` (used by unit tests & screenshot demos).
@@ -995,58 +887,12 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func fetchAppleContactLinks() async throws -> [String: AppleContactLinkRecord] {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [coreStore] in
-                do {
-                    continuation.resume(returning: try coreStore.appleContactLinks())
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await peopleRepository.fetchAppleContactLinks()
     }
 
     /// Fetches a single person's cached device-local Apple Contact avatar thumbnail off the main thread.
     public func fetchAppleContactAvatarData(for personID: String) async throws -> Data? {
-        let dbPath = coreDatabaseURL.path
-        return try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async {
-                var db: OpaquePointer?
-                guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-                      let handle = db else {
-                    if let db { sqlite3_close(db) }
-                    continuation.resume(returning: nil)
-                    return
-                }
-                defer { sqlite3_close(handle) }
-                sqlite3_busy_timeout(handle, 2000)
-
-                var statement: OpaquePointer?
-                let sql = """
-                    SELECT avatar_data
-                    FROM apple_contact_links
-                    WHERE person_id = ?1 AND avatar_data IS NOT NULL AND length(avatar_data) > 0
-                    LIMIT 1
-                    """
-                guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK,
-                      let stmt = statement else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                defer { sqlite3_finalize(stmt) }
-                let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-                sqlite3_bind_text(stmt, 1, personID, -1, transient)
-
-                if sqlite3_step(stmt) == SQLITE_ROW, let blobPtr = sqlite3_column_blob(stmt, 0) {
-                    let count = Int(sqlite3_column_bytes(stmt, 0))
-                    if count > 0 {
-                        continuation.resume(returning: Data(bytes: blobPtr, count: count))
-                        return
-                    }
-                }
-                continuation.resume(returning: nil)
-            }
-        }
+        try await peopleRepository.fetchAppleContactAvatarData(for: personID)
     }
 
     @discardableResult
@@ -1057,66 +903,26 @@ public final class CaptureService: @unchecked Sendable {
         includedNewContactIDs: Set<String>,
         originLabel: String = "iPhone"
     ) async throws -> AppleContactsSyncResult {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [self] in
-                do {
-                    let result = try self.coreStore.applyAppleContactsSync(
-                        plan: plan,
-                        includedAutoLinkIDs: includedAutoLinkIDs,
-                        nameMatchDecisions: nameMatchDecisions,
-                        includedNewContactIDs: includedNewContactIDs,
-                        originLabel: originLabel
-                    )
-                    self.notifyChanged()
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await peopleRepository.applyAppleContactsSync(
+            plan: plan,
+            includedAutoLinkIDs: includedAutoLinkIDs,
+            nameMatchDecisions: nameMatchDecisions,
+            includedNewContactIDs: includedNewContactIDs,
+            originLabel: originLabel
+        )
     }
 
     public func unlinkAppleContactAsync(for personID: String) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [self] in
-                do {
-                    try self.coreStore.unlinkAppleContact(for: personID)
-                    self.notifyChanged()
-                    continuation.resume(returning: ())
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await peopleRepository.unlinkAppleContact(for: personID)
     }
 
     @discardableResult
     public func disconnectAppleContactsAsync(removeUntouched: Bool) async throws -> AppleContactsDisconnectResult {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [self] in
-                do {
-                    let result = try self.coreStore.disconnectAppleContacts(removeUntouched: removeUntouched)
-                    self.notifyChanged()
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await peopleRepository.disconnectAppleContacts(removeUntouched: removeUntouched)
     }
 
     public func mergePersonAsync(sourceID: String, intoTargetID targetID: String) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [self] in
-                do {
-                    try self.coreStore.mergePerson(sourceID: sourceID, intoTargetID: targetID)
-                    self.notifyChanged()
-                    continuation.resume(returning: ())
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await peopleRepository.mergePerson(sourceID: sourceID, intoTargetID: targetID)
     }
 
     @discardableResult
@@ -1343,15 +1149,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func fetchLocalPrunedBeforeTimestamp() async throws -> Double? {
-        try await withCheckedThrowingContinuation { continuation in
-            ingestQueue.async { [coreStore] in
-                do {
-                    continuation.resume(returning: try coreStore.localPrunedBeforeTimestamp())
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        try await settingsSyncRepository.fetchLocalPrunedBeforeTimestamp()
     }
 
     public func databaseFileSizeBytes() -> Int64 {
@@ -1390,11 +1188,7 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     public func runSync(using transport: any SyncTransport) async throws -> SyncRunResult {
-        let deviceID = try settings().deviceID
-        let coordinator = HybridSyncCoordinator(store: coreStore, transport: transport)
-        let result = try await coordinator.syncNow(localDeviceID: deviceID)
-        notifyChanged()
-        return result
+        try await settingsSyncRepository.runSync(using: transport)
     }
 
     // MARK: - Settings & Telemetry
@@ -1750,15 +1544,15 @@ public final class CaptureService: @unchecked Sendable {
     }
 
     internal func performMaintenanceBarrierForTesting(_ work: () -> Void) {
-        ingestQueue.sync(execute: work)
+        coordinator.withBlockedWriteQueueForTesting(work)
     }
 
     public static let darwinChangeNotificationName = "com.notifdex.ios.captureStoreDidChange"
 
-    private func notifyChanged() {
+    private static func postLegacyChangeNotifications() {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(Self.darwinChangeNotificationName as CFString),
+            CFNotificationName(darwinChangeNotificationName as CFString),
             nil,
             nil,
             true
@@ -1766,6 +1560,10 @@ public final class CaptureService: @unchecked Sendable {
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .notifdexCaptureStoreDidChange, object: nil)
         }
+    }
+
+    private func notifyChanged(_ domains: StoreChangeDomain = .all) {
+        changeBus.publish(domains)
     }
 }
 

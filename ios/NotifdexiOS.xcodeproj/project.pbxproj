@@ -11,6 +11,9 @@
 		A10000020000000000000001 /* CaptureNormalizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* CaptureNormalizer.swift */; };
 		A10000030000000000000001 /* NotificationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* NotificationStore.swift */; };
 		A10000040000000000000001 /* CaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* CaptureService.swift */; };
+		A10000940000000000000001 /* StoreChangeDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000940000000000000001 /* StoreChangeDomain.swift */; };
+		A10000950000000000000001 /* CaptureIngestService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000950000000000000001 /* CaptureIngestService.swift */; };
+		A10000960000000000000001 /* DatabaseCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000960000000000000001 /* DatabaseCoordinator.swift */; };
 		A10000910000000000000001 /* AppleContactsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000910000000000000001 /* AppleContactsService.swift */; };
 		A10000930000000000000001 /* ContactAvatarCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000930000000000000001 /* ContactAvatarCache.swift */; };
 		A10000920000000000000001 /* AppleContactsSyncSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000920000000000000001 /* AppleContactsSyncSheet.swift */; };
@@ -100,6 +103,9 @@
 		A20000020000000000000001 /* CaptureNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureNormalizer.swift; sourceTree = "<group>"; };
 		A20000030000000000000001 /* NotificationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationStore.swift; sourceTree = "<group>"; };
 		A20000040000000000000001 /* CaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureService.swift; sourceTree = "<group>"; };
+		A20000940000000000000001 /* StoreChangeDomain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreChangeDomain.swift; sourceTree = "<group>"; };
+		A20000950000000000000001 /* CaptureIngestService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureIngestService.swift; sourceTree = "<group>"; };
+		A20000960000000000000001 /* DatabaseCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseCoordinator.swift; sourceTree = "<group>"; };
 		A20000910000000000000001 /* AppleContactsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleContactsService.swift; sourceTree = "<group>"; };
 		A20000930000000000000001 /* ContactAvatarCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactAvatarCache.swift; sourceTree = "<group>"; };
 		A20000920000000000000001 /* AppleContactsSyncSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleContactsSyncSheet.swift; sourceTree = "<group>"; };
@@ -223,6 +229,9 @@
 				A20000020000000000000001 /* CaptureNormalizer.swift */,
 				A20000030000000000000001 /* NotificationStore.swift */,
 				A20000040000000000000001 /* CaptureService.swift */,
+				A20000940000000000000001 /* StoreChangeDomain.swift */,
+				A20000950000000000000001 /* CaptureIngestService.swift */,
+				A20000960000000000000001 /* DatabaseCoordinator.swift */,
 				A20000910000000000000001 /* AppleContactsService.swift */,
 				A20000930000000000000001 /* ContactAvatarCache.swift */,
 				A20000240000000000000001 /* AppLaunchResolver.swift */,
@@ -472,6 +481,9 @@
 				A10000020000000000000001 /* CaptureNormalizer.swift in Sources */,
 				A10000030000000000000001 /* NotificationStore.swift in Sources */,
 				A10000040000000000000001 /* CaptureService.swift in Sources */,
+				A10000940000000000000001 /* StoreChangeDomain.swift in Sources */,
+				A10000950000000000000001 /* CaptureIngestService.swift in Sources */,
+				A10000960000000000000001 /* DatabaseCoordinator.swift in Sources */,
 				A10000910000000000000001 /* AppleContactsService.swift in Sources */,
 				A10000930000000000000001 /* ContactAvatarCache.swift in Sources */,
 				A10000920000000000000001 /* AppleContactsSyncSheet.swift in Sources */,

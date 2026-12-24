@@ -253,7 +253,7 @@ final class AppViewModel: ObservableObject {
         defaults: UserDefaults? = nil
     ) {
         self.service = service
-        self.contactAvatarCache = ContactAvatarCache(service: service)
+        self.contactAvatarCache = service.peopleRepository.avatarCache
         self.isScreenshotDemo = isScreenshotDemo
         self.synchronousReloads = synchronousReloads ?? isScreenshotDemo
         let resolvedDefaults = defaults ?? (isScreenshotDemo ? nil : .standard)
@@ -653,18 +653,15 @@ final class AppViewModel: ObservableObject {
         let identity: (platform: String, identifier: String)? =
             ContactSuggestions.looksLikeIdentifier(trimmedTitle) ? (platform, trimmedTitle) : nil
         let workspaceID = selectedWorkspaceID
-        let service = self.service
         do {
-            let id = try await Task.detached(priority: .userInitiated) {
-                try service.createPerson(
-                    name: trimmedTitle,
-                    linking: sender.sampleObservationID,
-                    workspace: workspaceID,
-                    identity: identity,
-                    rememberMatch: true,
-                    matchRule: (app: platform, title: trimmedTitle, matchMode: .exact)
-                )
-            }.value
+            let id = try await service.peopleRepository.createPerson(
+                name: trimmedTitle,
+                linking: sender.sampleObservationID,
+                workspace: workspaceID,
+                identity: identity,
+                rememberMatch: true,
+                matchRule: (app: platform, title: trimmedTitle, matchMode: .exact)
+            )
             showToast("Added \(trimmedTitle)")
             reload()
             return id
@@ -1772,11 +1769,8 @@ final class AppViewModel: ObservableObject {
     func createWorkspaceAsync(name: String) async -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let service = self.service
         do {
-            let createdID = try await Task.detached(priority: .userInitiated) {
-                try service.createWorkspace(name: trimmed)
-            }.value
+            let createdID = try await service.peopleRepository.createWorkspace(name: trimmed)
             showToast("Created workspace “\(trimmed)”.")
             reload()
             triggerAutoSync(.localEdit)

@@ -8,9 +8,17 @@ enum TodayDisplaySegment: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum TodayFollowUpsTopScrollTarget: Equatable {
+    case headerControls
+    case firstItem(Int64)
+}
+
 struct TodayScreen: View {
+    static let topAnchorID = "today-followups-top-anchor"
+
     @Bindable var store: TodayCalendarStore
     let dependencies: AppDependencies
+    var scrollToTopToken: Int = 0
 
     @State private var segment: TodayDisplaySegment = .followUps
     @State private var inspectedItem: HybridInboxItem?
@@ -18,9 +26,27 @@ struct TodayScreen: View {
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
 
-    init(store: TodayCalendarStore, dependencies: AppDependencies) {
+    init(
+        store: TodayCalendarStore,
+        dependencies: AppDependencies,
+        scrollToTopToken: Int = 0
+    ) {
         self.store = store
         self.dependencies = dependencies
+        self.scrollToTopToken = scrollToTopToken
+    }
+
+    static func followUpsTopScrollTarget(
+        showsHeaderControls: Bool,
+        firstItemID: Int64?
+    ) -> TodayFollowUpsTopScrollTarget? {
+        if showsHeaderControls {
+            return .headerControls
+        }
+        if let firstItemID {
+            return .firstItem(firstItemID)
+        }
+        return nil
     }
 
     private var isInSelectionMode: Bool {
@@ -64,7 +90,11 @@ struct TodayScreen: View {
                 }
 
                 if segment == .calendar && !isInSelectionMode {
-                    CalendarAgendaScreen(store: store, dependencies: dependencies)
+                    CalendarAgendaScreen(
+                        store: store,
+                        dependencies: dependencies,
+                        scrollToTopToken: scrollToTopToken
+                    )
                 } else {
                     followUpsContent
                 }
@@ -138,46 +168,63 @@ struct TodayScreen: View {
                 description: Text("Open any alert in Inbox and schedule a follow-up to track it here.")
             )
         } else {
-            List {
-                if showsHeaderControls {
-                    todayHeaderControls
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                }
+            ScrollViewReader { proxy in
+                List {
+                    if showsHeaderControls {
+                        todayHeaderControls
+                            .id(Self.topAnchorID)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
 
-                if store.followUps.isEmpty {
-                    emptyFollowUpsState
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 36)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                } else {
-                    ForEach(store.todaySections) { section in
-                        if let app = section.app {
-                            Section {
-                                if section.expanded {
-                                    todayRows(section.items)
+                    if store.followUps.isEmpty {
+                        emptyFollowUpsState
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        ForEach(store.todaySections) { section in
+                            if let app = section.app {
+                                Section {
+                                    if section.expanded {
+                                        todayRows(section.items)
+                                    }
+                                } header: {
+                                    TodayAppGroupHeader(
+                                        app: app,
+                                        count: section.items.count,
+                                        expanded: section.expanded
+                                    ) {
+                                        store.toggleAppSection(app)
+                                    }
                                 }
-                            } header: {
-                                TodayAppGroupHeader(
-                                    app: app,
-                                    count: section.items.count,
-                                    expanded: section.expanded
-                                ) {
-                                    store.toggleAppSection(app)
-                                }
+                            } else {
+                                todayRows(section.items)
                             }
-                        } else {
-                            todayRows(section.items)
                         }
                     }
                 }
-            }
-            .listStyle(.plain)
-            .refreshable {
-                await store.reload()
+                .listStyle(.plain)
+                .refreshable {
+                    await store.reload()
+                }
+                .onChange(of: scrollToTopToken) { _, _ in
+                    guard let target = Self.followUpsTopScrollTarget(
+                        showsHeaderControls: showsHeaderControls,
+                        firstItemID: store.todaySections.first?.items.first?.id
+                    ) else { return }
+                    withAnimation(.snappy(duration: 0.24)) {
+                        switch target {
+                        case .headerControls:
+                            proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                        case .firstItem(let id):
+                            proxy.scrollTo(id, anchor: .top)
+                        }
+                    }
+                }
             }
         }
     }

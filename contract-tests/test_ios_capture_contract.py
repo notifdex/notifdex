@@ -268,10 +268,23 @@ class IOSCaptureContractTests(unittest.TestCase):
 
         self.assertIn("TabSelectionCoordinator", ui_sources)
         self.assertIn("scrollToTopToken:", ui_sources)
+        self.assertIn("todayScrollToTopToken", ui_sources)
 
         self.assertIn("ScrollViewReader", ui_sources)
         self.assertNotIn(".scrollPosition(", ui_sources)
         self.assertIn(".onChange(of: scrollToTopToken)", ui_sources)
+
+        today_screen = (
+            ROOT / "ios" / "NotifdexiOS" / "Features" / "Today" / "TodayScreen.swift"
+        ).read_text(encoding="utf-8")
+        calendar_screen = (
+            ROOT / "ios" / "NotifdexiOS" / "Features" / "Today" / "CalendarAgendaScreen.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ScrollViewReader", today_screen)
+        self.assertIn(".onChange(of: scrollToTopToken)", today_screen)
+        self.assertIn("scrollToTopToken: scrollToTopToken", today_screen)
+        self.assertIn("ScrollViewReader", calendar_screen)
+        self.assertIn(".onChange(of: scrollToTopToken)", calendar_screen)
 
         capture_components = (
             ROOT / "ios" / "NotifdexiOS" / "Features" / "Settings" / "CaptureSetupComponents.swift"

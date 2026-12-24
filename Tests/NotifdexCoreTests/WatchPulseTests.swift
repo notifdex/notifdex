@@ -142,4 +142,39 @@ final class WatchPulseTests: XCTestCase {
         XCTAssertEqual(byApp["Messages"], 520)
         XCTAssertEqual(byApp["Gmail"], 30)
     }
+
+    func testCaptureStoreCloseIsIdempotentAndPreservesWatchSnapshotAcrossReopen() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NotifdexWatchClose-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbPath = dir.appendingPathComponent("capture.db").path
+        let now = Date(timeIntervalSince1970: 1_776_300_000)
+
+        do {
+            let store = try CaptureStore(path: dbPath)
+            _ = try store.recordDirectObservation(
+                sourceID: "watch-test",
+                originDeviceID: "watch-1",
+                appLabel: "Messages",
+                title: "Alex",
+                subtitle: "",
+                body: "See you at 5",
+                capturedAt: now.timeIntervalSince1970 - 60,
+                origin: .iphone,
+                channel: .iosShortcuts
+            )
+            // Explicitly closing (e.g. before watchOS background suspension) must be idempotent.
+            store.close()
+            store.close()
+        }
+
+        let reopened = try CaptureStore(path: dbPath)
+        defer { reopened.close() }
+        let snapshot = try reopened.watchPulseSnapshot(now: now)
+        XCTAssertEqual(snapshot.unreadCount, 1)
+        XCTAssertEqual(snapshot.unreadAlerts.first?.app, "Messages")
+        XCTAssertEqual(snapshot.unreadAlerts.first?.title, "Alex")
+    }
 }

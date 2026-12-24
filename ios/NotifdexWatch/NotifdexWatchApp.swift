@@ -22,6 +22,9 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
         }
         Task { @MainActor in
             let changed = await WatchAppModel.shared.syncNow(reason: "remote_push")
+            if WKApplication.shared().applicationState != .active {
+                await WatchAppModel.shared.prepareForBackgroundSuspension()
+            }
             completionHandler(changed ? .newData : .noData)
         }
     }
@@ -71,11 +74,7 @@ struct NotifdexWatchApp: App {
                     await model.bootstrapAndSync()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
-                    if newPhase == .active {
-                        Task {
-                            _ = await model.syncNow(reason: "foreground")
-                        }
-                    }
+                    model.handleScenePhase(newPhase)
                 }
         }
     }

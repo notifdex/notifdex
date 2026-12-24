@@ -134,7 +134,7 @@ public final class CaptureStore {
 
     public init(path: String) throws {
         self.isReadOnly = false
-        #if os(iOS)
+        #if os(iOS) || os(watchOS)
         Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
         #endif
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
@@ -153,7 +153,7 @@ public final class CaptureStore {
             )
         }
         do {
-            #if os(iOS)
+            #if os(iOS) || os(watchOS)
             Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
             #elseif os(macOS)
             Self.hardenDatabasePermissions(atPath: path)
@@ -161,9 +161,9 @@ public final class CaptureStore {
             sqlite3_busy_timeout(database, 3000)
             try execute("PRAGMA foreign_keys = ON")
             try execute("PRAGMA journal_mode = WAL")
-            #if os(iOS)
+            #if os(iOS) || os(watchOS)
             Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
-            // In WAL mode, NORMAL avoids per-intent flash fsync stalls that trigger iOS Shortcuts timeouts.
+            // In WAL mode, NORMAL avoids per-write flash fsync stalls on iOS Shortcuts and Apple Watch.
             try execute("PRAGMA synchronous = NORMAL")
             #else
             #if os(macOS)
@@ -438,7 +438,22 @@ public final class CaptureStore {
             """)
     }
 
-    deinit { sqlite3_close(database) }
+    deinit {
+        close()
+    }
+
+    /// Passively checkpoints WAL and closes the SQLite connection so no file locks remain
+    /// held across background suspension (prevents `RUNNINGBOARD 0xdead10cc` on watchOS/iOS).
+    public func close() {
+        withConnectionLock {
+            guard let db = database else { return }
+            if !isReadOnly {
+                _ = sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
+            }
+            sqlite3_close_v2(db)
+            database = nil
+        }
+    }
 
     public func startRun(at time: Double) throws -> String {
         guard time.isFinite else { throw StoreError(description: "Invalid capture timestamp") }
@@ -624,7 +639,7 @@ public final class CaptureStore {
         return try operation()
     }
 
-    #if os(iOS)
+    #if os(iOS) || os(watchOS)
     private static func applyBackgroundFriendlyProtection(toDatabaseAtPath path: String) {
         let dbURL = URL(fileURLWithPath: path)
         let targets = [

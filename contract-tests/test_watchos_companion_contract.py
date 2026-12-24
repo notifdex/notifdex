@@ -82,6 +82,22 @@ class WatchOSCompanionContractTests(unittest.TestCase):
         self.assertIn('Watch" / "NotifdexWatch.app', archive_script)
         self.assertIn("NotifdexWatchWidgets.appex", archive_script)
 
+    def test_watch_sqlite_avoids_app_group_dead10cc_and_enables_watchos_pragmas(self):
+        watch_model = (ROOT / "ios" / "NotifdexWatch" / "WatchAppModel.swift").read_text(encoding="utf-8")
+        watch_app = (ROOT / "ios" / "NotifdexWatch" / "NotifdexWatchApp.swift").read_text(encoding="utf-8")
+        capture_store = (ROOT / "Sources" / "NotifdexCore" / "CaptureStore.swift").read_text(encoding="utf-8")
+
+        # Issue #391: capture.db must live in the Watch app's private Application Support directory,
+        # never inside the shared App Group container (which causes RUNNINGBOARD 0xdead10cc on suspension).
+        self.assertIn("applicationSupportDirectory", watch_model)
+        self.assertIn("func closeStore()", watch_model)
+        self.assertIn("migrateLegacyAppGroupDatabaseIfNeeded", watch_model)
+        self.assertIn("handleScenePhase", watch_app)
+        self.assertIn("prepareForBackgroundSuspension", watch_model)
+
+        # watchOS must share iOS background-friendly file protection and PRAGMA synchronous = NORMAL.
+        self.assertIn("#if os(iOS) || os(watchOS)", capture_store)
+
 
 if __name__ == "__main__":
     unittest.main()

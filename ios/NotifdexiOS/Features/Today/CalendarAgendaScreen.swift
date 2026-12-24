@@ -3,8 +3,12 @@ import SwiftUI
 import UIKit
 
 struct CalendarAgendaScreen: View {
+    static let connectCalendarTopAnchorID = "today-calendar-connect-top-anchor"
+    static let rangeControlsTopAnchorID = "today-calendar-range-top-anchor"
+
     @Bindable var store: TodayCalendarStore
     let dependencies: AppDependencies
+    var scrollToTopToken: Int = 0
 
     @State private var selectedEvent: CalendarEventRecord?
     @State private var selectedEventLinkedAlerts: [InboxEntry] = []
@@ -12,54 +16,68 @@ struct CalendarAgendaScreen: View {
     @State private var showingFilterSheet = false
     @State private var showingNewEventSheet = false
 
+    static func topScrollAnchorID(isCalendarConnected: Bool) -> String {
+        isCalendarConnected ? rangeControlsTopAnchorID : connectCalendarTopAnchorID
+    }
+
     var body: some View {
-        List {
-            if !store.isCalendarConnected {
-                connectCalendarSection
-            }
+        ScrollViewReader { proxy in
+            List {
+                if !store.isCalendarConnected {
+                    connectCalendarSection
+                }
 
-            rangeAndControlsSection
+                rangeAndControlsSection
 
-            if let nextUp = store.snapshot.nextUp, let event = nextUp.event {
-                nextUpSection(nextUp: nextUp, event: event)
-            }
+                if let nextUp = store.snapshot.nextUp, let event = nextUp.event {
+                    nextUpSection(nextUp: nextUp, event: event)
+                }
 
-            if !store.snapshot.overdueFollowUps.isEmpty {
-                Section("Overdue Follow-ups") {
-                    ForEach(store.snapshot.overdueFollowUps) { entry in
-                        agendaFollowUpRow(entry, overdue: true)
+                if !store.snapshot.overdueFollowUps.isEmpty {
+                    Section("Overdue Follow-ups") {
+                        ForEach(store.snapshot.overdueFollowUps) { entry in
+                            agendaFollowUpRow(entry, overdue: true)
+                        }
                     }
                 }
-            }
 
-            if store.snapshot.daySections.isEmpty && store.snapshot.overdueFollowUps.isEmpty {
-                ContentUnavailableView(
-                    "Nothing Scheduled",
-                    systemImage: "calendar",
-                    description: Text("No calendar events or open follow-ups in this range.")
-                )
-            } else {
-                ForEach(store.snapshot.daySections) { section in
-                    Section(header: Text(daySectionTitle(section))) {
-                        ForEach(section.allDayEvents) { event in
-                            allDayEventRow(event)
-                        }
-                        ForEach(section.items) { item in
-                            switch item {
-                            case .event(let event):
-                                agendaEventRow(event)
-                            case .followUp(let entry):
-                                agendaFollowUpRow(entry, overdue: false)
+                if store.snapshot.daySections.isEmpty && store.snapshot.overdueFollowUps.isEmpty {
+                    ContentUnavailableView(
+                        "Nothing Scheduled",
+                        systemImage: "calendar",
+                        description: Text("No calendar events or open follow-ups in this range.")
+                    )
+                } else {
+                    ForEach(store.snapshot.daySections) { section in
+                        Section(header: Text(daySectionTitle(section))) {
+                            ForEach(section.allDayEvents) { event in
+                                allDayEventRow(event)
+                            }
+                            ForEach(section.items) { item in
+                                switch item {
+                                case .event(let event):
+                                    agendaEventRow(event)
+                                case .followUp(let entry):
+                                    agendaFollowUpRow(entry, overdue: false)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        .listStyle(.insetGrouped)
-        .refreshable {
-            await store.reload()
-            store.reloadCalendarEvents()
+            .listStyle(.insetGrouped)
+            .refreshable {
+                await store.reload()
+                store.reloadCalendarEvents()
+            }
+            .onChange(of: scrollToTopToken) { _, _ in
+                withAnimation(.snappy(duration: 0.24)) {
+                    proxy.scrollTo(
+                        Self.topScrollAnchorID(isCalendarConnected: store.isCalendarConnected),
+                        anchor: .top
+                    )
+                }
+            }
         }
         .task {
             await store.activateCalendar()
@@ -122,6 +140,7 @@ struct CalendarAgendaScreen: View {
                 .disabled(store.isRequestingCalendarAccess)
             }
             .padding(.vertical, 4)
+            .id(Self.connectCalendarTopAnchorID)
         }
     }
 
@@ -159,6 +178,7 @@ struct CalendarAgendaScreen: View {
                     }
                 }
             }
+            .id(Self.rangeControlsTopAnchorID)
         }
     }
 

@@ -6,10 +6,18 @@ import UIKit
 struct TabSelectionCoordinator: Equatable {
     var selectedTab: RootTabView.Tab = .inbox
     var inboxScrollToTopToken: Int = 0
+    var todayScrollToTopToken: Int = 0
 
     mutating func select(_ tab: RootTabView.Tab) {
-        if tab == selectedTab, tab == .inbox {
-            inboxScrollToTopToken += 1
+        if tab == selectedTab {
+            switch tab {
+            case .inbox:
+                inboxScrollToTopToken += 1
+            case .today:
+                todayScrollToTopToken += 1
+            case .people, .notes, .setup:
+                break
+            }
         }
         selectedTab = tab
     }
@@ -82,7 +90,8 @@ struct RootTabView: View {
 
             TodayScreen(
                 store: dependencies.todayStore,
-                dependencies: dependencies
+                dependencies: dependencies,
+                scrollToTopToken: tabCoordinator.todayScrollToTopToken
             )
             .tabItem {
                 Label("Today", systemImage: "calendar.badge.clock")

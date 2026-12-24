@@ -769,6 +769,64 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(coordinator.inboxScrollToTopToken, 2)
     }
 
+    func testTabSelectionCoordinatorTriggersTodayScrollToTopOnlyOnRetap() {
+        var coordinator = TabSelectionCoordinator()
+        XCTAssertEqual(coordinator.selectedTab, .inbox)
+        XCTAssertEqual(coordinator.todayScrollToTopToken, 0)
+
+        // Switching to Today with a single tap preserves scroll position.
+        coordinator.select(.today)
+        XCTAssertEqual(coordinator.selectedTab, .today)
+        XCTAssertEqual(coordinator.todayScrollToTopToken, 0)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
+
+        // Re-tapping Today while already on Today requests scroll-to-top.
+        coordinator.select(.today)
+        XCTAssertEqual(coordinator.selectedTab, .today)
+        XCTAssertEqual(coordinator.todayScrollToTopToken, 1)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
+
+        // Switching away and re-tapping another tab does not trigger Today scroll-to-top.
+        coordinator.select(.people)
+        coordinator.select(.people)
+        XCTAssertEqual(coordinator.todayScrollToTopToken, 1)
+
+        // Returning to Today preserves scroll position; a second tap scrolls to top.
+        coordinator.select(.today)
+        XCTAssertEqual(coordinator.selectedTab, .today)
+        XCTAssertEqual(coordinator.todayScrollToTopToken, 1)
+
+        coordinator.select(.today)
+        XCTAssertEqual(coordinator.todayScrollToTopToken, 2)
+    }
+
+    func testTodayScrollToTopTargetResolutionForFollowUpsAndCalendar() {
+        XCTAssertEqual(
+            TodayScreen.followUpsTopScrollTarget(showsHeaderControls: true, firstItemID: nil),
+            .headerControls
+        )
+        XCTAssertEqual(
+            TodayScreen.followUpsTopScrollTarget(showsHeaderControls: true, firstItemID: 42),
+            .headerControls
+        )
+        XCTAssertEqual(
+            TodayScreen.followUpsTopScrollTarget(showsHeaderControls: false, firstItemID: 42),
+            .firstItem(42)
+        )
+        XCTAssertNil(
+            TodayScreen.followUpsTopScrollTarget(showsHeaderControls: false, firstItemID: nil)
+        )
+
+        XCTAssertEqual(
+            CalendarAgendaScreen.topScrollAnchorID(isCalendarConnected: false),
+            CalendarAgendaScreen.connectCalendarTopAnchorID
+        )
+        XCTAssertEqual(
+            CalendarAgendaScreen.topScrollAnchorID(isCalendarConnected: true),
+            CalendarAgendaScreen.rangeControlsTopAnchorID
+        )
+    }
+
     func testInboxScopeBarScrollStateCollapsesOnScrollDownAndRevealsCleanly() {
         var state = InboxScopeBarScrollState()
         let viewportHeight: CGFloat = 700

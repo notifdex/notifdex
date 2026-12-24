@@ -5,8 +5,7 @@ import UIKit
 struct AlertDetailWorkflowSection: View {
     let entry: InboxEntry
     let isHiddenScope: Bool
-    let store: InboxStore?
-    @ObservedObject var viewModel: AppViewModel
+    let store: InboxStore
     let onDismiss: () -> Void
 
     var body: some View {
@@ -14,7 +13,7 @@ struct AlertDetailWorkflowSection: View {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 withAnimation(.snappy(duration: 0.22)) {
-                    if let store { store.toggleRead(entry) } else { viewModel.toggleRead(entry) }
+                    store.toggleRead(entry)
                 }
             } label: {
                 Label(
@@ -27,7 +26,7 @@ struct AlertDetailWorkflowSection: View {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 withAnimation(.snappy(duration: 0.22)) {
-                    if let store { store.toggleFlag(entry) } else { viewModel.toggleFlag(entry) }
+                    store.toggleFlag(entry)
                 }
             } label: {
                 Label(
@@ -40,7 +39,7 @@ struct AlertDetailWorkflowSection: View {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 withAnimation(.snappy(duration: 0.22)) {
-                    if let store { store.toggleSaved(entry) } else { viewModel.toggleSaved(entry) }
+                    store.toggleSaved(entry)
                 }
             } label: {
                 Label(
@@ -62,7 +61,7 @@ struct AlertDetailWorkflowSection: View {
     private var hiddenScopeButtons: some View {
         if entry.individuallyHidden {
             Button {
-                if let store { store.restoreAlert(entry) } else { viewModel.restoreAlert(entry) }
+                store.restoreAlert(entry)
                 onDismiss()
             } label: {
                 Label("Restore Alert", systemImage: "arrow.uturn.backward")
@@ -70,8 +69,7 @@ struct AlertDetailWorkflowSection: View {
         }
         if entry.titleFiltered {
             Button {
-                let match = InboxRuleMatch(app: entry.app, field: .title, text: entry.title)
-                if let store { store.removeHideRule(match) } else { viewModel.removeHideRule(match) }
+                store.removeHideRule(InboxRuleMatch(app: entry.app, field: .title, text: entry.title))
                 onDismiss()
             } label: {
                 Label("Remove Title Hide Rule", systemImage: "line.3.horizontal.decrease.circle")
@@ -79,8 +77,7 @@ struct AlertDetailWorkflowSection: View {
         }
         if entry.bodyFiltered {
             Button {
-                let match = InboxRuleMatch(app: entry.app, field: .body, text: entry.body)
-                if let store { store.removeHideRule(match) } else { viewModel.removeHideRule(match) }
+                store.removeHideRule(InboxRuleMatch(app: entry.app, field: .body, text: entry.body))
                 onDismiss()
             } label: {
                 Label("Remove Body Hide Rule", systemImage: "line.3.horizontal.decrease.circle")
@@ -88,8 +85,7 @@ struct AlertDetailWorkflowSection: View {
         }
         if entry.appFiltered {
             Button {
-                let match = InboxRuleMatch(app: entry.app, field: .app, text: entry.app)
-                if let store { store.removeHideRule(match) } else { viewModel.removeHideRule(match) }
+                store.removeHideRule(InboxRuleMatch(app: entry.app, field: .app, text: entry.app))
                 onDismiss()
             } label: {
                 Label("Remove \(entry.app) App Hide Rule", systemImage: "line.3.horizontal.decrease.circle")
@@ -100,7 +96,7 @@ struct AlertDetailWorkflowSection: View {
     @ViewBuilder
     private var visibleScopeButtons: some View {
         Button(role: .destructive) {
-            if let store { store.hideAlert(entry) } else { viewModel.hideAlert(entry) }
+            store.hideAlert(entry)
             onDismiss()
         } label: {
             Label("Hide Alert", systemImage: "eye.slash")
@@ -109,11 +105,7 @@ struct AlertDetailWorkflowSection: View {
         if entry.app != "Unknown app" {
             if !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(role: .destructive) {
-                    if let store {
-                        store.addHideRule(app: entry.app, field: .title, text: entry.title)
-                    } else {
-                        viewModel.addHideRule(app: entry.app, field: .title, text: entry.title)
-                    }
+                    store.addHideRule(app: entry.app, field: .title, text: entry.title)
                     onDismiss()
                 } label: {
                     Label("Hide All with This Title", systemImage: "eye.slash.fill")
@@ -121,22 +113,14 @@ struct AlertDetailWorkflowSection: View {
             }
             if !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(role: .destructive) {
-                    if let store {
-                        store.addHideRule(app: entry.app, field: .body, text: entry.body)
-                    } else {
-                        viewModel.addHideRule(app: entry.app, field: .body, text: entry.body)
-                    }
+                    store.addHideRule(app: entry.app, field: .body, text: entry.body)
                     onDismiss()
                 } label: {
                     Label("Hide All with This Body", systemImage: "eye.slash.fill")
                 }
             }
             Button(role: .destructive) {
-                if let store {
-                    store.addHideRule(app: entry.app, field: .app, text: entry.app)
-                } else {
-                    viewModel.addHideRule(app: entry.app, field: .app, text: entry.app)
-                }
+                store.addHideRule(app: entry.app, field: .app, text: entry.app)
                 onDismiss()
             } label: {
                 Label("Hide All from \(entry.app)", systemImage: "app.badge.checkmark")

@@ -2,10 +2,12 @@ import NotifdexCore
 import SwiftUI
 
 struct SettingsScreen<CommunitySection: View>: View {
-    @ObservedObject var viewModel: AppViewModel
+    let store: SettingsSyncStore
     var embedded: Bool = false
     var onShowWelcome: (() -> Void)? = nil
     var onOpenPrivacy: (() -> Void)? = nil
+    let onSyncNow: () -> Void
+    let onLoadSamples: () -> Void
     let onRequestEnableSync: () -> Void
     let onRequestSetAutoSync: (Bool) -> Void
     @ViewBuilder let communitySection: () -> CommunitySection
@@ -23,6 +25,12 @@ struct SettingsScreen<CommunitySection: View>: View {
                 }
             }
         }
+        .task {
+            store.setDiagnosticsActive(true)
+        }
+        .onDisappear {
+            store.setDiagnosticsActive(false)
+        }
     }
 
     private var contentList: some View {
@@ -31,19 +39,19 @@ struct SettingsScreen<CommunitySection: View>: View {
                 if let onOpenPrivacy {
                     Button(action: onOpenPrivacy) {
                         SettingsPrivacyEntryRow(
-                            drift: viewModel.privacyDriftReport,
-                            isSyncPaired: viewModel.isSyncPaired,
+                            drift: store.privacyDriftReport,
+                            isSyncPaired: store.isSyncPaired,
                             showChevron: true
                         )
                     }
                     .buttonStyle(.plain)
                 } else {
                     NavigationLink {
-                        PrivacyControlView(viewModel: viewModel)
+                        PrivacyControlScreen(store: store, onSyncNow: onSyncNow)
                     } label: {
                         SettingsPrivacyEntryRow(
-                            drift: viewModel.privacyDriftReport,
-                            isSyncPaired: viewModel.isSyncPaired,
+                            drift: store.privacyDriftReport,
+                            isSyncPaired: store.isSyncPaired,
                             showChevron: false
                         )
                     }
@@ -52,9 +60,9 @@ struct SettingsScreen<CommunitySection: View>: View {
 
             Section("Storage & Data Management") {
                 NavigationLink {
-                    StorageManagementView(viewModel: viewModel)
+                    StorageManagementScreen(store: store)
                 } label: {
-                    SettingsStorageEntryRow(sizeDescription: viewModel.databaseFileSizeDescription)
+                    SettingsStorageEntryRow(sizeDescription: store.databaseFileSizeDescription)
                 }
             }
 
@@ -70,8 +78,8 @@ struct SettingsScreen<CommunitySection: View>: View {
             isPresented: $confirmClear,
             titleVisibility: .visible
         ) {
-            Button("Clear Log (\(viewModel.executionLogs.count))", role: .destructive) {
-                viewModel.clearExecutionLogs()
+            Button("Clear Log (\(store.executionLogs.count))", role: .destructive) {
+                Task { await store.clearExecutionLogs() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -82,53 +90,54 @@ struct SettingsScreen<CommunitySection: View>: View {
     private var syncSection: some View {
         Section {
             LabeledContent("Sync Mode") {
-                Text(viewModel.isSyncPaired ? (viewModel.autoSyncEnabled ? "Paired · Auto-Sync On" : "Paired · Manual Only") : "Local-Only")
+                Text(store.isSyncPaired ? (store.autoSyncEnabled ? "Paired · Auto-Sync On" : "Paired · Manual Only") : "Local-Only")
                     .fontWeight(.semibold)
-                    .foregroundStyle(viewModel.isSyncPaired ? NotifdexTheme.celadon : .secondary)
+                    .foregroundStyle(store.isSyncPaired ? NotifdexTheme.celadon : .secondary)
             }
 
-            if viewModel.isSyncPaired {
+            if store.isSyncPaired {
                 Toggle("Automatic iCloud Sync", isOn: Binding(
-                    get: { viewModel.autoSyncEnabled },
+                    get: { store.autoSyncEnabled },
                     set: onRequestSetAutoSync
                 ))
             }
 
-            if let summary = viewModel.lastSyncSummary {
+            if let summary = store.lastSyncSummary {
                 LabeledContent("Last Sync", value: summary)
             }
-            if let syncedAt = viewModel.lastSyncedAt {
+            if let syncedAt = store.lastSyncedAt {
                 LabeledContent("Last Synced") {
                     CalmRelativeTimeText(date: syncedAt)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            if !viewModel.isSyncPaired {
+            if !store.isSyncPaired {
                 Button(action: onRequestEnableSync) {
                     Label("Enable & Pair iCloud Sync", systemImage: "icloud.and.arrow.up")
                 }
             } else {
-                Button { viewModel.syncNowWithCloudKit() } label: {
+                Button(action: onSyncNow) {
                     HStack {
                         Label("Sync Now", systemImage: "arrow.triangle.2.circlepath.icloud")
-                        if viewModel.isSyncing {
+                        if store.isSyncing {
                             Spacer()
                             ProgressView()
                         }
                     }
                 }
-                .disabled(viewModel.isSyncing)
+                .disabled(store.isSyncing)
 
                 Button(role: .destructive) {
-                    viewModel.revokeSyncDevice(viewModel.settings.deviceID)
+                    let deviceID = store.settings.deviceID
+                    Task { await store.revokeSyncDevice(deviceID) }
                 } label: {
                     Label("Revoke This iPhone from Sync", systemImage: "xmark.icloud")
                 }
             }
 
-            if !viewModel.syncDevices.isEmpty {
-                ForEach(viewModel.syncDevices) { device in
+            if !store.syncDevices.isEmpty {
+                ForEach(store.syncDevices) { device in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(device.displayName)
@@ -140,7 +149,7 @@ struct SettingsScreen<CommunitySection: View>: View {
                         Spacer()
                         if device.status == .paired {
                             Button("Revoke", role: .destructive) {
-                                viewModel.revokeSyncDevice(device.deviceID)
+                                Task { await store.revokeSyncDevice(device.deviceID) }
                             }
                             .font(.caption)
                         }
@@ -148,9 +157,9 @@ struct SettingsScreen<CommunitySection: View>: View {
                 }
             }
 
-            LabeledContent("Synced Hide Rules", value: "\(viewModel.hideRules.count)")
+            LabeledContent("Synced Hide Rules", value: "\(store.hideRules.count)")
 
-            if let error = viewModel.errorMessage {
+            if let error = store.errorMessage {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(NotifdexTheme.vermilion)
@@ -165,14 +174,14 @@ struct SettingsScreen<CommunitySection: View>: View {
     private var captureStatusSection: some View {
         Section("Capture Status") {
             LabeledContent("Mode") {
-                Text(viewModel.settings.paused ? "Paused" : "Listening for Shortcuts")
-                    .foregroundStyle(viewModel.settings.paused ? NotifdexTheme.sienna : NotifdexTheme.celadon)
+                Text(store.settings.paused ? "Paused" : "Listening for Shortcuts")
+                    .foregroundStyle(store.settings.paused ? NotifdexTheme.sienna : NotifdexTheme.celadon)
                     .fontWeight(.semibold)
             }
-            LabeledContent("Inbox Alerts", value: "\(viewModel.coreAppCounts.values.reduce(0, +))")
-            LabeledContent("Verified Shortcuts Apps", value: "\(viewModel.settings.verifiedAppLabels.count)")
+            LabeledContent("Inbox Alerts", value: "\(store.stats.totalCount)")
+            LabeledContent("Verified Shortcuts Apps", value: "\(store.settings.verifiedAppLabels.count)")
             LabeledContent("Last Capture") {
-                if let ts = viewModel.stats.lastCapturedAt {
+                if let ts = store.stats.lastCapturedAt {
                     CalmRelativeTimeText(timestamp: ts)
                         .foregroundStyle(.secondary)
                 } else {
@@ -186,7 +195,7 @@ struct SettingsScreen<CommunitySection: View>: View {
     private var deviceInfoSection: some View {
         Section("Device Info") {
             LabeledContent("Source ID") {
-                Text(viewModel.settings.sourceID)
+                Text(store.settings.sourceID)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -199,17 +208,19 @@ struct SettingsScreen<CommunitySection: View>: View {
     private var diagnosticsSection: some View {
         Section {
             Button {
-                viewModel.simulateTestCapture(
-                    app: "Messages",
-                    title: "Notifdex",
-                    subtitle: "",
-                    body: "Simulated test alert (\(Int(Date().timeIntervalSince1970) % 10_000))"
-                )
+                Task {
+                    await store.simulateTestCapture(
+                        app: "Messages",
+                        title: "Notifdex",
+                        subtitle: "",
+                        body: "Simulated test alert (\(Int(Date().timeIntervalSince1970) % 10_000))"
+                    )
+                }
             } label: {
                 Label("Simulate Messages Notification", systemImage: "paperplane.fill")
             }
 
-            Button { viewModel.loadSampleAlerts() } label: {
+            Button(action: onLoadSamples) {
                 Label("Load Sample Alerts", systemImage: "sparkles")
             }
 
@@ -223,12 +234,12 @@ struct SettingsScreen<CommunitySection: View>: View {
                 HStack {
                     Label("Clear Shortcuts Execution Log", systemImage: "trash")
                     Spacer()
-                    Text("\(viewModel.executionLogs.count)")
+                    Text("\(store.executionLogs.count)")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
-            .disabled(viewModel.executionLogs.isEmpty)
+            .disabled(store.executionLogs.isEmpty)
         } header: {
             Text("Diagnostics & Test Tools")
         } footer: {
@@ -238,12 +249,12 @@ struct SettingsScreen<CommunitySection: View>: View {
 
     private var recentExecutionsSection: some View {
         Section("Recent Intent Executions") {
-            if viewModel.executionLogs.isEmpty {
+            if store.executionLogs.isEmpty {
                 Text("No intent invocations recorded yet.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(viewModel.executionLogs.prefix(20)) { entry in
+                ForEach(store.executionLogs.prefix(20)) { entry in
                     SettingsExecutionLogRow(entry: entry)
                 }
             }

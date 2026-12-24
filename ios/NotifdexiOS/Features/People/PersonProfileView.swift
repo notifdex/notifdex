@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Decoupled alert-action bridge so `PersonProfileView` can inspect or triage linked alerts
-/// without depending directly on `AppViewModel`.
+/// without depending directly on `InboxStore` or `AppDependencies`.
 public struct PersonProfileAlertActions {
     public let canOpenAlertApp: @MainActor (String) -> Bool
     public let openAlertApp: @MainActor (String) -> Void

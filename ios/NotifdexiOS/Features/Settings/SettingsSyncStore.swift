@@ -35,7 +35,7 @@ public final class SettingsSyncStore {
     public private(set) var isSyncPaired: Bool = false
     public private(set) var autoSyncEnabled: Bool = true
     public private(set) var syncDevices: [SyncDeviceRecord] = []
-    public private(set) var localPrunedBefore: Double? = nil
+    public var localPrunedBefore: Double? = nil
     public private(set) var hideRules: [InboxFilter] = []
     public private(set) var customHideRules: [CustomHideRule] = []
 
@@ -69,9 +69,11 @@ public final class SettingsSyncStore {
     public private(set) var errorMessage: String? = nil
     public private(set) var lastToastMessage: String? = nil
 
-    private let repository: SettingsSyncRepository
+    public let repository: SettingsSyncRepository
     private let changeBus: StoreChangeBus
-    private let isScreenshotDemo: Bool
+    let isScreenshotDemo: Bool
+    var onToast: ((String) -> Void)?
+    var onSyncStateChanged: (() -> Void)?
 
     @ObservationIgnored private var busTask: Task<Void, Never>?
     @ObservationIgnored private var coreReloadTask: Task<Void, Never>?
@@ -494,6 +496,41 @@ public final class SettingsSyncStore {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func clearError() {
+        errorMessage = nil
+    }
+
+    func updateSyncProgress(isSyncing: Bool) {
+        self.isSyncing = isSyncing
+    }
+
+    func recordSyncResult(syncedAt: Date?, summary: String?, error: String?) {
+        self.lastSyncedAt = syncedAt
+        self.lastSyncSummary = summary
+        self.lastSyncError = error
+        if let error {
+            self.errorMessage = "CloudKit sync: \(error)"
+        } else {
+            self.errorMessage = nil
+        }
+    }
+
+    func setStorageBusy(_ busy: Bool) {
+        self.storageBusy = busy
+    }
+
+    func setStorageResultMessage(_ message: String?) {
+        self.storageResultMessage = message
+        if let message {
+            self.lastToastMessage = message
+            self.onToast?(message)
+        }
+    }
+
+    func setError(_ message: String?) {
+        self.errorMessage = message
     }
 
     // MARK: - StoreChangeBus Subscription

@@ -93,6 +93,8 @@ final class TodayCalendarStore {
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private let eventKitFactory: @MainActor () -> any CalendarEventKitProviding
     @ObservationIgnored private var eventKitClient: (any CalendarEventKitProviding)?
+    @ObservationIgnored var onToast: ((String, IOSTriageUndoAction?) -> Void)?
+    @ObservationIgnored var onLocalEdit: (() -> Void)?
     @ObservationIgnored private var busTask: Task<Void, Never>?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var reloadGeneration: UInt64 = 0
@@ -185,11 +187,19 @@ final class TodayCalendarStore {
     func scheduleReload() {
         reloadTask?.cancel()
         reloadTask = Task { @MainActor [weak self] in
-            await self?.reload()
+            guard !Task.isCancelled else { return }
+            await self?.performReload()
         }
     }
 
     func reload() async {
+        reloadTask?.cancel()
+        reloadTask = nil
+        await performReload()
+    }
+
+    private func performReload() async {
+        guard !Task.isCancelled else { return }
         reloadGeneration &+= 1
         let generation = reloadGeneration
         let requestedWorkspaceID = selectedWorkspaceID
@@ -234,9 +244,15 @@ final class TodayCalendarStore {
     func completeFollowUps(_ entries: [InboxEntry]) async {
         let ids = entries.map(\.id)
         guard !ids.isEmpty else { return }
+        let restorePoints = entries.compactMap { entry in
+            entry.dueAt.map { FollowUpRestorePoint(id: entry.id, dueAt: $0) }
+        }
         do {
             try await repository.completeFollowUps(ids)
             errorMessage = nil
+            let label = ids.count == 1 ? "Completed follow-up" : "Completed \(ids.count) follow-ups"
+            onToast?(label, restorePoints.isEmpty ? nil : .rescheduleFollowUps(restorePoints))
+            onLocalEdit?()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -246,10 +262,16 @@ final class TodayCalendarStore {
         let openEntries = entries.filter { $0.dueAt != nil && !$0.done }
         guard !openEntries.isEmpty else { return }
         let ids = openEntries.map(\.id)
+        let restorePoints = openEntries.compactMap { entry in
+            entry.dueAt.map { FollowUpRestorePoint(id: entry.id, dueAt: $0) }
+        }
         let dueAt = preset.targetDueAt()
         do {
             try await repository.scheduleFollowUps(ids, dueAt: dueAt)
             errorMessage = nil
+            let label = ids.count == 1 ? "Snoozed follow-up" : "Snoozed \(ids.count) follow-ups"
+            onToast?(label, restorePoints.isEmpty ? nil : .rescheduleFollowUps(restorePoints))
+            onLocalEdit?()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -382,6 +404,10 @@ final class TodayCalendarStore {
         } catch {
             calendarErrorMessage = error.localizedDescription
         }
+    }
+
+    func calendarLinks(forObservationID observationID: Int64) async -> [CalendarEventLink] {
+        (try? await repository.calendarLinks(forObservationID: observationID)) ?? []
     }
 
     func unlinkCalendarEvent(_ key: CalendarEventLinkKey, from observationID: Int64) async {

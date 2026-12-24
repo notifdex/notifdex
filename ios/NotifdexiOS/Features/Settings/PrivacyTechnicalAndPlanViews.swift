@@ -1,24 +1,35 @@
 import NotifdexCore
 import SwiftUI
+
+enum IOSPrivacyCopy {
+    static let nonLegalAdviceDisclaimer =
+        "Informational overview only — not legal advice. Your obligations depend on your use case and the external services you connect."
+    static let appTelemetryLabel = "Notifdex App Telemetry"
+    static let appleOSCrashDiagnosticsLabel = "Apple OS Crash & Hang Diagnostics"
+    static let whatSyncsSummary =
+        "When paired, Notifdex syncs non-hidden alerts, read/flag/save/follow-up states, people, handles, notes, workspaces, templates, Hide Rules (including their filter text), and opaque hide markers through your Private Apple iCloud container. Hidden alert text stays strictly local."
+    static let remoteSnapshotRetentionSummary =
+        "Standard Apple CloudKit Private DB encryption applies (Apple manages keys unless you enabled Apple Advanced Data Protection). Revoking a device or clearing local storage stops future sync on this device without automatically deleting previously uploaded remote iCloud snapshots."
+}
 import UIKit
 
 // MARK: - Layer 3 Drill-Down: Technical Details & Policy Export
 
 struct IOSPrivacyTechnicalView: View {
-    @ObservedObject var viewModel: AppViewModel
+    let store: SettingsSyncStore
     @State private var showingJSONExportSheet = false
     @State private var exportedJSON: String = ""
     @State private var exportError: String? = nil
 
     private var status: PrivacyRuntimeStatus {
-        viewModel.privacyRuntimeStatus
+        store.privacyRuntimeStatus
     }
 
     var body: some View {
         List {
             Section("Runtime Probes") {
                 LabeledContent("Last Checked") {
-                    if let probedAt = viewModel.privacyProbedAt {
+                    if let probedAt = store.privacyProbedAt {
                         CalmRelativeTimeText(date: probedAt)
                             .foregroundStyle(.secondary)
                     } else {
@@ -39,7 +50,7 @@ struct IOSPrivacyTechnicalView: View {
                 LabeledContent("iCloud Account", value: status.cloudKitAccountStatus.displayLabel)
 
                 LabeledContent("Local Prune Watermark") {
-                    if let pruned = viewModel.localPrunedBefore {
+                    if let pruned = store.localPrunedBefore {
                         Text(Date(timeIntervalSince1970: pruned).formatted(date: .abbreviated, time: .shortened))
                             .foregroundStyle(.secondary)
                     } else {
@@ -49,29 +60,29 @@ struct IOSPrivacyTechnicalView: View {
                 }
 
                 Button {
-                    viewModel.refreshPrivacyRuntimeStatus()
+                    store.refreshPrivacyRuntimeStatus()
                 } label: {
                     HStack {
                         Label("Re-check Now", systemImage: "arrow.clockwise")
-                        if viewModel.isProbingPrivacyStatus {
+                        if store.isProbingPrivacyStatus {
                             Spacer()
                             ProgressView()
                         }
                     }
                 }
-                .disabled(viewModel.isProbingPrivacyStatus)
+                .disabled(store.isProbingPrivacyStatus)
             }
 
             Section {
                 LabeledContent("Policy SHA-256") {
-                    Text(String(viewModel.privacyPolicyDigest.prefix(16)))
+                    Text(String(store.privacyPolicyDigest.prefix(16)))
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                 }
 
                 Button {
                     do {
-                        exportedJSON = try viewModel.exportIOSPrivacyPolicyJSON()
+                        exportedJSON = try store.exportIOSPrivacyPolicyJSON()
                         exportError = nil
                         showingJSONExportSheet = true
                     } catch {
@@ -96,12 +107,12 @@ struct IOSPrivacyTechnicalView: View {
         .navigationTitle("Technical Details")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            viewModel.refreshPrivacyRuntimeStatus()
+            store.refreshPrivacyRuntimeStatus()
         }
         .sheet(isPresented: $showingJSONExportSheet) {
             IOSPolicyJSONExportSheet(
                 jsonText: exportedJSON,
-                onCopied: { viewModel.showToast("Copied iOS privacy policy JSON.") }
+                onCopied: { store.onToast?("Copied iOS privacy policy JSON.") }
             )
         }
     }

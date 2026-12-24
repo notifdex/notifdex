@@ -17,7 +17,11 @@ def _iter_ios_ui_swift_files() -> list[Path]:
 
 
 def _combined_ios_ui_sources() -> str:
-    return "\n".join(path.read_text(encoding="utf-8") for path in _iter_ios_ui_swift_files())
+    files = list(_iter_ios_ui_swift_files())
+    app_deps = ROOT / "ios" / "NotifdexiOS" / "Core" / "AppDependencies.swift"
+    if app_deps.is_file():
+        files.append(app_deps)
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
 
 
 class IOSCaptureContractTests(unittest.TestCase):
@@ -269,11 +273,14 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertNotIn(".scrollPosition(", ui_sources)
         self.assertIn(".onChange(of: scrollToTopToken)", ui_sources)
 
-        add_shortcut_idx = ui_sources.index('Label("Add Notifdex Shortcut"')
+        capture_components = (
+            ROOT / "ios" / "NotifdexiOS" / "Features" / "Settings" / "CaptureSetupComponents.swift"
+        ).read_text(encoding="utf-8")
+        add_shortcut_idx = capture_components.index('Label("Add Notifdex Shortcut"')
         # Ensure "Add Notifdex Shortcut", "Watch Video Walkthrough", "Open Shortcuts", and "Setup Guide"
         # are stacked in a VStack rather than squeezed in an HStack.
-        snippet_end = ui_sources.index(".labelStyle(.titleAndIcon)", add_shortcut_idx)
-        snippet = ui_sources[max(0, add_shortcut_idx - 220):snippet_end]
+        snippet_end = capture_components.index(".labelStyle(.titleAndIcon)", add_shortcut_idx)
+        snippet = capture_components[max(0, add_shortcut_idx - 120):snippet_end]
         self.assertIn("VStack(spacing:", snippet)
         self.assertNotIn("HStack(spacing:", snippet)
         self.assertIn('Label("Watch Video Walkthrough"', snippet)
@@ -314,10 +321,11 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn("FollowUpSnoozePreset.allCases", ui_sources)
         self.assertIn("Sort & Group", ui_sources)
 
-        # CaptureService exposes off-main-thread async snapshot APIs.
+        # CaptureService exposes off-main-thread async inbox snapshot API, and Core uses domain repositories.
         capture_service = (ROOT / "ios" / "NotifdexiOS" / "Core" / "CaptureService.swift").read_text(encoding="utf-8")
         self.assertIn("func fetchInboxSnapshot(", capture_service)
-        self.assertIn("func fetchFullSnapshot(", capture_service)
+        self.assertNotIn("func fetchFullSnapshot(", capture_service)
+        self.assertTrue((ROOT / "ios" / "NotifdexiOS" / "Core" / "Repositories" / "InboxRepository.swift").is_file())
 
     def test_ios_open_in_app_contract(self):
         resolver = (ROOT / "ios" / "NotifdexiOS" / "Core" / "AppLaunchResolver.swift").read_text(encoding="utf-8")

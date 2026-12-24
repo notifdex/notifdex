@@ -9,8 +9,8 @@ enum TodayDisplaySegment: String, CaseIterable, Identifiable {
 }
 
 struct TodayScreen: View {
-    @State private var store: TodayCalendarStore
-    private let legacyViewModel: AppViewModel?
+    @Bindable var store: TodayCalendarStore
+    let dependencies: AppDependencies
 
     @State private var segment: TodayDisplaySegment = .followUps
     @State private var inspectedItem: HybridInboxItem?
@@ -18,15 +18,9 @@ struct TodayScreen: View {
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
 
-    init(store: TodayCalendarStore, legacyViewModel: AppViewModel? = nil) {
-        _store = State(initialValue: store)
-        self.legacyViewModel = legacyViewModel
-    }
-
-    init(viewModel: AppViewModel) {
-        let resolvedDefaults: UserDefaults? = viewModel.isScreenshotDemo ? nil : .standard
-        _store = State(initialValue: TodayCalendarStore(service: viewModel.service, defaults: resolvedDefaults))
-        self.legacyViewModel = viewModel
+    init(store: TodayCalendarStore, dependencies: AppDependencies) {
+        self.store = store
+        self.dependencies = dependencies
     }
 
     private var isInSelectionMode: Bool {
@@ -70,7 +64,7 @@ struct TodayScreen: View {
                 }
 
                 if segment == .calendar && !isInSelectionMode {
-                    CalendarAgendaScreen(store: store, legacyViewModel: legacyViewModel)
+                    CalendarAgendaScreen(store: store, dependencies: dependencies)
                 } else {
                     followUpsContent
                 }
@@ -130,9 +124,7 @@ struct TodayScreen: View {
                 }
             }
             .sheet(item: $inspectedItem) { item in
-                if let legacyViewModel {
-                    HybridNotificationDetailSheet(item: item, viewModel: legacyViewModel)
-                }
+                AlertDetailSheet(item: item, dependencies: dependencies)
             }
         }
     }
@@ -289,7 +281,7 @@ struct TodayScreen: View {
                         }
 
                         ForEach(Array(store.workspaces.enumerated()), id: \.element.id) { index, workspace in
-                            let palette = PeopleMapView.workspacePalette
+                            let palette = NotifdexTheme.workspacePalette
                             FilterChip(
                                 title: workspace.name,
                                 count: store.followUpCount(for: workspace.id),
@@ -369,19 +361,7 @@ struct TodayScreen: View {
     }
 
     private func openAlertApp(_ appLabel: String) {
-        if let legacyViewModel {
-            legacyViewModel.openAlertApp(appLabel)
-            return
-        }
-        IOSAppLaunchResolver.open(
-            appLabel: appLabel,
-            opener: { url, done in
-                UIApplication.shared.open(url, options: [:]) { succeeded in
-                    Task { @MainActor in done(succeeded) }
-                }
-            },
-            completion: { _ in }
-        )
+        dependencies.openAlertApp(appLabel)
     }
 
     private func completeWithAnimation(_ entry: InboxEntry) {

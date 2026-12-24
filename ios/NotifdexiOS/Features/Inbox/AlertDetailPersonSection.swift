@@ -4,7 +4,9 @@ import UIKit
 
 struct AlertDetailPersonSection: View {
     let entry: InboxEntry
-    @ObservedObject var viewModel: AppViewModel
+    let inboxRepository: InboxRepository
+    let peopleStore: PeopleStore
+    let onToast: (String) -> Void
     let onShowLinkedWorkspaces: () -> Void
     let onShowLinkExisting: () -> Void
     let onShowNewPerson: () -> Void
@@ -12,8 +14,8 @@ struct AlertDetailPersonSection: View {
     var body: some View {
         Section("Person") {
             if let personID = entry.personID, !entry.personName.isEmpty {
-                let assignedWorkspaces = viewModel.workspaces.filter {
-                    (viewModel.workspaceIDsByPerson[personID] ?? []).contains($0.id)
+                let assignedWorkspaces = peopleStore.workspaces.filter {
+                    (peopleStore.workspaceIDsByPerson[personID] ?? []).contains($0.id)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     LabeledContent("Linked To", value: entry.personName)
@@ -38,16 +40,20 @@ struct AlertDetailPersonSection: View {
                 }
 
                 Button(role: .destructive) {
-                    viewModel.link(entry.id, to: nil)
+                    Task { try? await inboxRepository.link(entry.id, to: nil, rememberMatch: false) }
                 } label: {
                     Label("Unlink Person", systemImage: "person.badge.minus")
                 }
             } else {
-                if let suggestion = viewModel.contactSuggestion(for: entry) {
+                if let suggestion = ContactSuggestions.suggest(
+                    for: entry,
+                    people: peopleStore.people,
+                    identitiesByPerson: peopleStore.identitiesByPerson
+                ) {
                     contactSuggestionBanner(suggestion)
                 }
 
-                if !viewModel.people.isEmpty {
+                if !peopleStore.people.isEmpty {
                     Button(action: onShowLinkExisting) {
                         Label("Add to Existing Person…", systemImage: "person.crop.circle.badge.plus")
                     }
@@ -80,7 +86,10 @@ struct AlertDetailPersonSection: View {
                 HStack(spacing: 8) {
                     Button {
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        viewModel.link(entry.id, to: suggestion.person.id, rememberMatch: true)
+                        Task {
+                            try? await inboxRepository.link(entry.id, to: suggestion.person.id, rememberMatch: true)
+                            onToast("Linked and saved auto-match.")
+                        }
                     } label: {
                         Label("Link & Remember", systemImage: "bolt.fill")
                             .font(.caption.weight(.semibold))
@@ -90,7 +99,10 @@ struct AlertDetailPersonSection: View {
 
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        viewModel.link(entry.id, to: suggestion.person.id, rememberMatch: false)
+                        Task {
+                            try? await inboxRepository.link(entry.id, to: suggestion.person.id, rememberMatch: false)
+                            onToast("Linked person.")
+                        }
                     } label: {
                         Text("Link Once")
                             .font(.caption.weight(.medium))
@@ -113,7 +125,10 @@ struct AlertDetailPersonSection: View {
                         ForEach(candidates) { person in
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                viewModel.link(entry.id, to: person.id, rememberMatch: false)
+                                Task {
+                                    try? await inboxRepository.link(entry.id, to: person.id, rememberMatch: false)
+                                    onToast("Linked person.")
+                                }
                             } label: {
                                 Label(person.name, systemImage: "person.crop.circle.badge.plus")
                                     .font(.caption.weight(.medium))
@@ -139,13 +154,15 @@ struct AlertDetailPersonSection: View {
 
 struct LinkExistingPersonSheet: View {
     let entry: InboxEntry
-    @ObservedObject var viewModel: AppViewModel
+    let inboxRepository: InboxRepository
+    let peopleStore: PeopleStore
+    let onToast: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
     @State private var rememberMatch = true
 
     private var filteredPeople: [PersonRecord] {
-        AppViewModel.filterPeople(viewModel.people, query: searchText)
+        PeopleStore.filterPeople(peopleStore.people, query: searchText)
     }
 
     var body: some View {
@@ -166,15 +183,15 @@ struct LinkExistingPersonSheet: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(filteredPeople) { person in
-                            let wsIDs = viewModel.workspaceIDsByPerson[person.id] ?? []
-                            let assigned = viewModel.workspaces.filter { wsIDs.contains($0.id) }
+                            let wsIDs = peopleStore.workspaceIDsByPerson[person.id] ?? []
+                            let assigned = peopleStore.workspaces.filter { wsIDs.contains($0.id) }
                             Button {
                                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                                viewModel.link(
-                                    entry.id,
-                                    to: person.id,
-                                    rememberMatch: rememberMatch && !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                )
+                                let shouldRemember = rememberMatch && !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                Task {
+                                    try? await inboxRepository.link(entry.id, to: person.id, rememberMatch: shouldRemember)
+                                    onToast(shouldRemember ? "Linked and saved auto-match." : "Linked person.")
+                                }
                                 dismiss()
                             } label: {
                                 HStack(spacing: 10) {

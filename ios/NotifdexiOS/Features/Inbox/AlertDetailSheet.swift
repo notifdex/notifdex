@@ -6,8 +6,7 @@ typealias HybridNotificationDetailSheet = AlertDetailSheet
 
 struct AlertDetailSheet: View {
     let item: HybridInboxItem
-    @ObservedObject var viewModel: AppViewModel
-    let store: InboxStore?
+    let dependencies: AppDependencies
     @Environment(\.dismiss) private var dismiss
 
     @State private var showingNewPerson = false
@@ -21,12 +20,11 @@ struct AlertDetailSheet: View {
     @State private var openAppFailureTask: Task<Void, Never>?
     @State private var showingScheduleEventSheet = false
     @State private var showingLinkEventSheet = false
-    @StateObject private var detailCalendarModel = IOSCalendarStoreModel()
+    @State private var calendarLinks: [CalendarEventLink] = []
 
-    init(item: HybridInboxItem, viewModel: AppViewModel, store: InboxStore? = nil) {
+    init(item: HybridInboxItem, dependencies: AppDependencies) {
         self.item = item
-        self.viewModel = viewModel
-        self.store = store
+        self.dependencies = dependencies
         let initialDate: Date
         if let dueAt = item.primary.dueAt, !item.primary.done {
             initialDate = Date(timeIntervalSince1970: dueAt)
@@ -36,12 +34,16 @@ struct AlertDetailSheet: View {
         _followUpDate = State(initialValue: initialDate)
     }
 
+    private var store: InboxStore {
+        dependencies.inboxStore
+    }
+
     private var entry: InboxEntry {
-        store?.latestEntry(for: item) ?? viewModel.latestEntry(for: item)
+        store.latestEntry(for: item)
     }
 
     private var isHiddenScope: Bool {
-        (store?.filter ?? viewModel.inboxFilter) == .hidden
+        store.filter == .hidden
     }
 
     private var hasActiveFollowUp: Bool {
@@ -58,12 +60,13 @@ struct AlertDetailSheet: View {
                     entry: entry,
                     isHiddenScope: isHiddenScope,
                     store: store,
-                    viewModel: viewModel,
                     onDismiss: { dismiss() }
                 )
                 AlertDetailPersonSection(
                     entry: entry,
-                    viewModel: viewModel,
+                    inboxRepository: dependencies.inboxRepository,
+                    peopleStore: dependencies.peopleStore,
+                    onToast: { dependencies.showToast($0) },
                     onShowLinkedWorkspaces: { showingLinkedWorkspaces = true },
                     onShowLinkExisting: { showingLinkExisting = true },
                     onShowNewPerson: { showingNewPerson = true }
@@ -78,7 +81,7 @@ struct AlertDetailSheet: View {
                     }
                 }
             }
-            .navigationTitle(entry.app)
+            .navigationTitle(self.entry.app)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -86,38 +89,56 @@ struct AlertDetailSheet: View {
                 }
             }
             .sheet(isPresented: $showingNewPerson) {
-                NewPersonSheet(
-                    viewModel: viewModel,
+                NewPersonSheetView(
+                    store: dependencies.peopleStore,
                     linkingEntry: entry,
                     initialWorkspaceIDs: []
                 )
             }
             .sheet(isPresented: $showingLinkExisting) {
-                LinkExistingPersonSheet(entry: entry, viewModel: viewModel)
+                LinkExistingPersonSheet(
+                    entry: entry,
+                    inboxRepository: dependencies.inboxRepository,
+                    peopleStore: dependencies.peopleStore,
+                    onToast: { dependencies.showToast($0) }
+                )
             }
             .sheet(isPresented: $showingScheduleEventSheet) {
-                IOSCalendarEventComposerSheet(
-                    calendarModel: detailCalendarModel,
-                    initialDraft: CalendarEventDraft.suggested(from: entry, defaultCalendarID: ""),
+                CalendarEventQuickCreateSheet(
+                    store: dependencies.todayStore,
+                    initialDraft: CalendarEventDraft.suggested(
+                        from: entry,
+                        defaultCalendarID: dependencies.todayStore.defaultWritableCalendarID()
+                    ),
                     linkedAlert: entry
                 ) { created, alsoFollowUp in
-                    viewModel.linkCalendarEvent(created, to: entry.id, alsoScheduleFollowUp: alsoFollowUp)
+                    Task {
+                        await dependencies.todayStore.linkCalendarEvent(
+                            created,
+                            to: entry.id,
+                            alsoScheduleFollowUp: alsoFollowUp
+                        )
+                        calendarLinks = await dependencies.todayStore.calendarLinks(forObservationID: entry.id)
+                    }
                 }
             }
             .sheet(isPresented: $showingLinkEventSheet) {
-                IOSLinkCalendarEventSheet(
-                    calendarModel: detailCalendarModel,
+                CalendarAlertLinkSheet(
+                    store: dependencies.todayStore,
                     alert: entry
                 ) { selected in
-                    viewModel.linkCalendarEvent(selected, to: entry.id)
+                    Task {
+                        await dependencies.todayStore.linkCalendarEvent(selected, to: entry.id)
+                        calendarLinks = await dependencies.todayStore.calendarLinks(forObservationID: entry.id)
+                    }
                 }
             }
             .sheet(isPresented: $showingLinkedWorkspaces) {
                 if let personID = entry.personID {
-                    PersonWorkspacesSheet(
+                    PersonWorkspacesSheetView(
                         personID: personID,
                         personName: entry.personName,
-                        viewModel: viewModel
+                        store: dependencies.peopleStore
                     )
                 }
             }
@@ -127,11 +148,7 @@ struct AlertDetailSheet: View {
                 titleVisibility: .visible
             ) {
                 Button("Delete Permanently", role: .destructive) {
-                    if let store {
-                        store.deleteAlert(item)
-                    } else {
-                        viewModel.deleteAlert(item)
-                    }
+                    store.deleteAlert(item)
                     dismiss()
                 }
                 Button("Cancel", role: .cancel) {}
@@ -145,10 +162,10 @@ struct AlertDetailSheet: View {
             }
             .animation(.snappy(duration: 0.28), value: openAppFailureMessage)
             .task(id: item.id) {
-                if let store {
-                    store.markOpened(item.primary)
-                } else {
-                    viewModel.markOpened(item.primary)
+                store.markOpened(item.primary)
+                calendarLinks = await dependencies.todayStore.calendarLinks(forObservationID: item.primary.id)
+                if dependencies.peopleStore.people.isEmpty && dependencies.peopleStore.needsReload {
+                    await dependencies.peopleStore.loadDirectory()
                 }
             }
             .onDisappear {
@@ -174,10 +191,10 @@ struct AlertDetailSheet: View {
                     .textSelection(.enabled)
             }
             .padding(.vertical, 4)
-            if viewModel.canOpenAlertApp(entry.app) {
+            if dependencies.canOpenAlertApp(entry.app) {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    viewModel.openAlertApp(entry.app) { message in
+                    dependencies.openAlertApp(entry.app) { message in
                         showOpenAppFailure(message)
                     }
                 } label: {
@@ -206,11 +223,7 @@ struct AlertDetailSheet: View {
 
             Button {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                if let store {
-                    store.scheduleFollowUp(entry, dueDate: followUpDate)
-                } else {
-                    viewModel.scheduleFollowUp(entry, dueDate: followUpDate)
-                }
+                store.scheduleFollowUp(entry, dueDate: followUpDate)
                 followUpFeedbackTask?.cancel()
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.7)) {
                     followUpJustScheduled = true
@@ -245,11 +258,7 @@ struct AlertDetailSheet: View {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     withAnimation(.snappy(duration: 0.25)) {
                         followUpJustScheduled = false
-                        if let store {
-                            store.completeFollowUp(entry)
-                        } else {
-                            viewModel.completeFollowUp(entry)
-                        }
+                        store.completeFollowUp(entry)
                     }
                 } label: {
                     Label("Complete Follow-up", systemImage: "checkmark.circle")
@@ -263,19 +272,26 @@ struct AlertDetailSheet: View {
 
     private var calendarSection: some View {
         Section("Calendar") {
-            let links = viewModel.calendarLinks(forObservationID: entry.id)
-            ForEach(links) { link in
+            ForEach(calendarLinks) { link in
+                let startDate = Date(timeIntervalSince1970: link.occurrenceStartAt)
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(link.eventTitle)
                             .font(.subheadline.weight(.medium))
-                        Text("\(link.startDate, style: .date) · \(link.startDate, style: .time) · \(link.calendarTitle)")
+                        Text("\(startDate, style: .date) · \(startDate, style: .time) · \(link.calendarTitle)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button(role: .destructive) {
-                        viewModel.unlinkCalendarEvent(link.key, from: entry.id)
+                        let key = CalendarEventLinkKey(
+                            externalEventUID: link.externalEventUID,
+                            occurrenceStartAt: link.occurrenceStartAt
+                        )
+                        Task {
+                            await dependencies.todayStore.unlinkCalendarEvent(key, from: self.entry.id)
+                            calendarLinks = await dependencies.todayStore.calendarLinks(forObservationID: self.entry.id)
+                        }
                     } label: {
                         Image(systemName: "xmark.circle")
                     }

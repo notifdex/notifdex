@@ -189,6 +189,24 @@ public final class PeopleStore {
         isActive = false
     }
 
+    public func setActive(_ active: Bool) {
+        if active {
+            isActive = true
+            if needsReload {
+                scheduleDirectoryReload()
+            }
+            if displayMode == .map && (relationshipSnapshot == nil || needsRelationshipReload) {
+                scheduleRelationshipReload()
+            }
+        } else {
+            deactivate()
+        }
+    }
+
+    public func reload() async {
+        await loadDirectory()
+    }
+
     /// Loads directory metadata asynchronously without computing the Relationship Map graph.
     public func loadDirectory() async {
         directoryGeneration &+= 1
@@ -329,6 +347,24 @@ public final class PeopleStore {
 
     public func relationshipNode(for personID: String) -> RelationshipNode? {
         relationshipSnapshot?.nodes.first(where: { $0.personID == personID })
+    }
+
+    static func filterPeople(
+        _ people: [PersonRecord],
+        workspaceID: String? = nil,
+        workspaceIDsByPerson: [String: Set<String>] = [:],
+        query: String
+    ) -> [PersonRecord] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return people.filter { person in
+            if let workspaceID {
+                guard workspaceIDsByPerson[person.id]?.contains(workspaceID) == true else {
+                    return false
+                }
+            }
+            guard !trimmed.isEmpty else { return true }
+            return person.name.localizedCaseInsensitiveContains(trimmed)
+        }
     }
 
     static func filterMapNodes(

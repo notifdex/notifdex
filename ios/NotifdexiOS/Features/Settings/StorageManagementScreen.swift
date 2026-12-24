@@ -2,10 +2,10 @@ import NotifdexCore
 import SwiftUI
 
 struct StorageManagementScreen: View {
-    @ObservedObject var viewModel: AppViewModel
+    let store: SettingsSyncStore
     let clearAllButtonTitle: String
-    @Binding var pendingConfirmation: StorageCleanupPreview?
 
+    @State private var pendingConfirmation: StorageCleanupPreview?
     @State private var pendingAppCleanup: AppStorageCleanupPreview?
     @State private var confirmClearSamples = false
     @State private var confirmClearExecutionLog = false
@@ -14,39 +14,37 @@ struct StorageManagementScreen: View {
     @State private var showProtectionOptions: Bool
 
     init(
-        viewModel: AppViewModel,
+        store: SettingsSyncStore,
         initiallyExpandedProtectionOptions: Bool = false,
-        clearAllButtonTitle: String = "Clear All Notification History…",
-        pendingConfirmation: Binding<StorageCleanupPreview?>
+        clearAllButtonTitle: String = "Clear All Notification History…"
     ) {
-        self.viewModel = viewModel
+        self.store = store
         self.clearAllButtonTitle = clearAllButtonTitle
-        _pendingConfirmation = pendingConfirmation
         _showProtectionOptions = State(initialValue: initiallyExpandedProtectionOptions)
     }
 
     private var sampleAlertsCount: Int {
-        viewModel.selectiveCounts?.sampleAlertsCount ?? 0
+        store.selectiveCounts?.sampleAlertsCount ?? 0
     }
 
     private var appSummaries: [AppHistorySummary] {
-        viewModel.selectiveCounts?.appSummaries ?? []
+        store.selectiveCounts?.appSummaries ?? []
     }
 
     var body: some View {
         List {
             StorageOverviewSection(
-                report: viewModel.storageReport,
-                storageBusy: viewModel.storageBusy,
-                onRefresh: { viewModel.refreshStorageUsage() }
+                report: store.storageReport,
+                storageBusy: store.storageBusy,
+                onRefresh: { Task { await store.refreshStorageUsage() } }
             )
 
-            if let report = viewModel.storageReport {
+            if let report = store.storageReport {
                 StorageBreakdownSection(
                     report: report,
-                    storageBusy: viewModel.storageBusy,
+                    storageBusy: store.storageBusy,
                     showBreakdown: $showBreakdown,
-                    onCompact: { viewModel.compactStorageDatabase() }
+                    onCompact: { Task { await store.compactStorageDatabase() } }
                 )
             }
 
@@ -56,7 +54,7 @@ struct StorageManagementScreen: View {
             clearAllSection
             selectiveUserDataSection
 
-            if let message = viewModel.storageResultMessage {
+            if let message = store.storageResultMessage {
                 Section("Last Maintenance") {
                     Text(message)
                         .font(.footnote)
@@ -64,8 +62,39 @@ struct StorageManagementScreen: View {
                 }
             }
         }
-        .onAppear {
-            viewModel.refreshStorageUsage()
+        .navigationTitle("Storage & Cleanup")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            store.setStorageActive(true)
+        }
+        .onDisappear {
+            store.setStorageActive(false)
+        }
+        .confirmationDialog(
+            pendingConfirmation.map { $0.period.isClearAll ? "Clear all notification history?" : "Clean up \($0.period.title.lowercased())?" } ?? "Confirm cleanup?",
+            isPresented: Binding(
+                get: { pendingConfirmation != nil },
+                set: { if !$0 { pendingConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let preview = pendingConfirmation {
+                Button(
+                    preview.period.isClearAll
+                        ? "Clear All \(preview.removableObservationCount) Alerts"
+                        : "Remove \(preview.removableObservationCount) Alerts",
+                    role: .destructive
+                ) {
+                    let target = preview
+                    pendingConfirmation = nil
+                    Task { await store.executeStorageCleanup(target.period) }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingConfirmation = nil }
+        } message: {
+            if let preview = pendingConfirmation {
+                Text(StorageCleanupFormatter.previewSummary(preview))
+            }
         }
         .confirmationDialog(
             pendingAppCleanup.map { "Clear alerts from \($0.appLabel)?" } ?? "Clear app alerts?",
@@ -85,11 +114,13 @@ struct StorageManagementScreen: View {
                     ) {
                         let target = preview
                         pendingAppCleanup = nil
-                        viewModel.executeAppHistoryCleanup(
-                            appLabel: target.appLabel,
-                            appLabels: target.matchingLabels,
-                            includeProtected: false
-                        )
+                        Task {
+                            await store.executeAppHistoryCleanup(
+                                appLabel: target.appLabel,
+                                appLabels: target.matchingLabels,
+                                includeProtected: false
+                            )
+                        }
                     }
                 }
                 if preview.protectedObservationCount > 0 {
@@ -99,11 +130,13 @@ struct StorageManagementScreen: View {
                     ) {
                         let target = preview
                         pendingAppCleanup = nil
-                        viewModel.executeAppHistoryCleanup(
-                            appLabel: target.appLabel,
-                            appLabels: target.matchingLabels,
-                            includeProtected: true
-                        )
+                        Task {
+                            await store.executeAppHistoryCleanup(
+                                appLabel: target.appLabel,
+                                appLabels: target.matchingLabels,
+                                includeProtected: true
+                            )
+                        }
                     }
                 }
             }
@@ -119,7 +152,7 @@ struct StorageManagementScreen: View {
             titleVisibility: .visible
         ) {
             Button("Clear \(sampleAlertsCount) Sample Alert\(sampleAlertsCount == 1 ? "" : "s")", role: .destructive) {
-                viewModel.executeSampleAlertsCleanup()
+                Task { await store.executeSampleAlertsCleanup() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -130,8 +163,8 @@ struct StorageManagementScreen: View {
             isPresented: $confirmClearExecutionLog,
             titleVisibility: .visible
         ) {
-            Button("Clear \(viewModel.executionLogs.count) Log Entr\(viewModel.executionLogs.count == 1 ? "y" : "ies")", role: .destructive) {
-                viewModel.clearExecutionLogs()
+            Button("Clear \(store.executionLogs.count) Log Entr\(store.executionLogs.count == 1 ? "y" : "ies")", role: .destructive) {
+                Task { await store.clearExecutionLogs() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -146,10 +179,10 @@ struct StorageManagementScreen: View {
             titleVisibility: .visible
         ) {
             if let category = pendingUserDataCategory {
-                let count = viewModel.selectiveCounts?.count(for: category) ?? 0
+                let count = store.selectiveCounts?.count(for: category) ?? 0
                 Button("Clear \(count) \(category.title)", role: .destructive) {
                     pendingUserDataCategory = nil
-                    viewModel.executeSelectiveUserDataCleanup(category)
+                    Task { await store.executeSelectiveUserDataCleanup(category) }
                 }
             }
             Button("Cancel", role: .cancel) { pendingUserDataCategory = nil }
@@ -158,8 +191,8 @@ struct StorageManagementScreen: View {
                 Text(
                     StorageCleanupFormatter.userDataConfirmationMessage(
                         for: category,
-                        selectiveCounts: viewModel.selectiveCounts,
-                        isSyncPaired: viewModel.isSyncPaired
+                        selectiveCounts: store.selectiveCounts,
+                        isSyncPaired: store.isSyncPaired
                     )
                 )
             }
@@ -177,18 +210,18 @@ struct StorageManagementScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .disabled(viewModel.storageBusy || sampleAlertsCount == 0)
+            .disabled(store.storageBusy || sampleAlertsCount == 0)
 
             Button(role: .destructive) { confirmClearExecutionLog = true } label: {
                 HStack {
                     Label("Clear Shortcuts Execution Log", systemImage: "list.bullet.rectangle")
                     Spacer()
-                    Text(viewModel.executionLogs.count.formatted())
+                    Text(store.executionLogs.count.formatted())
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
-            .disabled(viewModel.storageBusy || viewModel.executionLogs.isEmpty)
+            .disabled(store.storageBusy || store.executionLogs.isEmpty)
         } header: {
             Text("Quick Cleanup")
         } footer: {
@@ -203,7 +236,7 @@ struct StorageManagementScreen: View {
                 ForEach(appSummaries) { summary in
                     Button {
                         let labels = matchingLabels(for: summary.appLabel)
-                        viewModel.prepareAppCleanupPreview(appLabel: summary.appLabel, appLabels: labels) { preview in
+                        store.prepareAppCleanupPreview(appLabel: summary.appLabel, appLabels: labels) { preview in
                             pendingAppCleanup = preview
                         }
                     } label: {
@@ -232,7 +265,7 @@ struct StorageManagementScreen: View {
                                 .foregroundStyle(NotifdexTheme.vermilion)
                         }
                     }
-                    .disabled(viewModel.storageBusy)
+                    .disabled(store.storageBusy)
                 }
             } header: {
                 Text("Clean Up by App")
@@ -245,17 +278,17 @@ struct StorageManagementScreen: View {
     private var olderHistorySection: some View {
         Section {
             Picker("Remove Notifications", selection: Binding(
-                get: { viewModel.selectedCleanupPeriod },
+                get: { store.selectedCleanupPeriod },
                 set: { period in
-                    viewModel.selectedCleanupPeriod = period
-                    viewModel.refreshStoragePreview(for: period)
+                    store.selectedCleanupPeriod = period
+                    Task { await store.refreshStoragePreview(for: period) }
                 }
             )) {
                 ForEach(StorageCleanupPeriod.ageRetentionOptions) { period in
                     Text(period.title).tag(period)
                 }
             }
-            .disabled(viewModel.storageBusy)
+            .disabled(store.storageBusy)
 
             DisclosureGroup(isExpanded: $showProtectionOptions) {
                 Toggle("Keep Flagged", isOn: protectionBinding(\.keepFlagged))
@@ -269,23 +302,23 @@ struct StorageManagementScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Button(viewModel.cleanupProtectionOptions.isAllEnabled ? "Turn Off All Protections" : "Keep All 4 Categories") {
-                    viewModel.cleanupProtectionOptions = viewModel.cleanupProtectionOptions.isAllEnabled ? .none : .all
-                    viewModel.refreshStoragePreview(for: viewModel.selectedCleanupPeriod)
+                Button(store.cleanupProtectionOptions.isAllEnabled ? "Turn Off All Protections" : "Keep All 4 Categories") {
+                    store.cleanupProtectionOptions = store.cleanupProtectionOptions.isAllEnabled ? .none : .all
+                    Task { await store.refreshStoragePreview(for: store.selectedCleanupPeriod) }
                 }
                 .font(.subheadline)
-                .disabled(viewModel.storageBusy)
+                .disabled(store.storageBusy)
             } label: {
                 HStack {
                     Text("Keep Protected Alerts")
                     Spacer()
-                    Text(viewModel.cleanupProtectionOptions.summaryLabel)
+                    Text(store.cleanupProtectionOptions.summaryLabel)
                         .foregroundStyle(.secondary)
                 }
             }
-            .disabled(viewModel.storageBusy)
+            .disabled(store.storageBusy)
 
-            if let preview = viewModel.storagePreview {
+            if let preview = store.storagePreview {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(StorageCleanupFormatter.previewSummary(preview))
                         .font(.footnote)
@@ -299,7 +332,7 @@ struct StorageManagementScreen: View {
                 Button(role: .destructive) { pendingConfirmation = preview } label: {
                     Label("Clean Up \(preview.period.title)…", systemImage: "trash")
                 }
-                .disabled(viewModel.storageBusy || preview.removableObservationCount == 0)
+                .disabled(store.storageBusy || preview.removableObservationCount == 0)
             }
         } header: {
             Text("Clean Up Older History")
@@ -311,13 +344,13 @@ struct StorageManagementScreen: View {
     private var clearAllSection: some View {
         Section {
             Button(role: .destructive) {
-                viewModel.prepareClearAllPreview { preview in
+                store.prepareClearAllPreview { preview in
                     pendingConfirmation = preview
                 }
             } label: {
                 Label(clearAllButtonTitle, systemImage: "exclamationmark.triangle")
             }
-            .disabled(viewModel.storageBusy || (viewModel.storageReport?.observationCount ?? 0) == 0)
+            .disabled(store.storageBusy || (store.storageReport?.observationCount ?? 0) == 0)
         } header: {
             Text("Clear All History")
         } footer: {
@@ -328,7 +361,7 @@ struct StorageManagementScreen: View {
     private var selectiveUserDataSection: some View {
         Section {
             ForEach(UserDataCleanupCategory.allCases) { category in
-                let count = viewModel.selectiveCounts?.count(for: category) ?? 0
+                let count = store.selectiveCounts?.count(for: category) ?? 0
                 Button(role: .destructive) { pendingUserDataCategory = category } label: {
                     HStack {
                         Label("Clear \(category.title)…", systemImage: category.systemImage)
@@ -338,19 +371,19 @@ struct StorageManagementScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .disabled(viewModel.storageBusy || count == 0)
+                .disabled(store.storageBusy || count == 0)
             }
         } header: {
             Text("Selective User Data Cleanup")
         } footer: {
-            Text(viewModel.isSyncPaired
+            Text(store.isSyncPaired
                  ? "User-created data is never removed by notification history cleanup. Because iCloud Sync is paired, clearing a category here will also sync that deletion to your paired Mac."
                  : "User-created data is never removed by notification history cleanup. Each category requires explicit confirmation and currently affects this iPhone only (iCloud Sync is off).")
         }
     }
 
     private func matchingLabels(for appLabel: String) -> [String] {
-        if let config = viewModel.settings.appConfig(for: appLabel) {
+        if let config = store.settings.appConfig(for: appLabel) {
             return Array(Set([config.name] + config.labels + [appLabel]))
         }
         return [appLabel]
@@ -358,10 +391,10 @@ struct StorageManagementScreen: View {
 
     private func protectionBinding(_ keyPath: WritableKeyPath<StorageProtectionOptions, Bool>) -> Binding<Bool> {
         Binding(
-            get: { viewModel.cleanupProtectionOptions[keyPath: keyPath] },
+            get: { store.cleanupProtectionOptions[keyPath: keyPath] },
             set: { newValue in
-                viewModel.cleanupProtectionOptions[keyPath: keyPath] = newValue
-                viewModel.refreshStoragePreview(for: viewModel.selectedCleanupPeriod)
+                store.cleanupProtectionOptions[keyPath: keyPath] = newValue
+                Task { await store.refreshStoragePreview(for: store.selectedCleanupPeriod) }
             }
         )
     }

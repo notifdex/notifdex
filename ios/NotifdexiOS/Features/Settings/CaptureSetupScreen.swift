@@ -2,8 +2,11 @@ import NotifdexCore
 import SwiftUI
 
 struct CaptureSetupScreen: View {
-    @ObservedObject var viewModel: AppViewModel
+    let store: SettingsSyncStore
     var embedded: Bool = false
+    let onInstallShortcut: (Bool) -> Void
+    let onWatchWalkthrough: (Bool) -> Void
+    let onOpenShortcuts: () -> Void
 
     @State private var showingGuideSheet = false
     @State private var showingAddAppAlert = false
@@ -31,7 +34,7 @@ struct CaptureSetupScreen: View {
             skippedSuggestionsSection
             configuredAppsSection
 
-            if let error = viewModel.errorMessage {
+            if let error = store.errorMessage {
                 Section {
                     Text(error)
                         .font(.footnote)
@@ -41,14 +44,17 @@ struct CaptureSetupScreen: View {
         }
         .sheet(isPresented: $showingGuideSheet) {
             ShortcutsGuideSheet(
-                onInstallShortcut: { viewModel.openShortcutInstallLink(afterSheetDismissal: true) },
-                onWatchWalkthrough: { viewModel.openSetupWalkthrough(afterSheetDismissal: true) },
-                onOpenShortcuts: { viewModel.openShortcutsAutomations() }
+                onInstallShortcut: { onInstallShortcut(true) },
+                onWatchWalkthrough: { onWatchWalkthrough(true) },
+                onOpenShortcuts: onOpenShortcuts
             )
         }
         .alert("Add Custom App", isPresented: $showingAddAppAlert) {
             TextField("Exact App Name (e.g. Telegram)", text: $customAppName)
-            Button("Add") { viewModel.addCustomApp(name: customAppName) }
+            Button("Add") {
+                let name = customAppName
+                Task { await store.addCustomApp(name: name) }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Match the App label exposed by your iOS 27 / iPadOS 27 Shortcuts Notification automation.")
@@ -64,7 +70,7 @@ struct CaptureSetupScreen: View {
             if let app = appPendingRemoval {
                 Button("Remove \(app.name)", role: .destructive) {
                     appPendingRemoval = nil
-                    viewModel.removeCustomApp(app)
+                    Task { await store.removeCustomApp(app) }
                 }
             }
             Button("Cancel", role: .cancel) { appPendingRemoval = nil }
@@ -91,11 +97,13 @@ struct CaptureSetupScreen: View {
                     ) {
                         let target = preview
                         pendingAppHistoryClear = nil
-                        viewModel.executeAppHistoryCleanup(
-                            appLabel: target.appLabel,
-                            appLabels: target.matchingLabels,
-                            includeProtected: false
-                        )
+                        Task {
+                            await store.executeAppHistoryCleanup(
+                                appLabel: target.appLabel,
+                                appLabels: target.matchingLabels,
+                                includeProtected: false
+                            )
+                        }
                     }
                 }
                 if preview.protectedObservationCount > 0 {
@@ -105,11 +113,13 @@ struct CaptureSetupScreen: View {
                     ) {
                         let target = preview
                         pendingAppHistoryClear = nil
-                        viewModel.executeAppHistoryCleanup(
-                            appLabel: target.appLabel,
-                            appLabels: target.matchingLabels,
-                            includeProtected: true
-                        )
+                        Task {
+                            await store.executeAppHistoryCleanup(
+                                appLabel: target.appLabel,
+                                appLabels: target.matchingLabels,
+                                includeProtected: true
+                            )
+                        }
                     }
                 }
             }
@@ -125,7 +135,7 @@ struct CaptureSetupScreen: View {
             titleVisibility: .visible
         ) {
             Button("Reset to Defaults", role: .destructive) {
-                viewModel.resetCaptureAppsToDefaults()
+                Task { await store.resetCaptureAppsToDefaults() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -144,8 +154,8 @@ struct CaptureSetupScreen: View {
                         .font(.headline)
                     Spacer()
                     Toggle("", isOn: Binding(
-                        get: { !viewModel.settings.paused },
-                        set: { viewModel.setPaused(!$0) }
+                        get: { !store.settings.paused },
+                        set: { enabled in Task { await store.setPaused(!enabled) } }
                     ))
                     .labelsHidden()
                 }
@@ -155,9 +165,9 @@ struct CaptureSetupScreen: View {
                     .foregroundStyle(.secondary)
 
                 CaptureShortcutActionButtons(
-                    onInstallShortcut: { viewModel.openShortcutInstallLink() },
-                    onWatchWalkthrough: { viewModel.openSetupWalkthrough() },
-                    onOpenShortcuts: { viewModel.openShortcutsAutomations() },
+                    onInstallShortcut: { onInstallShortcut(false) },
+                    onWatchWalkthrough: { onWatchWalkthrough(false) },
+                    onOpenShortcuts: onOpenShortcuts,
                     onShowGuide: { showingGuideSheet = true }
                 )
 
@@ -177,13 +187,13 @@ struct CaptureSetupScreen: View {
 
     @ViewBuilder
     private var skippedSuggestionsSection: some View {
-        if !viewModel.skippedAppSuggestions.isEmpty {
+        if !store.skippedAppSuggestions.isEmpty {
             Section {
-                ForEach(viewModel.skippedAppSuggestions) { suggestion in
+                ForEach(store.skippedAppSuggestions) { suggestion in
                     SkippedAppSuggestionRow(
                         suggestion: suggestion,
-                        onEnable: { viewModel.enableSkippedApp(suggestion) },
-                        onDismiss: { viewModel.dismissSkippedApp(suggestion) }
+                        onEnable: { Task { await store.enableSkippedApp(suggestion) } },
+                        onDismiss: { Task { await store.dismissSkippedApp(suggestion) } }
                     )
                 }
             } header: {
@@ -196,12 +206,12 @@ struct CaptureSetupScreen: View {
 
     private var configuredAppsSection: some View {
         Section {
-            ForEach(viewModel.settings.apps) { app in
-                let capturedCount = viewModel.capturedCount(for: app)
+            ForEach(store.settings.apps) { app in
+                let capturedCount = store.capturedCount(for: app)
                 CaptureAppRow(
                     app: app,
-                    status: viewModel.automationStatus(for: app),
-                    onToggle: { viewModel.toggleApp(id: app.id) }
+                    status: store.automationStatus(for: app),
+                    onToggle: { Task { await store.toggleApp(id: app.id) } }
                 )
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     if !app.isBuiltIn {
@@ -212,7 +222,7 @@ struct CaptureSetupScreen: View {
                     if capturedCount > 0 {
                         Button {
                             let labels = Array(Set([app.name] + app.labels))
-                            viewModel.prepareAppCleanupPreview(appLabel: app.name, appLabels: labels) { preview in
+                            store.prepareAppCleanupPreview(appLabel: app.name, appLabels: labels) { preview in
                                 pendingAppHistoryClear = preview
                             }
                         } label: {
@@ -225,7 +235,7 @@ struct CaptureSetupScreen: View {
                     if capturedCount > 0 {
                         Button(role: .destructive) {
                             let labels = Array(Set([app.name] + app.labels))
-                            viewModel.prepareAppCleanupPreview(appLabel: app.name, appLabels: labels) { preview in
+                            store.prepareAppCleanupPreview(appLabel: app.name, appLabels: labels) { preview in
                                 pendingAppHistoryClear = preview
                             }
                         } label: {

@@ -6,7 +6,7 @@ struct InboxScreen: View {
     private static let topAnchorID = "inbox-top-anchor"
 
     @Bindable var store: InboxStore
-    @ObservedObject var viewModel: AppViewModel
+    let dependencies: AppDependencies
     var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
 
@@ -58,7 +58,7 @@ struct InboxScreen: View {
                             InboxEmptyStateView(
                                 store: store,
                                 onOpenCapture: onOpenCapture,
-                                onLoadSamples: { viewModel.loadSampleAlerts() },
+                                onLoadSamples: { dependencies.loadSampleAlerts() },
                                 onOpenHideRules: { showingHideRules = true }
                             )
                             .frame(maxWidth: .infinity)
@@ -172,7 +172,7 @@ struct InboxScreen: View {
                         )
                     }
                 } else {
-                    if viewModel.settings.paused {
+                    if dependencies.settingsStore.settings.paused {
                         ToolbarItem(placement: .topBarLeading) {
                             Label("Paused", systemImage: "pause.circle.fill")
                                 .font(.caption.weight(.semibold))
@@ -193,7 +193,7 @@ struct InboxScreen: View {
                 }
             }
             .sheet(item: $inspectedItem) { item in
-                AlertDetailSheet(item: item, viewModel: viewModel, store: store)
+                AlertDetailSheet(item: item, dependencies: dependencies)
             }
             .sheet(isPresented: $showingHideRules) {
                 HideRulesSheet(store: store)
@@ -318,9 +318,9 @@ struct InboxScreen: View {
                     item: item,
                     store: store,
                     isSelected: isSelected,
-                    canOpenApp: viewModel.canOpenAlertApp(item.primary.app),
+                    canOpenApp: dependencies.canOpenAlertApp(item.primary.app),
                     onToggleSelection: { toggleRowSelection(item.id) },
-                    onOpenApp: { viewModel.openAlertApp(item.primary.app) },
+                    onOpenApp: { dependencies.openAlertApp(item.primary.app) },
                     onRequestDelete: { itemsPendingDelete = [item] }
                 )
             }

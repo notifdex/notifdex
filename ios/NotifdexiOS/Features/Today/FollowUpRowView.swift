@@ -1,5 +1,24 @@
 import NotifdexCore
 import SwiftUI
+
+struct TodayLinkedPersonBadge: View {
+    let entry: InboxEntry
+
+    var body: some View {
+        if let linkedPerson = entry.linkedPersonDisplayName {
+            HStack(spacing: 4) {
+                Image(systemName: "person.fill")
+                    .font(.caption2)
+                Text(linkedPerson)
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(NotifdexTheme.prussian)
+            .accessibilityLabel("Linked to \(linkedPerson)")
+        }
+    }
+}
 import UIKit
 
 struct FollowUpRowView: View {

@@ -97,7 +97,7 @@ class StorageCleanupContractTests(unittest.TestCase):
 
     def test_macos_and_ios_expose_storage_management_with_confirmation(self):
         mac_view = ROOT / "Sources" / "NotifdexApp" / "StorageManagementView.swift"
-        ios_view = ROOT / "ios" / "NotifdexiOS" / "UI" / "StorageManagementView.swift"
+        ios_view = ROOT / "ios" / "NotifdexiOS" / "Features" / "Settings" / "StorageManagementScreen.swift"
         core_file = ROOT / "Sources" / "NotifdexCore" / "StorageManagement.swift"
         self.assertTrue(core_file.is_file())
         self.assertTrue(mac_view.is_file())

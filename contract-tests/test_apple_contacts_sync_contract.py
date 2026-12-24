@@ -25,7 +25,8 @@ class AppleContactsSyncContractTests(unittest.TestCase):
         self.assertIn("NSContactsUsageDescription", plist)
         pbx = (ROOT / "ios" / "NotifdexiOS.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
         self.assertIn("AppleContactsService.swift", pbx)
-        self.assertIn("AppleContactsSyncSheet.swift", pbx)
+        self.assertIn("path = Features;", pbx)
+        self.assertTrue((ROOT / "ios" / "NotifdexiOS" / "Features" / "People" / "AppleContactsSyncViews.swift").is_file())
 
     def test_mcp_excludes_unlinked_synced_contacts_by_default(self):
         read_service = (ROOT / "Sources" / "NotifdexCore" / "AgentReadService.swift").read_text(encoding="utf-8")
@@ -37,8 +38,11 @@ class AppleContactsSyncContractTests(unittest.TestCase):
     def test_macos_and_ios_ui_expose_sync_provenance_and_merge(self):
         mac_people = (ROOT / "Sources" / "NotifdexApp" / "PeopleSectionView.swift").read_text(encoding="utf-8")
         mac_sheet = (ROOT / "Sources" / "NotifdexApp" / "AppleContactsSyncSheet.swift").read_text(encoding="utf-8")
-        ios_people = (ROOT / "ios" / "NotifdexiOS" / "UI" / "PeopleView.swift").read_text(encoding="utf-8")
-        ios_sheet = (ROOT / "ios" / "NotifdexiOS" / "UI" / "AppleContactsSyncSheet.swift").read_text(encoding="utf-8")
+        ios_people = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in sorted((ROOT / "ios" / "NotifdexiOS" / "Features" / "People").glob("*.swift"))
+        )
+        ios_sheet = (ROOT / "ios" / "NotifdexiOS" / "Features" / "People" / "AppleContactsSyncViews.swift").read_text(encoding="utf-8")
 
         self.assertIn("Sync Apple Contacts", mac_people)
         self.assertIn("Synced from Apple Contacts", mac_people)
@@ -50,7 +54,7 @@ class AppleContactsSyncContractTests(unittest.TestCase):
         self.assertIn("Synced from Apple Contacts", ios_people)
         self.assertIn("Merge with another person…", ios_people)
         self.assertIn("Unlink from Apple Contacts", ios_people)
-        self.assertIn("struct IOSAppleContactsSyncSheet", ios_sheet)
+        self.assertIn("struct AppleContactsSyncSheetView", ios_sheet)
 
 
 if __name__ == "__main__":

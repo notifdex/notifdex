@@ -4,7 +4,7 @@ import UIKit
 
 struct CalendarAgendaScreen: View {
     @Bindable var store: TodayCalendarStore
-    let legacyViewModel: AppViewModel?
+    let dependencies: AppDependencies
 
     @State private var selectedEvent: CalendarEventRecord?
     @State private var selectedEventLinkedAlerts: [InboxEntry] = []
@@ -71,8 +71,7 @@ struct CalendarAgendaScreen: View {
                 onOpenAlert: { entry in
                     selectedEvent = nil
                     if let item = store.followUps.first(where: { $0.primary.id == entry.id })
-                        ?? legacyViewModel?.hybridItems.first(where: { $0.primary.id == entry.id })
-                        ?? legacyViewModel?.followUps.first(where: { $0.primary.id == entry.id }) {
+                        ?? dependencies.inboxStore.items.first(where: { $0.primary.id == entry.id }) {
                         inspectedFollowUp = item
                     }
                 },
@@ -88,9 +87,7 @@ struct CalendarAgendaScreen: View {
             }
         }
         .sheet(item: $inspectedFollowUp) { item in
-            if let legacyViewModel {
-                HybridNotificationDetailSheet(item: item, viewModel: legacyViewModel)
-            }
+            AlertDetailSheet(item: item, dependencies: dependencies)
         }
         .sheet(isPresented: $showingFilterSheet) {
             calendarFilterSheet

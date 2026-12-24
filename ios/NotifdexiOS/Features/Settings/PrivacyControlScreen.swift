@@ -4,26 +4,27 @@ import SwiftUI
 // MARK: - Layer 1: Calm Privacy Main View (Apple Settings InsetGrouped + Drill-Downs)
 
 struct PrivacyControlScreen: View {
-    @ObservedObject var viewModel: AppViewModel
+    let store: SettingsSyncStore
     var embedded: Bool = false
     var onOpenCapture: (() -> Void)? = nil
     var onOpenSync: (() -> Void)? = nil
+    var onSyncNow: () -> Void = {}
 
     @State private var showingTurnOffSyncDialog = false
 
     private var status: PrivacyRuntimeStatus {
-        viewModel.privacyRuntimeStatus
+        store.privacyRuntimeStatus
     }
 
     private var driftReport: PrivacyDriftReport {
-        viewModel.privacyDriftReport
+        store.privacyDriftReport
     }
 
     private var postureHeadline: String {
-        if !viewModel.isSyncPaired {
-            return "Everything stays on this \(viewModel.deviceFamilyName)"
+        if !store.isSyncPaired {
+            return "Everything stays on this \(store.deviceFamilyName)"
         }
-        return viewModel.autoSyncEnabled
+        return store.autoSyncEnabled
             ? "Synced across your Apple devices"
             : "iCloud Sync paused (manual)"
     }
@@ -45,7 +46,7 @@ struct PrivacyControlScreen: View {
     }
 
     private var cloudWatchRowValue: String {
-        guard viewModel.isSyncPaired else { return "Off" }
+        guard store.isSyncPaired else { return "Off" }
         let count = status.pairedDeviceCount
         return count == 1 ? "1 paired" : "\(count) paired"
     }
@@ -63,24 +64,25 @@ struct PrivacyControlScreen: View {
             }
         }
         .onAppear {
-            viewModel.refreshPrivacyRuntimeStatus()
+            store.refreshPrivacyRuntimeStatus()
         }
         .confirmationDialog(
             "Turn off Private iCloud Sync?",
             isPresented: $showingTurnOffSyncDialog,
             titleVisibility: .visible
         ) {
-            if viewModel.autoSyncEnabled {
+            if store.autoSyncEnabled {
                 Button("Pause Automatic Sync") {
-                    viewModel.requestSetAutoSyncEnabled(false)
+                    store.requestSetAutoSyncEnabled(false)
                 }
             }
-            Button("Turn Off & Revoke This \(viewModel.deviceFamilyName)", role: .destructive) {
-                viewModel.revokeSyncDevice(viewModel.settings.deviceID)
+            Button("Turn Off & Revoke This \(store.deviceFamilyName)", role: .destructive) {
+                let deviceID = store.settings.deviceID
+                Task { await store.revokeSyncDevice(deviceID) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Pausing keeps this device paired for manual sync. Revoking stops sync on this \(viewModel.deviceFamilyName) while keeping your local archive intact.")
+            Text("Pausing keeps this device paired for manual sync. Revoking stops sync on this \(store.deviceFamilyName) while keeping your local archive intact.")
         }
     }
 
@@ -134,10 +136,13 @@ struct PrivacyControlScreen: View {
                                 HStack(spacing: 8) {
                                     if item.action != .none, let primaryLabel = actionLabel(for: item.action) {
                                         Button(primaryLabel) {
-                                            viewModel.performPrivacyReconciliation(
-                                                item.action,
-                                                onOpenCapture: onOpenCapture
-                                            )
+                                            Task {
+                                                await store.performPrivacyReconciliation(
+                                                    item.action,
+                                                    onOpenCapture: onOpenCapture,
+                                                    onSyncNow: onSyncNow
+                                                )
+                                            }
                                         }
                                         .buttonStyle(.borderedProminent)
                                         .controlSize(.small)
@@ -148,10 +153,13 @@ struct PrivacyControlScreen: View {
                                        secondary != .none,
                                        let secondaryLabel = actionLabel(for: secondary) {
                                         Button(secondaryLabel) {
-                                            viewModel.performPrivacyReconciliation(
-                                                secondary,
-                                                onOpenCapture: onOpenCapture
-                                            )
+                                            Task {
+                                                await store.performPrivacyReconciliation(
+                                                    secondary,
+                                                    onOpenCapture: onOpenCapture,
+                                                    onSyncNow: onSyncNow
+                                                )
+                                            }
                                         }
                                         .buttonStyle(.bordered)
                                         .controlSize(.small)
@@ -167,10 +175,10 @@ struct PrivacyControlScreen: View {
             // 3. Primary Boundary Switch
             Section {
                 Toggle(isOn: Binding(
-                    get: { viewModel.isSyncPaired },
+                    get: { store.isSyncPaired },
                     set: { enabled in
                         if enabled {
-                            viewModel.requestEnableCloudKitSync()
+                            store.requestEnableCloudKitSync()
                         } else {
                             showingTurnOffSyncDialog = true
                         }
@@ -179,34 +187,32 @@ struct PrivacyControlScreen: View {
                     Label("Private iCloud Sync", systemImage: "icloud")
                 }
 
-                if viewModel.isSyncPaired {
+                if store.isSyncPaired {
                     Toggle("Automatic Sync", isOn: Binding(
-                        get: { viewModel.autoSyncEnabled },
-                        set: { viewModel.requestSetAutoSyncEnabled($0) }
+                        get: { store.autoSyncEnabled },
+                        set: { store.requestSetAutoSyncEnabled($0) }
                     ))
 
-                    Button {
-                        viewModel.syncNowWithCloudKit()
-                    } label: {
+                    Button(action: onSyncNow) {
                         HStack {
                             Label("Sync Now", systemImage: "arrow.triangle.2.circlepath.icloud")
-                            if viewModel.isSyncing {
+                            if store.isSyncing {
                                 Spacer()
                                 ProgressView()
                             }
                         }
                     }
-                    .disabled(viewModel.isSyncing)
+                    .disabled(store.isSyncing)
                 }
             } footer: {
-                Text(viewModel.appleWatchSyncSummary)
+                Text(store.appleWatchSyncSummary)
             }
 
             // 4. Layer 2 Native Drill-Down Rows
             Section("Data Boundaries") {
                 NavigationLink {
                     IOSPrivacyCaptureStorageView(
-                        viewModel: viewModel,
+                        store: store,
                         onOpenCapture: onOpenCapture
                     )
                 } label: {
@@ -214,13 +220,13 @@ struct PrivacyControlScreen: View {
                         title: "On-Device Capture & Storage",
                         symbol: "internaldrive",
                         tint: NotifdexTheme.celadon,
-                        value: viewModel.databaseFileSizeDescription
+                        value: store.databaseFileSizeDescription
                     )
                 }
 
                 NavigationLink {
                     IOSPrivacyCloudWatchView(
-                        viewModel: viewModel,
+                        store: store,
                         onOpenSync: onOpenSync
                     )
                 } label: {
@@ -247,7 +253,7 @@ struct PrivacyControlScreen: View {
             // 5. Layer 3 Power-User Drill-Down + Quiet Disclaimer Footer
             Section {
                 NavigationLink {
-                    IOSPrivacyTechnicalView(viewModel: viewModel)
+                    IOSPrivacyTechnicalView(store: store)
                 } label: {
                     Label("Technical Details & Policy Export", systemImage: "curlybraces")
                 }

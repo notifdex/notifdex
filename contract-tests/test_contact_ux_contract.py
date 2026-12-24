@@ -171,6 +171,6 @@ class ContactUXContractTests(unittest.TestCase):
             if p.is_file()
         )
         self.assertIn("peopleDirectorySections", ios_people)
-        self.assertIn("peopleEmptyOnboardingSection", ios_people)
+        self.assertIn("PeopleDirectoryOnboardingSection", ios_people)
         self.assertIn("profileHeroSection", ios_people)
         self.assertIn("quickAddFrequentSender(", ios_people)

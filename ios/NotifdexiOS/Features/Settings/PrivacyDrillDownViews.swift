@@ -4,27 +4,27 @@ import SwiftUI
 // MARK: - Layer 2 Drill-Down: On-Device Capture & Storage
 
 struct IOSPrivacyCaptureStorageView: View {
-    @ObservedObject var viewModel: AppViewModel
+    let store: SettingsSyncStore
     var onOpenCapture: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     private var spec: PrivacyPolicySpec {
-        viewModel.privacyPolicySpec
+        store.privacyPolicySpec
     }
 
     private var status: PrivacyRuntimeStatus {
-        viewModel.privacyRuntimeStatus
+        store.privacyRuntimeStatus
     }
 
     var body: some View {
         List {
             Section {
                 Toggle("Shortcuts Capture", isOn: Binding(
-                    get: { !viewModel.settings.paused },
-                    set: { viewModel.setPaused(!$0) }
+                    get: { !store.settings.paused },
+                    set: { enabled in Task { await store.setPaused(!enabled) } }
                 ))
                 LabeledContent("Enabled Apps", value: "\(spec.capture.enabledAppLabels.count)")
-                LabeledContent("Verified via Shortcuts", value: "\(viewModel.settings.verifiedAppLabels.count)")
+                LabeledContent("Verified via Shortcuts", value: "\(store.settings.verifiedAppLabels.count)")
 
                 if let onOpenCapture {
                     Button {
@@ -41,12 +41,12 @@ struct IOSPrivacyCaptureStorageView: View {
             }
 
             Section {
-                LabeledContent("Database Size", value: viewModel.databaseFileSizeDescription)
+                LabeledContent("Database Size", value: store.databaseFileSizeDescription)
                 LabeledContent("Stored Alerts", value: status.observationCount.formatted())
                 LabeledContent("File Protection", value: "After First Unlock")
 
                 NavigationLink {
-                    StorageManagementView(viewModel: viewModel)
+                    StorageManagementScreen(store: store)
                 } label: {
                     Label("Open Storage & Cleanup", systemImage: "trash")
                 }
@@ -65,29 +65,29 @@ struct IOSPrivacyCaptureStorageView: View {
 // MARK: - Layer 2 Drill-Down: Private iCloud & Apple Watch
 
 struct IOSPrivacyCloudWatchView: View {
-    @ObservedObject var viewModel: AppViewModel
+    let store: SettingsSyncStore
     var onOpenSync: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     private var status: PrivacyRuntimeStatus {
-        viewModel.privacyRuntimeStatus
+        store.privacyRuntimeStatus
     }
 
     var body: some View {
         List {
             Section("Sync Status") {
                 LabeledContent("Mode") {
-                    Text(viewModel.isSyncPaired
-                         ? (viewModel.autoSyncEnabled ? "Paired · Automatic" : "Paired · Manual")
+                    Text(store.isSyncPaired
+                         ? (store.autoSyncEnabled ? "Paired · Automatic" : "Paired · Manual")
                          : "Local Only")
-                        .foregroundStyle(viewModel.isSyncPaired ? NotifdexTheme.celadon : .secondary)
+                        .foregroundStyle(store.isSyncPaired ? NotifdexTheme.celadon : .secondary)
                 }
                 LabeledContent("iCloud Account", value: status.cloudKitAccountStatus.displayLabel)
-                LabeledContent("Synced Hide Rules", value: "\(viewModel.hideRules.count)")
+                LabeledContent("Synced Hide Rules", value: "\(store.hideRules.count)")
 
-                if !viewModel.isSyncPaired {
+                if !store.isSyncPaired {
                     Button {
-                        viewModel.requestEnableCloudKitSync()
+                        store.requestEnableCloudKitSync()
                     } label: {
                         Label("Enable & Pair iCloud Sync", systemImage: "icloud.and.arrow.up")
                     }
@@ -103,9 +103,9 @@ struct IOSPrivacyCloudWatchView: View {
                 }
             }
 
-            if !viewModel.syncDevices.isEmpty {
+            if !store.syncDevices.isEmpty {
                 Section("Paired Devices") {
-                    ForEach(viewModel.syncDevices) { device in
+                    ForEach(store.syncDevices) { device in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(device.displayName)
@@ -117,7 +117,7 @@ struct IOSPrivacyCloudWatchView: View {
                             Spacer()
                             if device.status == .paired {
                                 Button("Revoke", role: .destructive) {
-                                    viewModel.revokeSyncDevice(device.deviceID)
+                                    Task { await store.revokeSyncDevice(device.deviceID) }
                                 }
                                 .font(.caption)
                             }

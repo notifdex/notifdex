@@ -81,7 +81,7 @@ final class ContactAvatarCacheTests: XCTestCase {
     func testAsyncAppleContactsSyncLoadsAvatarLazilyAndUpdatesSnapshotStatus() async throws {
         let store = try NotificationStore(databaseURL: dbURL)
         let service = CaptureService(store: store)
-        let viewModel = AppViewModel(service: service, isScreenshotDemo: false, synchronousReloads: true)
+        let peopleStore = PeopleStore(service: service)
 
         let pngData = Self.makeSyntheticPNGData(color: .systemGreen)
         let contact = AppleContactRecord(
@@ -100,28 +100,28 @@ final class ContactAvatarCacheTests: XCTestCase {
             scope: .all
         )
 
-        await viewModel.applyAppleContactsSync(
+        await peopleStore.applyAppleContactsSync(
             plan: plan,
             includedAutoLinkIDs: [],
             nameMatchDecisions: [:],
             includedNewContactIDs: [contact.id]
         )
 
-        XCTAssertTrue(viewModel.appleContactsSyncStatus.isConnected)
-        XCTAssertEqual(viewModel.appleContactsSyncStatus.linkedCount, 1)
-        let links = await viewModel.appleContactLinks()
+        XCTAssertTrue(peopleStore.appleContactsSyncStatus.isConnected)
+        XCTAssertEqual(peopleStore.appleContactsSyncStatus.linkedCount, 1)
+        let links = try await service.peopleRepository.fetchAppleContactLinks()
         XCTAssertEqual(links.count, 1)
 
-        let personID = try XCTUnwrap(viewModel.people.first?.id)
-        let avatar = await viewModel.contactAvatarCache.image(for: personID)
+        let personID = try XCTUnwrap(peopleStore.people.first?.id)
+        let avatar = await peopleStore.avatarCache.image(for: personID)
         XCTAssertNotNil(avatar)
 
         // Unlinking clears the link and invalidates the cached avatar.
-        await viewModel.unlinkAppleContact(for: personID)
-        XCTAssertNil(viewModel.contactAvatarCache.cachedImage(for: personID))
-        let afterUnlinkLinks = await viewModel.appleContactLinks()
+        await peopleStore.unlinkAppleContact(for: personID)
+        XCTAssertNil(peopleStore.avatarCache.cachedImage(for: personID))
+        let afterUnlinkLinks = try await service.peopleRepository.fetchAppleContactLinks()
         XCTAssertTrue(afterUnlinkLinks.isEmpty)
-        let afterUnlinkAvatar = await viewModel.contactAvatarCache.image(for: personID)
+        let afterUnlinkAvatar = await peopleStore.avatarCache.image(for: personID)
         XCTAssertNil(afterUnlinkAvatar)
     }
 }

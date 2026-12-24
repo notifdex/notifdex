@@ -1,6 +1,6 @@
 import Foundation
 
-/// Notification fields targeted by a user-defined custom hide rule.
+/// Notification fields targeted by a user-defined custom hide rule (legacy flat format).
 public enum CustomHideRuleField: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
     case any = "any"
     case titleAndBody = "title_and_body"
@@ -23,7 +23,7 @@ public enum CustomHideRuleField: String, Codable, CaseIterable, Identifiable, Ha
     }
 }
 
-/// Text matching strategy for a custom hide rule.
+/// Text matching strategy for a custom hide rule (legacy flat format).
 public enum CustomHideRuleMatchMode: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
     case allWords = "all_words"
     case anyWord = "any_word"
@@ -73,17 +73,151 @@ public enum CustomHideRuleMatchMode: String, Codable, CaseIterable, Identifiable
     }
 }
 
-/// A user-configurable, UUID-keyed custom hide rule supporting multi-app scoping,
-/// field targeting, keyword/phrase combinations, optional regex, and CloudKit sync.
+/// Boolean combinator applied across a custom hide rule's structured condition rows.
+public enum CustomHideRuleCombinator: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case all = "all"
+    case any = "any"
+
+    public var id: String { rawValue }
+
+    public var displayLabel: String {
+        switch self {
+        case .all: return "All (AND)"
+        case .any: return "Any (OR)"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .all: return "All conditions"
+        case .any: return "Any condition"
+        }
+    }
+
+    public var joiner: String {
+        switch self {
+        case .all: return " AND "
+        case .any: return " OR "
+        }
+    }
+}
+
+/// Notification text field targeted by a single structured condition row.
+public enum CustomHideRuleConditionField: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case any = "any"
+    case title = "title"
+    case subtitle = "subtitle"
+    case body = "body"
+
+    public var id: String { rawValue }
+
+    public var displayLabel: String {
+        switch self {
+        case .any: return "Any text"
+        case .title: return "Title"
+        case .subtitle: return "Subtitle"
+        case .body: return "Body"
+        }
+    }
+}
+
+/// Matching operator for a single structured condition row.
+public enum CustomHideRuleConditionOperator: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case contains = "contains"
+    case equals = "equals"
+    case regex = "regex"
+
+    public var id: String { rawValue }
+
+    public var displayLabel: String {
+        switch self {
+        case .contains: return "contains"
+        case .equals: return "equals"
+        case .regex: return "matches regex"
+        }
+    }
+
+    public var placeholder: String {
+        switch self {
+        case .contains: return "e.g. Weekly Digest"
+        case .equals: return "e.g. Marketing"
+        case .regex: return #"e.g. \b(promo|deal)\s+\d+%"#
+        }
+    }
+}
+
+/// A single structured `[Field] [Operator] [Value]` row in a custom hide rule.
+public struct CustomHideRuleCondition: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public let id: String
+    public var field: CustomHideRuleConditionField
+    public var op: CustomHideRuleConditionOperator
+    public var value: String
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        field: CustomHideRuleConditionField = .any,
+        op: CustomHideRuleConditionOperator = .contains,
+        value: String = ""
+    ) {
+        self.id = id
+        self.field = field
+        self.op = op
+        self.value = value
+    }
+
+    public var trimmedValue: String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var summary: String {
+        "\(field.displayLabel) \(op.displayLabel) \"\(trimmedValue)\""
+    }
+}
+
+/// A sample matching alert returned by `CaptureStore.previewCustomHideRuleDetails(_:)`.
+public struct CustomHideRulePreviewSample: Equatable, Hashable, Sendable {
+    public let app: String
+    public let title: String
+    public let subtitle: String
+    public let body: String
+
+    public init(app: String, title: String, subtitle: String, body: String) {
+        self.app = app
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+    }
+}
+
+/// Live preview result for a draft custom hide rule: total match count plus sample alerts.
+public struct CustomHideRulePreview: Equatable, Hashable, Sendable {
+    public let count: Int
+    public let sampleAlerts: [CustomHideRulePreviewSample]
+
+    public init(count: Int, sampleAlerts: [CustomHideRulePreviewSample] = []) {
+        self.count = count
+        self.sampleAlerts = sampleAlerts
+    }
+}
+
+/// A user-configurable, UUID-keyed custom hide rule supporting top-level multi-app scoping,
+/// structured condition rows with an All (AND) / Any (OR) combinator, backwards-compatible
+/// legacy PR #358 fields, and CloudKit sync.
 public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendable {
     public let id: String
-    /// Empty means all apps; non-empty restricts the rule to the listed app names.
+    /// Empty means all apps; non-empty restricts the rule to the listed app names (outer AND scope).
     public var apps: [String]
     public var field: CustomHideRuleField
     public var matchMode: CustomHideRuleMatchMode
     public var pattern: String
+    public var combinator: CustomHideRuleCombinator
+    public var conditions: [CustomHideRuleCondition]
     public var enabled: Bool
     public var updatedAt: Double
+
+    private enum CodingKeys: String, CodingKey {
+        case id, apps, field, matchMode, pattern, combinator, conditions, enabled, updatedAt
+    }
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -91,6 +225,8 @@ public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendab
         field: CustomHideRuleField = .any,
         matchMode: CustomHideRuleMatchMode = .allWords,
         pattern: String = "",
+        combinator: CustomHideRuleCombinator = .all,
+        conditions: [CustomHideRuleCondition] = [],
         enabled: Bool = true,
         updatedAt: Double = 0
     ) {
@@ -98,9 +234,29 @@ public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendab
         self.apps = Self.normalizeApps(apps)
         self.field = field
         self.matchMode = matchMode
-        self.pattern = field == .app ? "" : pattern
+        self.pattern = (field == .app && conditions.isEmpty) ? "" : pattern
+        self.combinator = combinator
+        self.conditions = conditions
         self.enabled = enabled
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.apps = Self.normalizeApps(try c.decodeIfPresent([String].self, forKey: .apps) ?? [])
+        self.field = try c.decodeIfPresent(CustomHideRuleField.self, forKey: .field) ?? .any
+        self.matchMode = try c.decodeIfPresent(CustomHideRuleMatchMode.self, forKey: .matchMode) ?? .allWords
+        let rawPattern = try c.decodeIfPresent(String.self, forKey: .pattern) ?? ""
+        self.combinator = try c.decodeIfPresent(CustomHideRuleCombinator.self, forKey: .combinator) ?? .all
+        self.conditions = try c.decodeIfPresent([CustomHideRuleCondition].self, forKey: .conditions) ?? []
+        self.pattern = (self.field == .app && self.conditions.isEmpty) ? "" : rawPattern
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt) ?? 0
+    }
+
+    public var isStructured: Bool {
+        !conditions.isEmpty
     }
 
     public var appliesToAllApps: Bool {
@@ -118,17 +274,83 @@ public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendab
     }
 
     public var ruleSummary: String {
+        if !conditions.isEmpty {
+            return conditions.map(\.summary).joined(separator: combinator.joiner)
+        }
         if field == .app {
             return "All alerts from \(appSummary)"
         }
         return "\(field.displayLabel) · \(matchMode.shortLabel): \(pattern)"
     }
 
+    /// Returns whether the rule matches a case-insensitive search query in the Hide Rules Manager.
+    public func matchesSearchQuery(_ query: String) -> Bool {
+        if appSummary.localizedCaseInsensitiveContains(query)
+            || apps.contains(where: { $0.localizedCaseInsensitiveContains(query) })
+            || ruleSummary.localizedCaseInsensitiveContains(query) {
+            return true
+        }
+        if !conditions.isEmpty {
+            return combinator.displayLabel.localizedCaseInsensitiveContains(query)
+                || conditions.contains {
+                    $0.field.displayLabel.localizedCaseInsensitiveContains(query)
+                        || $0.op.displayLabel.localizedCaseInsensitiveContains(query)
+                        || $0.value.localizedCaseInsensitiveContains(query)
+                }
+        }
+        return pattern.localizedCaseInsensitiveContains(query)
+            || field.displayLabel.localizedCaseInsensitiveContains(query)
+            || matchMode.displayLabel.localizedCaseInsensitiveContains(query)
+    }
+
+    /// Projects a stored rule (structured or legacy PR #358) into editable Option B
+    /// condition rows and combinator for the macOS/iOS rule editor.
+    public func editableConditionsAndCombinator() -> (combinator: CustomHideRuleCombinator, conditions: [CustomHideRuleCondition]) {
+        if !conditions.isEmpty {
+            return (combinator, conditions)
+        }
+        if field == .app {
+            return (.all, [])
+        }
+        let mappedField: CustomHideRuleConditionField
+        switch field {
+        case .title: mappedField = .title
+        case .subtitle: mappedField = .subtitle
+        case .body: mappedField = .body
+        case .titleAndBody, .any, .app: mappedField = .any
+        }
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return (.all, [CustomHideRuleCondition(field: mappedField, op: .contains, value: "")])
+        }
+        switch matchMode {
+        case .exactPhrase:
+            return (.all, [CustomHideRuleCondition(field: mappedField, op: .contains, value: trimmed)])
+        case .regex:
+            return (.all, [CustomHideRuleCondition(field: mappedField, op: .regex, value: trimmed)])
+        case .anyWord:
+            let terms = NotificationRuleMatcher.anyWordTerms(from: trimmed)
+            let rows = terms.map { CustomHideRuleCondition(field: mappedField, op: .contains, value: $0) }
+            return (.any, rows)
+        case .allWords:
+            if trimmed.count >= 2, trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") {
+                let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                return (.all, [CustomHideRuleCondition(field: mappedField, op: .contains, value: inner)])
+            }
+            let words = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+            let rows = words.map { CustomHideRuleCondition(field: mappedField, op: .contains, value: $0) }
+            return (.all, rows)
+        }
+    }
+
     /// Deterministic payload signature used to break ties on equal `updatedAt` during sync
     /// so concurrent edits converge commutatively across devices (FilterSync.tla).
     public var canonicalPayloadSignature: String {
         let joinedApps = apps.sorted().joined(separator: "\u{001E}")
-        return "\(joinedApps)\u{001F}\(field.rawValue)\u{001F}\(matchMode.rawValue)\u{001F}\(pattern)"
+        let joinedConditions = conditions
+            .map { "\($0.field.rawValue)\u{001D}\($0.op.rawValue)\u{001D}\($0.trimmedValue)" }
+            .joined(separator: "\u{001E}")
+        return "\(joinedApps)\u{001F}\(field.rawValue)\u{001F}\(matchMode.rawValue)\u{001F}\(pattern)\u{001F}\(combinator.rawValue)\u{001F}\(joinedConditions)"
     }
 
     public static func normalizeApps(_ apps: [String]) -> [String] {
@@ -155,7 +377,7 @@ public enum CustomHideRuleValidationError: Error, LocalizedError, Equatable, Sen
     public var errorDescription: String? {
         switch self {
         case .emptyPattern:
-            return "Enter keywords or a pattern to match."
+            return "Enter a value for every condition."
         case .appFieldRequiresApps:
             return "Select at least one app when hiding all alerts from an app."
         case .regexTooLong(let max):
@@ -189,6 +411,18 @@ public enum NotificationRuleMatcher {
 
     /// Validates a custom hide rule before saving or previewing.
     public static func validate(_ rule: CustomHideRule) throws {
+        if !rule.conditions.isEmpty {
+            for condition in rule.conditions {
+                let trimmed = condition.trimmedValue
+                guard !trimmed.isEmpty else {
+                    throw CustomHideRuleValidationError.emptyPattern
+                }
+                if condition.op == .regex {
+                    _ = try compileRegex(trimmed)
+                }
+            }
+            return
+        }
         if rule.field == .app {
             guard !rule.apps.isEmpty else {
                 throw CustomHideRuleValidationError.appFieldRequiresApps
@@ -276,6 +510,39 @@ public enum NotificationRuleMatcher {
         }
     }
 
+    /// Evaluates a single structured `CustomHideRuleCondition` against notification text fields.
+    public static func matchesCondition(
+        _ condition: CustomHideRuleCondition,
+        title: String,
+        subtitle: String,
+        body: String,
+        compiledRegex: NSRegularExpression? = nil
+    ) -> Bool {
+        let trimmedValue = condition.trimmedValue
+        guard !trimmedValue.isEmpty else { return false }
+
+        let target: String
+        switch condition.field {
+        case .title: target = title
+        case .subtitle: target = subtitle
+        case .body: target = body
+        case .any: target = "\(title) \(subtitle) \(body)"
+        }
+        guard !target.isEmpty else { return false }
+
+        switch condition.op {
+        case .contains:
+            return target.lowercased().contains(trimmedValue.lowercased())
+        case .equals:
+            return target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == trimmedValue.lowercased()
+        case .regex:
+            let regex = compiledRegex ?? (try? compileRegex(trimmedValue))
+            guard let regex else { return false }
+            let range = NSRange(target.startIndex..<target.endIndex, in: target)
+            return regex.firstMatch(in: target, range: range) != nil
+        }
+    }
+
     /// Evaluates whether a `CustomHideRule` matches a notification's app and text fields.
     public static func matchesRule(
         _ rule: CustomHideRule,
@@ -288,6 +555,18 @@ public enum NotificationRuleMatcher {
         if !rule.apps.isEmpty {
             let canonicalApp = SyncLogicalKey.canonicalAppName(app)
             guard rule.canonicalApps.contains(canonicalApp) else { return false }
+        }
+        if !rule.conditions.isEmpty {
+            switch rule.combinator {
+            case .all:
+                return rule.conditions.allSatisfy {
+                    matchesCondition($0, title: title, subtitle: subtitle, body: body)
+                }
+            case .any:
+                return rule.conditions.contains {
+                    matchesCondition($0, title: title, subtitle: subtitle, body: body)
+                }
+            }
         }
         switch rule.field {
         case .app:
@@ -360,26 +639,66 @@ public enum NotificationRuleMatcher {
     }
 }
 
+/// Pre-compiled representation of a single structured condition row.
+public struct CompiledCustomHideCondition: Sendable {
+    public let condition: CustomHideRuleCondition
+    public let compiledRegex: NSRegularExpression?
+
+    public init(_ condition: CustomHideRuleCondition) {
+        self.condition = condition
+        if condition.op == .regex {
+            self.compiledRegex = try? NotificationRuleMatcher.compileRegex(condition.value)
+        } else {
+            self.compiledRegex = nil
+        }
+    }
+
+    public func matches(title: String, subtitle: String, body: String) -> Bool {
+        NotificationRuleMatcher.matchesCondition(
+            condition,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            compiledRegex: compiledRegex
+        )
+    }
+}
+
 /// Pre-compiled representation of an enabled `CustomHideRule` for fast repeated evaluation
 /// inside SQLite custom functions and batch previews.
 public struct CompiledCustomHideRule: Sendable {
     public let rule: CustomHideRule
     public let canonicalApps: Set<String>
     public let compiledRegex: NSRegularExpression?
+    public let compiledConditions: [CompiledCustomHideCondition]
 
     public init(_ rule: CustomHideRule) {
         self.rule = rule
         self.canonicalApps = rule.canonicalApps
-        if rule.field != .app, rule.matchMode == .regex {
-            self.compiledRegex = try? NotificationRuleMatcher.compileRegex(rule.pattern)
-        } else {
+        if !rule.conditions.isEmpty {
             self.compiledRegex = nil
+            self.compiledConditions = rule.conditions.map(CompiledCustomHideCondition.init)
+        } else {
+            self.compiledConditions = []
+            if rule.field != .app, rule.matchMode == .regex {
+                self.compiledRegex = try? NotificationRuleMatcher.compileRegex(rule.pattern)
+            } else {
+                self.compiledRegex = nil
+            }
         }
     }
 
     public func matches(app: String, title: String, subtitle: String, body: String) -> Bool {
         if !canonicalApps.isEmpty {
             guard canonicalApps.contains(SyncLogicalKey.canonicalAppName(app)) else { return false }
+        }
+        if !compiledConditions.isEmpty {
+            switch rule.combinator {
+            case .all:
+                return compiledConditions.allSatisfy { $0.matches(title: title, subtitle: subtitle, body: body) }
+            case .any:
+                return compiledConditions.contains { $0.matches(title: title, subtitle: subtitle, body: body) }
+            }
         }
         switch rule.field {
         case .app:

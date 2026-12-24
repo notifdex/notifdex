@@ -264,4 +264,179 @@ final class CustomHideRuleTests: XCTestCase {
         _ = try macStore.applySyncBatch(batch1, localDeviceID: "mac-1", at: 410)
         XCTAssertTrue(try macStore.customHideRules().isEmpty)
     }
+
+    // MARK: - Option B Structured Condition Builder Tests (Issue #363)
+
+    func testStructuredConditionsAndCombinatorWithTopLevelAppScope() throws {
+        // Multi-field AND: App in [Mail] AND Title contains "Digest" AND Body contains "unsubscribe"
+        let andRule = CustomHideRule(
+            id: "structured-and",
+            apps: ["Mail"],
+            combinator: .all,
+            conditions: [
+                CustomHideRuleCondition(field: .title, op: .contains, value: "Digest"),
+                CustomHideRuleCondition(field: .body, op: .contains, value: "unsubscribe")
+            ]
+        )
+        XCTAssertNoThrow(try NotificationRuleMatcher.validate(andRule))
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            andRule,
+            app: "Mail",
+            title: "Weekly Digest: Updates",
+            subtitle: "",
+            body: "Click to unsubscribe anytime."
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            andRule,
+            app: "Mail",
+            title: "Weekly Digest: Updates",
+            subtitle: "",
+            body: "Important account notice."
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            andRule,
+            app: "Slack",
+            title: "Weekly Digest",
+            subtitle: "",
+            body: "unsubscribe"
+        ))
+
+        // Option B key advantage: Specific Apps + OR combinator
+        // (Mail or Slack) AND (Any text contains "promo" OR Body contains "unsubscribe")
+        let appScopedOrRule = CustomHideRule(
+            id: "structured-app-or",
+            apps: ["Mail", "Slack"],
+            combinator: .any,
+            conditions: [
+                CustomHideRuleCondition(field: .any, op: .contains, value: "promo"),
+                CustomHideRuleCondition(field: .body, op: .contains, value: "unsubscribe")
+            ]
+        )
+        XCTAssertNoThrow(try NotificationRuleMatcher.validate(appScopedOrRule))
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            appScopedOrRule,
+            app: "Slack",
+            title: "#announcements",
+            subtitle: "",
+            body: "Weekly promo roundup"
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            appScopedOrRule,
+            app: "Slack",
+            title: "Alex Rivera",
+            subtitle: "#eng-core",
+            body: "Can you review PR #363?"
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            appScopedOrRule,
+            app: "X",
+            title: "Promo Bot",
+            subtitle: "",
+            body: "Flash promo deal"
+        ))
+
+        // Equals operator (case-insensitive trimmed) and Regex operator
+        let equalsAndRegexRule = CustomHideRule(
+            id: "structured-eq-regex",
+            apps: [],
+            combinator: .all,
+            conditions: [
+                CustomHideRuleCondition(field: .subtitle, op: .equals, value: "Marketing"),
+                CustomHideRuleCondition(field: .any, op: .regex, value: #"\b(promo|deal)\s+\d+%"#)
+            ]
+        )
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            equalsAndRegexRule,
+            app: "Mail",
+            title: "Flash deal 40% off",
+            subtitle: "  marketing  ",
+            body: "Today only"
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            equalsAndRegexRule,
+            app: "Mail",
+            title: "Flash deal 40% off",
+            subtitle: "Acme Marketing Team",
+            body: "Today only"
+        ))
+
+        // Validation catches empty condition value and invalid regex in any row
+        let emptyConditionValue = CustomHideRule(
+            apps: ["Mail"],
+            combinator: .all,
+            conditions: [CustomHideRuleCondition(field: .title, op: .contains, value: "   ")]
+        )
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(emptyConditionValue))
+
+        let badRegexRow = CustomHideRule(
+            apps: [],
+            combinator: .any,
+            conditions: [
+                CustomHideRuleCondition(field: .title, op: .contains, value: "sale"),
+                CustomHideRuleCondition(field: .body, op: .regex, value: "[unclosed")
+            ]
+        )
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(badRegexRow))
+    }
+
+    func testStructuredConditionsPersistPreviewAndSyncAcrossDevices() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let macStore = try CaptureStore(path: dir.appendingPathComponent("mac.db").path)
+        let iosStore = try CaptureStore(path: dir.appendingPathComponent("ios.db").path)
+        try macStore.pairDevice(deviceID: "mac-1", displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: "ios-1", displayName: "iPhone", platform: .iphone, at: 100)
+
+        let run = try macStore.startRun(at: 200)
+        let samples = [
+            Observation(sourceID: "mac-local", sourceEventID: "s1", capturedAt: 201, description: "Mail, Weekly Digest, Click to unsubscribe", title: "Weekly Digest", subtitle: "Newsletter", body: "Click to unsubscribe", explicitAppLabel: "Mail"),
+            Observation(sourceID: "mac-local", sourceEventID: "s2", capturedAt: 202, description: "Slack, #announcements, Weekly promo roundup", title: "#announcements", subtitle: "", body: "Weekly promo roundup", explicitAppLabel: "Slack"),
+            Observation(sourceID: "mac-local", sourceEventID: "s3", capturedAt: 203, description: "Slack, Alex, Review PR #363", title: "Alex", subtitle: "", body: "Review PR #363", explicitAppLabel: "Slack"),
+            Observation(sourceID: "mac-local", sourceEventID: "s4", capturedAt: 204, description: "X, Promo Bot, Flash promo", title: "Promo Bot", subtitle: "", body: "Flash promo", explicitAppLabel: "X")
+        ]
+        for obs in samples {
+            _ = try macStore.record(obs, runID: run)
+        }
+
+        let structuredRule = CustomHideRule(
+            id: "structured-sync-1",
+            apps: ["Mail", "Slack"],
+            combinator: .any,
+            conditions: [
+                CustomHideRuleCondition(field: .body, op: .contains, value: "unsubscribe"),
+                CustomHideRuleCondition(field: .any, op: .contains, value: "promo")
+            ]
+        )
+
+        let preview = try macStore.previewCustomHideRuleDetails(structuredRule)
+        XCTAssertEqual(preview.count, 2)
+        XCTAssertEqual(Set(preview.sampleAlerts.map(\.title)), Set(["Weekly Digest", "#announcements"]))
+
+        try macStore.saveCustomHideRule(structuredRule, at: 210)
+        let visible = try macStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 50))
+        XCTAssertEqual(Set(visible.map(\.title)), Set(["Alex", "Promo Bot"]))
+
+        // Sync structured rule to iOS and verify full fidelity + convergence
+        let batch = try macStore.exportSyncBatch(deviceID: "mac-1", at: 220)
+        XCTAssertEqual(batch.customHideRules.first?.combinator, .any)
+        XCTAssertEqual(batch.customHideRules.first?.conditions.count, 2)
+
+        _ = try iosStore.applySyncBatch(batch, localDeviceID: "ios-1", at: 221)
+        let syncedRule = try XCTUnwrap(try iosStore.customHideRules().first)
+        XCTAssertEqual(syncedRule.combinator, .any)
+        XCTAssertEqual(syncedRule.conditions.map(\.field), [.body, .any])
+        XCTAssertEqual(syncedRule.conditions.map(\.op), [.contains, .contains])
+        XCTAssertEqual(syncedRule.conditions.map(\.value), ["unsubscribe", "promo"])
+
+        // Legacy v16 JSON payload (without combinator/conditions keys) still decodes cleanly
+        let legacyJSON = #"{"id":"legacy-1","apps":["Mail"],"field":"title","matchMode":"any_word","pattern":"sale, promo","enabled":true,"updatedAt":123}"#
+        let decodedLegacy = try JSONDecoder().decode(CustomHideRule.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.combinator, .all)
+        XCTAssertTrue(decodedLegacy.conditions.isEmpty)
+        let projected = decodedLegacy.editableConditionsAndCombinator()
+        XCTAssertEqual(projected.combinator, .any)
+        XCTAssertEqual(projected.conditions.map(\.value), ["sale", "promo"])
+    }
 }

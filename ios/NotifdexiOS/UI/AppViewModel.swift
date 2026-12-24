@@ -1620,6 +1620,10 @@ final class AppViewModel: ObservableObject {
         Result { try service.previewCustomHideRule(rule) }
     }
 
+    func previewCustomHideRuleDetails(_ rule: CustomHideRule, sampleLimit: Int = 3) -> Result<CustomHideRulePreview, Error> {
+        Result { try service.previewCustomHideRuleDetails(rule, sampleLimit: sampleLimit) }
+    }
+
     func saveCustomHideRule(_ rule: CustomHideRule) {
         performAction(toast: "Custom hide rule saved.") {
             try service.saveCustomHideRule(rule)

@@ -104,13 +104,14 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
     @Published var allApps: Bool
     @Published var selectedApps: [String]
     @Published var customAppInput: String = ""
-    @Published var field: CustomHideRuleField
-    @Published var matchMode: CustomHideRuleMatchMode
-    @Published var pattern: String
+    @Published var combinator: CustomHideRuleCombinator
+    @Published var conditions: [CustomHideRuleCondition]
     @Published var enabled: Bool
-    @Published var previewCount: Int?
+    @Published var preview: CustomHideRulePreview?
     @Published var validationError: String?
     let availableApps: [String]
+
+    var previewCount: Int? { preview?.count }
 
     init(rule: CustomHideRule? = nil, availableApps: [String] = []) {
         if let rule {
@@ -118,18 +119,17 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
             self.isEditing = true
             self.allApps = rule.apps.isEmpty
             self.selectedApps = rule.apps
-            self.field = rule.field
-            self.matchMode = rule.matchMode
-            self.pattern = rule.pattern
+            let projected = rule.editableConditionsAndCombinator()
+            self.combinator = projected.combinator
+            self.conditions = projected.conditions
             self.enabled = rule.enabled
         } else {
             self.id = UUID().uuidString.lowercased()
             self.isEditing = false
             self.allApps = true
             self.selectedApps = []
-            self.field = .any
-            self.matchMode = .allWords
-            self.pattern = ""
+            self.combinator = .all
+            self.conditions = [CustomHideRuleCondition(field: .any, op: .contains, value: "")]
             self.enabled = true
         }
         var mergedApps = Set(availableApps)
@@ -143,19 +143,16 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
         let validApp = entry.app != "Unknown app" && !entry.app.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         self.allApps = !validApp
         self.selectedApps = validApp ? [entry.app] : []
+        self.combinator = .all
         let trimmedTitle = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBody = entry.body.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedTitle.isEmpty {
-            self.field = .title
-            self.pattern = trimmedTitle
+            self.conditions = [CustomHideRuleCondition(field: .title, op: .contains, value: trimmedTitle)]
         } else if !trimmedBody.isEmpty {
-            self.field = .body
-            self.pattern = trimmedBody
+            self.conditions = [CustomHideRuleCondition(field: .body, op: .contains, value: trimmedBody)]
         } else {
-            self.field = .any
-            self.pattern = ""
+            self.conditions = [CustomHideRuleCondition(field: .any, op: .contains, value: "")]
         }
-        self.matchMode = .allWords
         self.enabled = true
         var mergedApps = Set(availableApps)
         if validApp { mergedApps.insert(entry.app) }
@@ -179,13 +176,55 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
         customAppInput = ""
     }
 
+    func addCondition() {
+        let nextField: CustomHideRuleConditionField = conditions.isEmpty ? .any : .body
+        conditions.append(CustomHideRuleCondition(field: nextField, op: .contains, value: ""))
+    }
+
+    func removeCondition(id: String) {
+        conditions.removeAll { $0.id == id }
+    }
+
+    func updateConditionField(id: String, field: CustomHideRuleConditionField) {
+        guard let idx = conditions.firstIndex(where: { $0.id == id }) else { return }
+        conditions[idx].field = field
+    }
+
+    func updateConditionOperator(id: String, op: CustomHideRuleConditionOperator) {
+        guard let idx = conditions.firstIndex(where: { $0.id == id }) else { return }
+        conditions[idx].op = op
+    }
+
+    func updateConditionValue(id: String, value: String) {
+        guard let idx = conditions.firstIndex(where: { $0.id == id }) else { return }
+        conditions[idx].value = value
+    }
+
     func buildRule() -> CustomHideRule {
-        CustomHideRule(
+        let apps = allApps ? [] : selectedApps
+        if conditions.isEmpty {
+            return CustomHideRule(
+                id: id,
+                apps: apps,
+                field: .app,
+                matchMode: .exactPhrase,
+                pattern: "",
+                combinator: combinator,
+                conditions: [],
+                enabled: enabled
+            )
+        }
+        let cleaned = conditions.map {
+            CustomHideRuleCondition(id: $0.id, field: $0.field, op: $0.op, value: $0.trimmedValue)
+        }
+        return CustomHideRule(
             id: id,
-            apps: allApps ? [] : selectedApps,
-            field: field,
-            matchMode: matchMode,
-            pattern: field == .app ? "" : pattern.trimmingCharacters(in: .whitespacesAndNewlines),
+            apps: apps,
+            field: .any,
+            matchMode: .exactPhrase,
+            pattern: "",
+            combinator: combinator,
+            conditions: cleaned,
             enabled: enabled
         )
     }
@@ -1442,17 +1481,17 @@ final class WorkflowModel: ObservableObject {
             editor.validationError = nil
         } catch {
             editor.validationError = error.localizedDescription
-            editor.previewCount = nil
+            editor.preview = nil
             return
         }
-        worker.withStore({ try $0.previewCustomHideRule(draft) }) { [weak editor] result in
+        worker.withStore({ try $0.previewCustomHideRuleDetails(draft, sampleLimit: 3) }) { [weak editor] result in
             guard let editor, editor.buildRule() == draft else { return }
             switch result {
-            case .success(let count):
-                editor.previewCount = count
+            case .success(let preview):
+                editor.preview = preview
                 editor.validationError = nil
             case .failure(let err):
-                editor.previewCount = nil
+                editor.preview = nil
                 editor.validationError = err.localizedDescription
             }
         }

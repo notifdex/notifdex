@@ -86,6 +86,7 @@ public final class CaptureStore {
     public let isReadOnly: Bool
     internal var hasMatchModeColumn: Bool = false
     internal var hasCustomHideRulesTable: Bool = false
+    internal var hasCustomHideRuleConditionsColumns: Bool = false
     internal var hasPeopleSourceColumns: Bool = false
     private let customHideRuleCache = CustomHideRuleCache()
     private var lastCustomRulesDataVersion: Int = -1
@@ -114,7 +115,7 @@ public final class CaptureStore {
             try execute("PRAGMA query_only = ON")
             try execute("PRAGMA foreign_keys = ON")
             let version = try scalar("PRAGMA user_version")
-            guard (12...18).contains(version) else {
+            guard (12...19).contains(version) else {
                 throw StoreError(
                     description: "Unsupported or uninitialized read-only database version \(version)",
                     operation: "open_readonly_database"
@@ -122,6 +123,8 @@ public final class CaptureStore {
             }
             self.hasMatchModeColumn = try tableHasColumn("person_match_rules", column: "match_mode")
             self.hasCustomHideRulesTable = try tableExists("custom_hide_rules")
+            self.hasCustomHideRuleConditionsColumns = try self.hasCustomHideRulesTable
+                && tableHasColumn("custom_hide_rules", column: "conditions_json")
             self.hasPeopleSourceColumns = try tableHasColumn("people", column: "source")
             registerCustomHideRuleFunction()
             try reloadCustomHideRulesCache()
@@ -172,14 +175,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...18).contains(version) else {
+            guard (0...19).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 18 {
+            if version < 19 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...18).contains(current) else {
+                    guard (0...19).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -235,14 +238,19 @@ public final class CaptureStore {
                     }
                     if current < 18 {
                         try migrateToV18InTransaction()
-                        try execute("PRAGMA user_version = 18")
+                    }
+                    if current < 19 {
+                        try migrateToV19InTransaction()
+                        try execute("PRAGMA user_version = 19")
                     }
                 }
             }
             try ensureWatchPlatformAllowedInSyncDevices()
             try ensureAppleContactsSchema()
+            try ensureCustomHideRuleConditionsSchema()
             self.hasMatchModeColumn = true
             self.hasCustomHideRulesTable = true
+            self.hasCustomHideRuleConditionsColumns = true
             self.hasPeopleSourceColumns = true
             registerCustomHideRuleFunction()
             try reloadCustomHideRulesCache()
@@ -394,6 +402,27 @@ public final class CaptureStore {
                 updated_at REAL NOT NULL DEFAULT 0
             );
             """)
+    }
+
+    private func ensureCustomHideRuleConditionsSchema() throws {
+        let hasCombinator = try tableHasColumn("custom_hide_rules", column: "combinator")
+        let hasConditions = try tableHasColumn("custom_hide_rules", column: "conditions_json")
+        guard !(hasCombinator && hasConditions) else { return }
+        try transaction {
+            try migrateToV19InTransaction()
+        }
+    }
+
+    private func migrateToV19InTransaction() throws {
+        if !(try tableHasColumn("custom_hide_rules", column: "combinator")) {
+            try execute("""
+                ALTER TABLE custom_hide_rules ADD COLUMN combinator TEXT NOT NULL DEFAULT 'all'
+                    CHECK (combinator IN ('all', 'any'));
+                """)
+        }
+        if !(try tableHasColumn("custom_hide_rules", column: "conditions_json")) {
+            try execute("ALTER TABLE custom_hide_rules ADD COLUMN conditions_json TEXT NOT NULL DEFAULT '[]';")
+        }
     }
 
     private func ensureAppleContactsSchema() throws {
@@ -1677,6 +1706,34 @@ public extension CaptureStore {
     internal func readCustomHideRulesRows(enabledOnly: Bool) throws -> [CustomHideRule] {
         guard hasCustomHideRulesTable else { return [] }
         let whereClause = enabledOnly ? "WHERE enabled = 1" : ""
+        if hasCustomHideRuleConditionsColumns {
+            return try readRows("""
+                SELECT id, apps_json, field, match_mode, pattern, enabled, updated_at, combinator, conditions_json
+                FROM custom_hide_rules
+                \(whereClause)
+                ORDER BY updated_at DESC, id ASC
+                """) { row -> CustomHideRule? in
+                let id = columnString(row, 0)
+                let apps = Self.decodeCustomRuleApps(columnString(row, 1))
+                guard let field = CustomHideRuleField(rawValue: columnString(row, 2)),
+                      let matchMode = CustomHideRuleMatchMode(rawValue: columnString(row, 3)) else {
+                    return nil
+                }
+                let combinator = CustomHideRuleCombinator(rawValue: columnString(row, 7)) ?? .all
+                let conditions = Self.decodeCustomRuleConditions(columnString(row, 8))
+                return CustomHideRule(
+                    id: id,
+                    apps: apps,
+                    field: field,
+                    matchMode: matchMode,
+                    pattern: columnString(row, 4),
+                    combinator: combinator,
+                    conditions: conditions,
+                    enabled: sqlite3_column_int(row, 5) != 0,
+                    updatedAt: sqlite3_column_double(row, 6)
+                )
+            }.compactMap { $0 }
+        }
         return try readRows("""
             SELECT id, apps_json, field, match_mode, pattern, enabled, updated_at
             FROM custom_hide_rules
@@ -1703,11 +1760,16 @@ public extension CaptureStore {
     }
 
     func previewCustomHideRule(_ rule: CustomHideRule) throws -> Int {
+        try previewCustomHideRuleDetails(rule, sampleLimit: 0).count
+    }
+
+    func previewCustomHideRuleDetails(_ rule: CustomHideRule, sampleLimit: Int = 5) throws -> CustomHideRulePreview {
         try NotificationRuleMatcher.validate(rule)
         let compiled = CompiledCustomHideRule(rule)
         let rows = try readRows("""
             SELECT \(Self.appCategory), o.title, o.subtitle, o.body
             FROM observations o
+            ORDER BY o.captured_at DESC, o.id DESC
             """) { row in
             (
                 app: columnString(row, 0),
@@ -1717,26 +1779,43 @@ public extension CaptureStore {
             )
         }
         var count = 0
+        var samples: [CustomHideRulePreviewSample] = []
         for row in rows {
             if compiled.matches(app: row.app, title: row.title, subtitle: row.subtitle, body: row.body) {
                 count += 1
+                if samples.count < sampleLimit {
+                    samples.append(CustomHideRulePreviewSample(
+                        app: row.app,
+                        title: row.title,
+                        subtitle: row.subtitle,
+                        body: row.body
+                    ))
+                }
             }
         }
-        return count
+        return CustomHideRulePreview(count: count, sampleAlerts: samples)
     }
 
     func saveCustomHideRule(_ rule: CustomHideRule, at time: Double = Date().timeIntervalSince1970) throws {
         try NotificationRuleMatcher.validate(rule)
+        let normalizedConditions = rule.conditions.map {
+            CustomHideRuleCondition(id: $0.id, field: $0.field, op: $0.op, value: $0.trimmedValue)
+        }
         let normalized = CustomHideRule(
             id: rule.id,
             apps: rule.apps,
-            field: rule.field,
-            matchMode: rule.matchMode,
-            pattern: rule.field == .app ? "" : rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines),
+            field: normalizedConditions.isEmpty ? rule.field : .any,
+            matchMode: normalizedConditions.isEmpty ? rule.matchMode : .exactPhrase,
+            pattern: (normalizedConditions.isEmpty && rule.field != .app)
+                ? rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                : "",
+            combinator: rule.combinator,
+            conditions: normalizedConditions,
             enabled: rule.enabled,
             updatedAt: time
         )
         let appsJSON = Self.encodeCustomRuleApps(normalized.apps)
+        let conditionsJSON = Self.encodeCustomRuleConditions(normalized.conditions)
         try transaction(operation: "save_custom_hide_rule") {
             let tombstoneAt = (try? readRows(
                 "SELECT deleted_at FROM sync_tombstones WHERE entity_type = 'custom_hide_rule' AND entity_id = ? LIMIT 1",
@@ -1745,17 +1824,27 @@ public extension CaptureStore {
             let effectiveTime = tombstoneAt.map { max(time, $0 + 0.001) } ?? time
 
             try execute("""
-                INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, enabled, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO custom_hide_rules (id, apps_json, field, match_mode, pattern, combinator, conditions_json, enabled, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     apps_json = excluded.apps_json,
                     field = excluded.field,
                     match_mode = excluded.match_mode,
                     pattern = excluded.pattern,
+                    combinator = excluded.combinator,
+                    conditions_json = excluded.conditions_json,
                     enabled = excluded.enabled,
                     updated_at = max(custom_hide_rules.updated_at, excluded.updated_at)
                 """,
-                strings: [normalized.id, appsJSON, normalized.field.rawValue, normalized.matchMode.rawValue, normalized.pattern],
+                strings: [
+                    normalized.id,
+                    appsJSON,
+                    normalized.field.rawValue,
+                    normalized.matchMode.rawValue,
+                    normalized.pattern,
+                    normalized.combinator.rawValue,
+                    conditionsJSON
+                ],
                 numbers: [normalized.enabled ? 1 : 0, effectiveTime]
             )
         }
@@ -1809,6 +1898,23 @@ public extension CaptureStore {
             return []
         }
         return CustomHideRule.normalizeApps(decoded)
+    }
+
+    internal static func encodeCustomRuleConditions(_ conditions: [CustomHideRuleCondition]) -> String {
+        guard !conditions.isEmpty,
+              let data = try? JSONEncoder().encode(conditions),
+              let text = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return text
+    }
+
+    internal static func decodeCustomRuleConditions(_ json: String) -> [CustomHideRuleCondition] {
+        guard let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([CustomHideRuleCondition].self, from: data) else {
+            return []
+        }
+        return decoded
     }
 
     func people(in workspace: String? = nil) throws -> [PersonRecord] {

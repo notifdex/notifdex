@@ -20,25 +20,46 @@ if [[ ! "$notifdex_build_number" =~ ^[0-9]+$ ]] || [[ "$notifdex_build_number" =
     exit 1
 fi
 
+notifdex_skip_build="${NOTIFDEX_SKIP_BUILD:-0}"
+swift_build_flags=()
+if [[ -n "${NOTIFDEX_SWIFT_BUILD_FLAGS:-}" ]]; then
+    read -r -a swift_build_flags <<< "${NOTIFDEX_SWIFT_BUILD_FLAGS}"
+fi
+
 if [[ "${NOTIFDEX_UNIVERSAL:-0}" == "1" ]]; then
-    swift build -c release --arch arm64 --product Notifdex
-    swift build -c release --arch arm64 --product notifdex-cli
-    swift build -c release --arch arm64 --product notifdex-mcp
-    notifdex_arm_dir="$(swift build -c release --arch arm64 --show-bin-path)"
-    swift build -c release --arch x86_64 --product Notifdex
-    swift build -c release --arch x86_64 --product notifdex-cli
-    swift build -c release --arch x86_64 --product notifdex-mcp
-    notifdex_intel_dir="$(swift build -c release --arch x86_64 --show-bin-path)"
+    if [[ "$notifdex_skip_build" == "1" ]]; then
+        echo "NOTIFDEX_SKIP_BUILD=1 is only supported for native builds (NOTIFDEX_UNIVERSAL=0)." >&2
+        exit 1
+    fi
+    notifdex_slice_dir="$PWD/.build/notifdex-universal-slices"
+    rm -rf "$notifdex_slice_dir"
+    mkdir -p "$notifdex_slice_dir/arm64" "$notifdex_slice_dir/x86_64"
+
+    swift build -c release --arch arm64 ${swift_build_flags[@]+"${swift_build_flags[@]}"}
+    notifdex_arm_dir="$(swift build -c release --arch arm64 ${swift_build_flags[@]+"${swift_build_flags[@]}"} --show-bin-path)"
+    cp "$notifdex_arm_dir/Notifdex" "$notifdex_arm_dir/notifdex-cli" "$notifdex_arm_dir/notifdex-mcp" "$notifdex_slice_dir/arm64/"
+
+    swift build -c release --arch x86_64 ${swift_build_flags[@]+"${swift_build_flags[@]}"}
+    notifdex_intel_dir="$(swift build -c release --arch x86_64 ${swift_build_flags[@]+"${swift_build_flags[@]}"} --show-bin-path)"
+    cp "$notifdex_intel_dir/Notifdex" "$notifdex_intel_dir/notifdex-cli" "$notifdex_intel_dir/notifdex-mcp" "$notifdex_slice_dir/x86_64/"
+
     notifdex_bin_dir="$PWD/.build/notifdex-universal"
     mkdir -p "$notifdex_bin_dir"
-    lipo -create "$notifdex_arm_dir/Notifdex" "$notifdex_intel_dir/Notifdex" -output "$notifdex_bin_dir/Notifdex"
-    lipo -create "$notifdex_arm_dir/notifdex-cli" "$notifdex_intel_dir/notifdex-cli" -output "$notifdex_bin_dir/notifdex-cli"
-    lipo -create "$notifdex_arm_dir/notifdex-mcp" "$notifdex_intel_dir/notifdex-mcp" -output "$notifdex_bin_dir/notifdex-mcp"
+    lipo -create "$notifdex_slice_dir/arm64/Notifdex" "$notifdex_slice_dir/x86_64/Notifdex" -output "$notifdex_bin_dir/Notifdex"
+    lipo -create "$notifdex_slice_dir/arm64/notifdex-cli" "$notifdex_slice_dir/x86_64/notifdex-cli" -output "$notifdex_bin_dir/notifdex-cli"
+    lipo -create "$notifdex_slice_dir/arm64/notifdex-mcp" "$notifdex_slice_dir/x86_64/notifdex-mcp" -output "$notifdex_bin_dir/notifdex-mcp"
+    rm -rf "$notifdex_slice_dir"
 else
-    swift build -c release --product Notifdex
-    swift build -c release --product notifdex-cli
-    swift build -c release --product notifdex-mcp
-    notifdex_bin_dir="$(swift build -c release --show-bin-path)"
+    if [[ "$notifdex_skip_build" != "1" ]]; then
+        swift build -c release ${swift_build_flags[@]+"${swift_build_flags[@]}"}
+    fi
+    notifdex_bin_dir="$(swift build -c release ${swift_build_flags[@]+"${swift_build_flags[@]}"} --show-bin-path)"
+    for required_bin in Notifdex notifdex-cli notifdex-mcp; do
+        if [[ ! -x "$notifdex_bin_dir/$required_bin" ]]; then
+            echo "Missing pre-built release binary: $notifdex_bin_dir/$required_bin" >&2
+            exit 1
+        fi
+    done
 fi
 
 notifdex_app_dir="$PWD/dist/Notifdex.app"

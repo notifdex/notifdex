@@ -7,11 +7,60 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
-  swift:
-    runs-on: macos-26-intel
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.filter.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Detect macOS-relevant changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event ($EVENT_NAME): running full macOS suite."
+            exit 0
+          fi
+
+          if ! changed_files="$(git diff --name-only "${BASE_SHA}...HEAD")"; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "Could not compute PR diff; defaulting to full macOS suite."
+            exit 0
+          fi
+
+          echo "Changed files:"
+          echo "$changed_files"
+
+          if grep -Eq '^(Package\.swift|Package\.resolved|VERSION|\.github/workflows/checks\.yml|(Sources|Tests|Resources|templates|tools)/)' <<<"$changed_files"; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "macOS-relevant files changed: running swift job."
+          else
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+            echo "No macOS-relevant files changed: skipping swift job."
+          fi
+  swift:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-${{ runner.arch }}-spm-${{ hashFiles('Package.swift', 'Sources/**', 'Tests/**') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-spm-
       - run: swift test
       - run: swift build -c release -Xswiftc -warnings-as-errors
       - name: Smoke-test notifdex-capture CLI and flock exclusion
@@ -37,16 +86,28 @@ jobs:
           ' "$tmp_dir/capture.db" "$notifdex_bin/notifdex-capture"
         timeout-minutes: 2
       - name: Package native app and check resources
+        env:
+          NOTIFDEX_SKIP_BUILD: "1"
         run: bash tools/build-app.sh
         timeout-minutes: 15
       - name: Smoke-test menu bar startup and shutdown
         run: bash tools/smoke-app.sh
         timeout-minutes: 2
       - name: Package universal app
-        run: NOTIFDEX_UNIVERSAL=1 bash tools/build-app.sh
+        if: github.event_name != 'pull_request'
+        env:
+          NOTIFDEX_UNIVERSAL: "1"
+          NOTIFDEX_SWIFT_BUILD_FLAGS: "-Xswiftc -warnings-as-errors"
+        run: bash tools/build-app.sh
         timeout-minutes: 15
-      - run: ditto -c -k --sequesterRsrc --keepParent dist/Notifdex.app dist/Notifdex-macOS-universal.zip
+      - name: Zip universal app
+        if: github.event_name != 'pull_request'
+        run: ditto -c -k --sequesterRsrc --keepParent dist/Notifdex.app dist/Notifdex-macOS-universal.zip
+      - name: Prune universal build outputs before cache save
+        if: github.event_name != 'pull_request'
+        run: rm -rf .build/notifdex-universal .build/x86_64-apple-macosx
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: Notifdex-macOS-universal
           path: dist/Notifdex-macOS-universal.zip

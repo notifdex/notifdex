@@ -213,48 +213,55 @@ extension WorkflowView {
                 )
             }
         )
-        return List(selection: selection) {
-            ForEach(presentation.sections(for: rows), id: \.app) { section in
-                if let app = section.app {
-                    Section {
-                        if section.expanded { listedRows(section.rows) }
-                    } header: {
-                        if model.mode.hasTriageControls || model.mode == .today {
-                            appSectionHeader(app: app, section: section)
-                        } else {
-                            Text(app)
+        return InboxScrollToTopContainer(
+            resetKey: "\(model.mode.rawValue)-\(model.readFilter)-\(model.app ?? "")",
+            hasRows: !rows.isEmpty,
+            tokens: themeTokens,
+            reduceMotion: reduceMotion
+        ) {
+            List(selection: selection) {
+                ForEach(presentation.sections(for: rows), id: \.app) { section in
+                    if let app = section.app {
+                        Section {
+                            if section.expanded { listedRows(section.rows) }
+                        } header: {
+                            if model.mode.hasTriageControls || model.mode == .today {
+                                appSectionHeader(app: app, section: section)
+                            } else {
+                                Text(app)
+                            }
                         }
+                    } else {
+                        listedRows(section.rows)
                     }
-                } else {
-                    listedRows(section.rows)
                 }
             }
-        }
-        .contextMenu(forSelectionType: Int64.self) { ids in
-            alertContextMenu(for: ids, rows: rows)
-        }
-        .onKeyPress(.escape) {
-            guard !model.selectedIDs.isEmpty || (model.mode == .people && !model.inspectorPane.isDismissed) else {
-                return .ignored
+            .contextMenu(forSelectionType: Int64.self) { ids in
+                alertContextMenu(for: ids, rows: rows)
             }
-            model.dismissInspector()
-            return .handled
-        }
-        .notifdexSurface(.inboxList)
-        .overlay {
-            if rows.isEmpty {
-                if ready, model.mode == .today, let workspaceName = model.activeTodayWorkspaceName {
-                    VStack(spacing: 8) {
-                        Text("No open follow-ups in \(workspaceName)")
-                            .foregroundStyle(.secondary)
-                        Button("Show All Workspaces") {
-                            model.todayWorkspaceID = nil
+            .onKeyPress(.escape) {
+                guard !model.selectedIDs.isEmpty || (model.mode == .people && !model.inspectorPane.isDismissed) else {
+                    return .ignored
+                }
+                model.dismissInspector()
+                return .handled
+            }
+            .notifdexSurface(.inboxList)
+            .overlay {
+                if rows.isEmpty {
+                    if ready, model.mode == .today, let workspaceName = model.activeTodayWorkspaceName {
+                        VStack(spacing: 8) {
+                            Text("No open follow-ups in \(workspaceName)")
+                                .foregroundStyle(.secondary)
+                            Button("Show All Workspaces") {
+                                model.todayWorkspaceID = nil
+                            }
+                            .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
                         }
-                        .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular))
+                    } else {
+                        Text(ready ? "No matching alerts" : "Opening inbox…").foregroundStyle(.secondary)
+                            .allowsHitTesting(false)
                     }
-                } else {
-                    Text(ready ? "No matching alerts" : "Opening inbox…").foregroundStyle(.secondary)
-                        .allowsHitTesting(false)
                 }
             }
         }
@@ -819,6 +826,7 @@ extension WorkflowView {
         return InboxRowView(
             entry: entry,
             mode: mode,
+            isSelected: selected && !isMultiSelectUI,
             isChecked: selected && isMultiSelectUI,
             showsFlagToggle: mode != .hidden,
             provenanceBadges: model.provenanceBadgesByID[entry.id],
@@ -1087,6 +1095,7 @@ private struct AppSectionHeaderView: View {
 private struct InboxRowView: View, Equatable {
     let entry: InboxEntry
     let mode: WorkflowMode
+    let isSelected: Bool
     let isChecked: Bool
     let showsFlagToggle: Bool
     let provenanceBadges: [String]?
@@ -1100,6 +1109,7 @@ private struct InboxRowView: View, Equatable {
     static func == (lhs: InboxRowView, rhs: InboxRowView) -> Bool {
         lhs.entry == rhs.entry
             && lhs.mode == rhs.mode
+            && lhs.isSelected == rhs.isSelected
             && lhs.isChecked == rhs.isChecked
             && lhs.showsFlagToggle == rhs.showsFlagToggle
             && lhs.provenanceBadges == rhs.provenanceBadges
@@ -1165,7 +1175,7 @@ private struct InboxRowView: View, Equatable {
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Group {
-                        if isHovered {
+                        if isHovered || isSelected {
                             HStack(spacing: 8) {
                                 if mode == .today, entry.dueAt != nil, !entry.done {
                                     Button {
@@ -1461,6 +1471,221 @@ private struct AppGroupDisclosureButtonStyle: ButtonStyle {
                     }
             }
             .contentShape(Rectangle())
+    }
+}
+
+@MainActor
+private final class InboxListScrollController: ObservableObject {
+    @Published private(set) var showsBackToTop = false
+
+    private var state = InboxScrollToTopState()
+    private weak var scrollView: NSScrollView?
+    private var boundsObserver: NSObjectProtocol?
+
+    deinit {
+        if let observer = boundsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func attachIfNeeded(from anchor: NSView) {
+        if let existing = scrollView, existing.window != nil {
+            return
+        }
+        guard let found = findListScrollView(from: anchor) else { return }
+        attach(to: found)
+    }
+
+    func attach(to scrollView: NSScrollView) {
+        if self.scrollView === scrollView, boundsObserver != nil {
+            return
+        }
+        if let observer = boundsObserver {
+            NotificationCenter.default.removeObserver(observer)
+            boundsObserver = nil
+        }
+        self.scrollView = scrollView
+        let clipView = scrollView.contentView
+        clipView.postsBoundsChangedNotifications = true
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: clipView,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.syncFromScrollView()
+            }
+        }
+        syncFromScrollView()
+    }
+
+    func scrollToTop(animated: Bool) {
+        guard let scrollView else { return }
+        let topPoint = NSPoint(
+            x: scrollView.contentView.bounds.origin.x,
+            y: -scrollView.contentInsets.top
+        )
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                scrollView.contentView.animator().setBoundsOrigin(topPoint)
+            } completionHandler: { [weak scrollView] in
+                Task { @MainActor in
+                    guard let scrollView else { return }
+                    scrollView.reflectScrolledClipView(scrollView.contentView)
+                }
+            }
+        } else {
+            scrollView.contentView.scroll(to: topPoint)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+        reset()
+    }
+
+    func reset() {
+        state.reset()
+        if showsBackToTop {
+            showsBackToTop = false
+        }
+    }
+
+    private func syncFromScrollView() {
+        guard let scrollView else { return }
+        let topY = -scrollView.contentInsets.top
+        let scrolledY = Double(scrollView.contentView.bounds.origin.y - topY)
+        if state.update(offsetY: scrolledY) {
+            showsBackToTop = state.isVisible
+        }
+    }
+
+    private func findListScrollView(from anchor: NSView) -> NSScrollView? {
+        guard let window = anchor.window else { return nil }
+        let anchorRect = anchor.convert(anchor.bounds, to: nil)
+        guard !anchorRect.isEmpty else { return nil }
+
+        var ancestor: NSView? = anchor.superview
+        for _ in 0..<5 {
+            guard let container = ancestor else { break }
+            if let match = firstMatchingScrollView(in: container, intersecting: anchorRect) {
+                return match
+            }
+            if container === window.contentView || container is NSSplitView {
+                break
+            }
+            ancestor = container.superview
+        }
+        return nil
+    }
+
+    private func firstMatchingScrollView(in root: NSView, intersecting anchorRect: NSRect) -> NSScrollView? {
+        var queue: [NSView] = [root]
+        var index = 0
+        while index < queue.count {
+            let current = queue[index]
+            index += 1
+            if let scrollView = current as? NSScrollView,
+               scrollView.documentView is NSTableView {
+                let rect = scrollView.convert(scrollView.bounds, to: nil)
+                if rect.intersects(anchorRect) {
+                    return scrollView
+                }
+            }
+            queue.append(contentsOf: current.subviews)
+        }
+        return nil
+    }
+}
+
+private struct InboxScrollViewLocator: NSViewRepresentable {
+    let controller: InboxListScrollController
+
+    func makeNSView(context: Context) -> ScrollAnchorView {
+        let view = ScrollAnchorView()
+        view.onResolve = { [weak controller] anchor in
+            controller?.attachIfNeeded(from: anchor)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: ScrollAnchorView, context: Context) {
+        nsView.onResolve = { [weak controller] anchor in
+            controller?.attachIfNeeded(from: anchor)
+        }
+        nsView.scheduleResolve()
+    }
+
+    final class ScrollAnchorView: NSView {
+        var onResolve: ((NSView) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleResolve()
+        }
+
+        override func layout() {
+            super.layout()
+            scheduleResolve()
+        }
+
+        func scheduleResolve() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.onResolve?(self)
+            }
+        }
+    }
+}
+
+private struct InboxScrollToTopContainer<Content: View>: View {
+    let resetKey: String
+    let hasRows: Bool
+    let tokens: ThemeTokens
+    let reduceMotion: Bool
+    let content: () -> Content
+
+    @StateObject private var controller = InboxListScrollController()
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            content()
+                .background(InboxScrollViewLocator(controller: controller))
+
+            if hasRows && controller.showsBackToTop {
+                Button {
+                    controller.scrollToTop(animated: !reduceMotion)
+                } label: {
+                    Label("Back to top", systemImage: "arrow.up")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(.regularMaterial)
+                        )
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(tokens.hairlineStrong, lineWidth: 0.75)
+                        }
+                        .shadow(color: Color.black.opacity(0.14), radius: 8, y: 3)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 12)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                .accessibilityLabel("Back to top")
+                .help("Scroll back to the top of the list")
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: controller.showsBackToTop)
+        .onChange(of: resetKey) { _, _ in
+            controller.reset()
+        }
+        .onChange(of: hasRows) { _, next in
+            if !next {
+                controller.reset()
+            }
+        }
     }
 }
 #endif

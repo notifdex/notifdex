@@ -405,3 +405,27 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         self.assertIn("NSScrollView.willStartLiveScrollNotification", inbox_list)
         self.assertIn("InboxHoverGate", inbox_list)
         self.assertIn(".equatable()", inbox_list)
+
+    def test_single_selected_alert_exposes_row_and_detail_actions_and_scroll_to_top(self):
+        inbox_model = (APP_DIR / "InboxModel.swift").read_text(encoding="utf-8")
+        inbox_list = (APP_DIR / "InboxListView.swift").read_text(encoding="utf-8")
+        alert_detail = (APP_DIR / "AlertDetailView.swift").read_text(encoding="utf-8")
+
+        # Clicking a row in single-selection mode keeps row quick actions visible without requiring checkbox selection.
+        self.assertIn("isSelected: selected && !isMultiSelectUI", inbox_list)
+        self.assertIn("if isHovered || isSelected {", inbox_list)
+
+        # Single-alert detail pane exposes direct Flag, Save, and Hide actions (not just in multi-select mode).
+        detail_start = alert_detail.index("func alertDetail(_ alert: InboxEntry)")
+        detail_end = alert_detail.index("if model.mode == .hidden", detail_start)
+        detail_actions = alert_detail[detail_start:detail_end]
+        self.assertIn('alert.isFlagged ? "Unflag" : "Flag"', detail_actions)
+        self.assertIn('alert.saved ? "Saved" : "Save"', detail_actions)
+        self.assertIn('Button("Hide this alert")', detail_actions)
+        self.assertIn('Button("Create hide rule…")', detail_actions)
+
+        # Jump-to-top button uses local scroll controller + pure state hysteresis without invalidating WorkflowModel.
+        self.assertNotIn("scrollOffset", inbox_model)
+        self.assertIn("InboxScrollToTopState", inbox_list)
+        self.assertIn("Back to top", inbox_list)
+        self.assertIn("scrollToTop(", inbox_list)

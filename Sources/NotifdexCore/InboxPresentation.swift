@@ -190,3 +190,37 @@ public struct InboxHoverGate: Equatable {
         return true
     }
 }
+
+/// Pure hysteresis state for the Inbox "Back to top" floating button so scroll
+/// listeners only publish when visibility actually changes.
+public struct InboxScrollToTopState: Equatable {
+    public static let showThreshold: Double = 240
+    public static let hideThreshold: Double = 80
+
+    public private(set) var isVisible: Bool = false
+
+    public init(isVisible: Bool = false) {
+        self.isVisible = isVisible
+    }
+
+    /// Updates visibility from the current vertical scroll offset (in points).
+    /// Returns `true` iff `isVisible` changed.
+    @discardableResult
+    public mutating func update(offsetY: Double) -> Bool {
+        let clamped = max(0, offsetY)
+        let next: Bool
+        if isVisible {
+            next = clamped > Self.hideThreshold
+        } else {
+            next = clamped >= Self.showThreshold
+        }
+        guard next != isVisible else { return false }
+        isVisible = next
+        return true
+    }
+
+    /// Immediately hides the button (e.g., after jumping to top or switching tabs).
+    public mutating func reset() {
+        isVisible = false
+    }
+}

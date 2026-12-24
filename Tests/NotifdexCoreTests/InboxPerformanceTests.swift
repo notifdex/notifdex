@@ -379,4 +379,33 @@ final class InboxPerformanceTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(visited.count, 4)
     }
+
+    func testInboxScrollToTopStateEnforcesHysteresisAndReset() {
+        var state = InboxScrollToTopState()
+        XCTAssertFalse(state.isVisible)
+
+        // Small scrolls and negative overscroll stay hidden.
+        XCTAssertFalse(state.update(offsetY: -20))
+        XCTAssertFalse(state.isVisible)
+        XCTAssertFalse(state.update(offsetY: 120))
+        XCTAssertFalse(state.isVisible)
+
+        // Crossing show threshold reveals the button once.
+        XCTAssertTrue(state.update(offsetY: InboxScrollToTopState.showThreshold))
+        XCTAssertTrue(state.isVisible)
+
+        // Staying above hide threshold keeps it visible without extra transitions.
+        XCTAssertFalse(state.update(offsetY: 140))
+        XCTAssertTrue(state.isVisible)
+
+        // Scrolling back near the top hides it.
+        XCTAssertTrue(state.update(offsetY: InboxScrollToTopState.hideThreshold))
+        XCTAssertFalse(state.isVisible)
+
+        // Resetting clears visibility immediately.
+        _ = state.update(offsetY: 500)
+        XCTAssertTrue(state.isVisible)
+        state.reset()
+        XCTAssertFalse(state.isVisible)
+    }
 }

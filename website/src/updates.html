@@ -107,8 +107,52 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="watchos" aria-pressed="false">watchOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 26 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 27 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.7.1" rel="noopener">v0.7.1</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span>December 24, 2026</span>
+      </div>
+      <h2>macOS single-click Inbox actions &amp; Back to top, plus iOS architecture &amp; performance overhaul</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            <strong>Single-click Inbox actions:</strong> Clicking any alert in the Inbox now keeps
+            its right-side quick actions (<strong>Mark read/unread</strong>, <strong>Save</strong>,
+            and <strong>Hide</strong>) visible on the selected row without needing to hover or tick
+            the bulk-select checkbox, and exposes direct <strong>Flag</strong>, <strong>Save</strong>,
+            and <strong>Hide</strong> controls in the alert detail pane.
+          </li>
+          <li>
+            <strong>Back to top button:</strong> Scrolling down the Inbox list now reveals a
+            floating <strong>Back to top</strong> pill at the bottom of the feed so you can jump
+            straight back to your newest alerts in one click.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            <strong>Major performance &amp; architecture overhaul:</strong> Replaced the monolithic
+            app view model with feature-scoped <code>@Observable</code> stores (Inbox, People,
+            Today, Notes, and Settings) backed by a concurrent SQLite WAL read pool and domain-scoped
+            change events, eliminating main-thread database stalls.
+          </li>
+          <li>
+            <strong>Faster cold launch &amp; smoother scrolling:</strong> Added lazy tab loading
+            (zero eager SQLite queries on launch for inactive tabs), off-main-thread contacts and
+            avatar caching (<code>ContactAvatarCache</code>), and anchor-based Inbox pagination for
+            snappier launch, tab switching, and large-history scrolling.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios watchos">
       <div class="release-meta">

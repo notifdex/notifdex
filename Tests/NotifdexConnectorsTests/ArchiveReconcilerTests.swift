@@ -231,6 +231,84 @@ final class ArchiveReconcilerTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(linkC.confidence.score, 0.64)
     }
 
+    func testCombinedTitlePreservesSubtitleWhenBodyIsNonEmpty() throws {
+        // Verify helper formatting edge cases
+        XCTAssertEqual(
+            ArchiveObservationDescriptor.combinedTitle(title: "  monalisa  ", subtitle: "  CloudKit quota audit  "),
+            "monalisa — CloudKit quota audit"
+        )
+        XCTAssertEqual(
+            ArchiveObservationDescriptor.combinedTitle(title: "CloudKit quota audit", subtitle: "cloudkit quota audit"),
+            "CloudKit quota audit"
+        )
+        XCTAssertEqual(
+            ArchiveObservationDescriptor.combinedTitle(title: "monalisa", subtitle: "   "),
+            "monalisa"
+        )
+        XCTAssertEqual(
+            ArchiveObservationDescriptor.combinedTitle(title: "  ", subtitle: "notifdex/notifdex#500"),
+            "notifdex/notifdex#500"
+        )
+        XCTAssertEqual(
+            ArchiveObservationDescriptor.combinedTitle(title: " ", subtitle: ""),
+            ""
+        )
+
+        let store = try makeSeededStore()
+        defer { store.close() }
+        let reconciler = ArchiveReconciler(store: store)
+
+        // 1. Generic title + repo/subject in subtitle + non-empty body snippet -> reconciles cleanly
+        let obsGenericTitleWithSubtitle = ArchiveObservationDescriptor(
+            observationID: 351,
+            appID: "GitHub",
+            senderDisplayName: "GitHub Notifications",
+            senderHandle: nil,
+            title: ArchiveObservationDescriptor.combinedTitle(
+                title: "GitHub Notifications",
+                subtitle: "[notifdex/notifdex] CloudKit quota audit (#500)"
+            ),
+            bodyPreview: "Archive SQLite stays strictly local and never uploads",
+            observedAt: baseTime.addingTimeInterval(90)
+        )
+        let link1 = try XCTUnwrap(try reconciler.reconcile(obsGenericTitleWithSubtitle))
+        XCTAssertEqual(link1.conversationID, "acct-gh-1::github:notifdex/notifdex#500")
+        XCTAssertEqual(link1.archiveMessageID, "acct-gh-1::github:notifdex/notifdex#500::issue:5001")
+        XCTAssertEqual(link1.matchMethod, .subjectAndTimestamp)
+        XCTAssertEqual(try store.links(observationID: 351).count, 1)
+
+        // 2. Sender display name in title + truncated subject in subtitle + non-overlapping non-empty body
+        let obsTruncatedSubtitle = ArchiveObservationDescriptor(
+            observationID: 352,
+            appID: "GitHub",
+            senderDisplayName: "Alice Smith",
+            senderHandle: nil,
+            title: ArchiveObservationDescriptor.combinedTitle(
+                title: "Alice Smith",
+                subtitle: "Read-only GitHub connector"
+            ),
+            bodyPreview: "Mentioned you on an issue in notifdex/notifdex",
+            observedAt: baseTime.addingTimeInterval(30)
+        )
+        let link2 = try XCTUnwrap(try reconciler.reconcile(obsTruncatedSubtitle))
+        XCTAssertEqual(link2.conversationID, "acct-gh-1::github:notifdex/notifdex#434")
+        XCTAssertEqual(link2.archiveMessageID, "acct-gh-1::github:notifdex/notifdex#434::issue:1001")
+        XCTAssertEqual(link2.matchMethod, .subjectAndTimestamp)
+        XCTAssertEqual(try store.links(observationID: 352).count, 1)
+
+        // Contrast: without preserving subtitle, the same non-empty body observation would not match.
+        let obsDroppedSubtitle = ArchiveObservationDescriptor(
+            observationID: 353,
+            appID: "GitHub",
+            senderDisplayName: "Alice Smith",
+            senderHandle: nil,
+            title: "Alice Smith",
+            bodyPreview: "Mentioned you on an issue in notifdex/notifdex",
+            observedAt: baseTime.addingTimeInterval(30)
+        )
+        XCTAssertNil(try reconciler.reconcile(obsDroppedSubtitle))
+    }
+
     // MARK: - 4. Idempotency & Non-Destructive Invariant
 
     func testReconcileIsIdempotentAndLeavesArchiveMessagesUnchanged() throws {

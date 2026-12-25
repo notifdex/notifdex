@@ -556,4 +556,118 @@ final class ArchivePlaneIntegrationTests: XCTestCase {
         let backupExcluded = try archiveURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
         XCTAssertEqual(backupExcluded, true)
     }
+
+    // MARK: - 4. Regression: Subtitle-Bearing GitHub Observations Reconcile When Body Is Non-Empty
+
+    func testLiveReconciliationPreservesSubtitleWhenBodyIsNonEmpty() throws {
+        let captureURL = tempDir.appendingPathComponent("capture-subtitle.db")
+        let archiveURL = tempDir.appendingPathComponent("archive-subtitle.sqlite")
+
+        let captureStore = try CaptureStore(path: captureURL.path)
+        let archiveStore = try ArchiveStore(databaseURL: archiveURL)
+        defer { archiveStore.close() }
+
+        let accountID = "github:3003"
+        try archiveStore.upsertAccount(ConnectorAccount(
+            accountID: accountID,
+            providerID: "github",
+            accountHandle: "github:octocat",
+            enabledCapabilities: [.historyRead, .threadHydration]
+        ))
+
+        let conversationID = "\(accountID)::github:notifdex/notifdex#438"
+        let messageSentAt = fixedNow.addingTimeInterval(-90)
+        try archiveStore.applySyncBatch(
+            accountID: accountID,
+            conversations: [
+                ArchiveConversation(
+                    conversationID: conversationID,
+                    accountID: accountID,
+                    appID: "GitHub",
+                    providerThreadID: "github:notifdex/notifdex#438",
+                    subject: "Phase 1 Archive Plane convergence and guardrails",
+                    lastMessageAt: messageSentAt,
+                    isGroup: true
+                )
+            ],
+            messages: [
+                ArchiveMessage(
+                    messageID: "\(conversationID)::comment:8801",
+                    conversationID: conversationID,
+                    providerMessageID: "comment:8801",
+                    sourceTier: .officialAPI,
+                    direction: .inbound,
+                    senderHandle: "github:monalisa",
+                    bodyPlain: "Please preserve subtitle metadata during live reconciliation.",
+                    sentAt: messageSentAt
+                )
+            ],
+            participants: [
+                ArchiveParticipant(
+                    conversationID: conversationID,
+                    normalizedHandle: "github:monalisa",
+                    displayName: "Monalisa Octo"
+                )
+            ],
+            syncedAt: fixedNow
+        )
+
+        // Seed two realistic subtitle-bearing GitHub observations with non-empty bodies:
+        // 1) App-titled notification whose subtitle holds the PR subject + non-empty body snippet.
+        let (obs1ID, _, _) = try captureStore.recordDirectObservation(
+            sourceID: "mac-e2e:notificationcenter",
+            originDeviceID: "mac-e2e",
+            appLabel: "GitHub",
+            title: "GitHub Notifications",
+            subtitle: "Phase 1 Archive Plane convergence and guardrails",
+            body: "Please preserve subtitle metadata during live reconciliation.",
+            capturedAt: messageSentAt.addingTimeInterval(15).timeIntervalSince1970,
+            origin: .mac,
+            channel: .macosAX
+        )
+        // 2) Sender-titled notification whose subtitle holds repo#number + non-empty paraphrased body.
+        let (obs2ID, _, _) = try captureStore.recordDirectObservation(
+            sourceID: "mac-e2e:notificationcenter",
+            originDeviceID: "mac-e2e",
+            appLabel: "GitHub",
+            title: "monalisa",
+            subtitle: "notifdex/notifdex#438",
+            body: "Requested your review on this pull request.",
+            capturedAt: messageSentAt.addingTimeInterval(25).timeIntervalSince1970,
+            origin: .mac,
+            channel: .macosAX
+        )
+
+        let entries = try captureStore.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: 20))
+        // Construct descriptors using the exact live reconciliation mapping used on macOS & iOS.
+        let descriptors = entries.map { entry in
+            ArchiveObservationDescriptor(
+                observationID: entry.id,
+                appID: entry.app,
+                senderDisplayName: entry.title,
+                senderHandle: nil,
+                title: ArchiveObservationDescriptor.combinedTitle(
+                    title: entry.title,
+                    subtitle: entry.subtitle
+                ),
+                bodyPreview: entry.body.isEmpty ? entry.subtitle : entry.body,
+                observedAt: Date(timeIntervalSince1970: entry.capturedAt)
+            )
+        }
+
+        let reconciler = ArchiveReconciler(store: archiveStore)
+        let links = try reconciler.reconcile(observations: descriptors)
+        XCTAssertEqual(links.count, 2, "Both subtitle-bearing observations must reconcile into observation_archive_links")
+
+        let link1 = try XCTUnwrap(try archiveStore.links(observationID: obs1ID).first)
+        XCTAssertEqual(link1.conversationID, conversationID)
+        XCTAssertEqual(link1.archiveMessageID, "\(conversationID)::comment:8801")
+
+        let link2 = try XCTUnwrap(try archiveStore.links(observationID: obs2ID).first)
+        XCTAssertEqual(link2.conversationID, conversationID)
+        XCTAssertEqual(link2.archiveMessageID, "\(conversationID)::comment:8801")
+
+        XCTAssertNotNil(try archiveStore.thread(forObservationID: obs1ID))
+        XCTAssertNotNil(try archiveStore.thread(forObservationID: obs2ID))
+    }
 }

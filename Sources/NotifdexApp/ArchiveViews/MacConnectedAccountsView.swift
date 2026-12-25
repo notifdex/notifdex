@@ -288,7 +288,7 @@ struct MacConnectedAccountsView: View {
     private var patSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                SecureField("Paste GitHub Fine-Grained PAT", text: $formState.patDraft)
+                SecureField("Paste GitHub Classic Personal Access Token", text: $formState.patDraft)
                     .textFieldStyle(.roundedBorder)
 
                 Button(formState.isSubmittingAuth ? "Validating…" : "Validate & Connect") {
@@ -301,7 +301,7 @@ struct MacConnectedAccountsView: View {
                 )
             }
 
-            Text("Stored directly in macOS Keychain, cleared from memory immediately on save, and never displayed again.")
+            Text("Requires a Classic Personal Access Token with notifications and read:user scopes (plus optional repo for private repositories), or use OAuth Device Flow. Fine-Grained PATs are not supported by GitHub's /notifications endpoint. Stored only in macOS Keychain, cleared from memory immediately on save, and never displayed again.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -491,7 +491,7 @@ struct MacConnectedAccountsView: View {
         case .unauthorized, .tokenMissing, .tokenExpired:
             return "GitHub rejected the credential. Check your token or sign in again."
         case .forbidden:
-            return "Token lacks required read-only permissions (notifications, read:user)."
+            return "GitHub /notifications requires a Classic Personal Access Token (notifications and read:user scopes, plus optional repo for private repos) or OAuth Device Flow — Fine-Grained PATs are not supported."
         case .rateLimited, .deviceAuthSlowDown:
             return "GitHub API rate limit reached. Try again shortly."
         case .networkUnavailable, .timeout:

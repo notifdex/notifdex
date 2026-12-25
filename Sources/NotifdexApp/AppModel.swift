@@ -2241,7 +2241,10 @@ final class AppModel: ObservableObject {
                         appID: entry.app,
                         senderDisplayName: entry.title,
                         senderHandle: nil,
-                        title: entry.title,
+                        title: ArchiveObservationDescriptor.combinedTitle(
+                            title: entry.title,
+                            subtitle: entry.subtitle
+                        ),
                         bodyPreview: entry.body.isEmpty ? entry.subtitle : entry.body,
                         observedAt: Date(timeIntervalSince1970: entry.capturedAt)
                     )

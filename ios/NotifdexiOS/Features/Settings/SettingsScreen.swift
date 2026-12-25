@@ -5,8 +5,6 @@ struct SettingsScreen<CommunitySection: View>: View {
     let store: SettingsSyncStore
     var embedded: Bool = false
     var archiveRepository: ArchiveRepository? = nil
-    var isArchiveReadAccessEnabled: (String) -> Bool = { _ in false }
-    var onSetArchiveReadAccess: (String, Bool) -> Void = { _, _ in }
     var onToast: ((String) -> Void)? = nil
     var onShowWelcome: (() -> Void)? = nil
     var onOpenPrivacy: (() -> Void)? = nil
@@ -75,8 +73,6 @@ struct SettingsScreen<CommunitySection: View>: View {
             if let archiveRepository {
                 ConnectedAccountsSection(
                     archiveRepository: archiveRepository,
-                    isArchiveReadAccessEnabled: isArchiveReadAccessEnabled,
-                    onSetArchiveReadAccess: onSetArchiveReadAccess,
                     onToast: onToast
                 )
             }

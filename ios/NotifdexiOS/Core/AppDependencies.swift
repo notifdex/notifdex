@@ -49,7 +49,6 @@ final class AppDependencies {
     @ObservationIgnored private var archiveSyncTask: Task<Void, Never>?
     @ObservationIgnored private var lastArchiveSyncAttemptAt: Date?
     @ObservationIgnored private let archiveDatabaseURL: URL
-    @ObservationIgnored private let archiveDefaults: UserDefaults?
     @ObservationIgnored private var isSceneActive: Bool = false
     @ObservationIgnored private var darwinRegistered: Bool = false
     @ObservationIgnored private(set) var lastConfiguredAutoSync: (paired: Bool, autoEnabled: Bool)?
@@ -72,7 +71,6 @@ final class AppDependencies {
         self.isScreenshotDemo = isScreenshotDemo
 
         let resolvedDefaults = defaults ?? (isScreenshotDemo ? nil : .standard)
-        self.archiveDefaults = resolvedDefaults
         let resolvedArchiveURL = ArchiveRepository.defaultArchiveDatabaseURL(alongside: service.coreDatabaseURL)
         self.archiveDatabaseURL = resolvedArchiveURL
         let archiveTokenStore = KeychainTokenStore()
@@ -109,7 +107,10 @@ final class AppDependencies {
                         appID: entry.app,
                         senderDisplayName: entry.title,
                         senderHandle: nil,
-                        title: entry.title,
+                        title: ArchiveObservationDescriptor.combinedTitle(
+                            title: entry.title,
+                            subtitle: entry.subtitle
+                        ),
                         bodyPreview: entry.body.isEmpty ? entry.subtitle : entry.body,
                         observedAt: Date(timeIntervalSince1970: entry.capturedAt)
                     )
@@ -283,21 +284,6 @@ final class AppDependencies {
                 )
             }
         }
-    }
-
-    private static let archiveReadPreferencePrefix = "notifdex.ios.archive.readAccess."
-
-    /// Default-OFF per-provider local archive read-access preference (local boolean only; never stores secrets).
-    func isArchiveReadAccessEnabled(forProvider providerID: String) -> Bool {
-        let normalized = ArchiveHandleNormalizer.normalize(providerID)
-        guard !normalized.isEmpty, let archiveDefaults else { return false }
-        return archiveDefaults.bool(forKey: Self.archiveReadPreferencePrefix + normalized)
-    }
-
-    func setArchiveReadAccess(_ enabled: Bool, forProvider providerID: String) {
-        let normalized = ArchiveHandleNormalizer.normalize(providerID)
-        guard !normalized.isEmpty, let archiveDefaults else { return }
-        archiveDefaults.set(enabled, forKey: Self.archiveReadPreferencePrefix + normalized)
     }
 
     func reconfigureAutoSync() {

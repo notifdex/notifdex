@@ -10,18 +10,15 @@ import UIKit
 /// - Tokens are validated and stored strictly in `KeychainTokenStore` via `ArchiveRepository`.
 /// - PAT input is cleared from memory immediately on save and never displayed back.
 /// - Status badges map strictly from non-PII `ConnectorErrorCode` values.
-/// - "Allow Local Archive Access" defaults OFF and is completely independent of notification allowlists (#334).
 struct ConnectedAccountsSection: View {
     private enum AuthMode: String, CaseIterable, Identifiable {
-        case pat = "Token (PAT)"
-        case deviceFlow = "Device Flow"
+        case pat = "Classic PAT"
+        case deviceFlow = "OAuth Device Flow"
         var id: String { rawValue }
     }
 
     let archiveRepository: ArchiveRepository
     let defaultGitHubClientID: String
-    let isArchiveReadAccessEnabled: (String) -> Bool
-    let onSetArchiveReadAccess: (String, Bool) -> Void
     let onToast: ((String) -> Void)?
 
     @Environment(\.openURL) private var openURL
@@ -43,14 +40,10 @@ struct ConnectedAccountsSection: View {
     init(
         archiveRepository: ArchiveRepository,
         defaultGitHubClientID: String = "",
-        isArchiveReadAccessEnabled: @escaping (String) -> Bool = { _ in false },
-        onSetArchiveReadAccess: @escaping (String, Bool) -> Void = { _, _ in },
         onToast: ((String) -> Void)? = nil
     ) {
         self.archiveRepository = archiveRepository
         self.defaultGitHubClientID = defaultGitHubClientID
-        self.isArchiveReadAccessEnabled = isArchiveReadAccessEnabled
-        self.onSetArchiveReadAccess = onSetArchiveReadAccess
         self.onToast = onToast
         _clientIDDraft = State(initialValue: defaultGitHubClientID)
     }
@@ -89,10 +82,23 @@ struct ConnectedAccountsSection: View {
                 )
                 .font(.subheadline.weight(.medium))
             }
+
+            if let inlineErrorCode {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(NotifdexTheme.vermilion)
+                        .padding(.top, 1)
+                    Text(nonPIIErrorMessage(for: inlineErrorCode))
+                        .font(.caption)
+                        .foregroundStyle(NotifdexTheme.vermilion)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 2)
+            }
         } header: {
             Text("Connected Accounts")
         } footer: {
-            Text("Archive history is stored locally on this device and never uploaded to iCloud. External read-only archive access is off by default and separate from notification allowlists.")
+            Text("Archive history is stored locally on this device and never uploaded to iCloud.")
         }
         .confirmationDialog(
             "Disconnect \(pendingDisconnectAccount?.accountHandle ?? "account")?",
@@ -199,25 +205,6 @@ struct ConnectedAccountsSection: View {
                 .controlSize(.small)
                 .disabled(isSyncing)
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(
-                    "Allow Local Archive Read Access",
-                    isOn: Binding(
-                        get: { isArchiveReadAccessEnabled(account.providerID) },
-                        set: { enabled in
-                            onSetArchiveReadAccess(account.providerID, enabled)
-                        }
-                    )
-                )
-                .font(.footnote.weight(.medium))
-
-                Text("Default off. Local-only, read-only archive access — independent of your notification allowlists.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 2)
         }
         .padding(.vertical, 4)
     }
@@ -242,29 +229,18 @@ struct ConnectedAccountsSection: View {
             } else {
                 deviceFlowConnectForm
             }
-
-            if let inlineErrorCode {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(NotifdexTheme.vermilion)
-                    Text(nonPIIErrorMessage(for: inlineErrorCode))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
         }
         .padding(.vertical, 6)
     }
 
     private var patConnectForm: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SecureField("Paste GitHub Fine-Grained PAT", text: $patDraft)
+            SecureField("Paste GitHub Classic Personal Access Token", text: $patDraft)
                 .textContentType(.password)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
 
-            Text("Stored directly in this device's Keychain, cleared from memory immediately on save, and never displayed again.")
+            Text("Requires a Classic Personal Access Token with notifications and read:user scopes (plus optional repo for private repositories), or use OAuth Device Flow. Fine-Grained PATs are not supported by GitHub's /notifications endpoint. Stored only in this device's Keychain, cleared from memory immediately on save, and never displayed again.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -454,21 +430,24 @@ struct ConnectedAccountsSection: View {
     }
 
     private func syncAccount(_ account: ConnectorAccount) async {
+        inlineErrorCode = nil
         syncingAccountIDs.insert(account.accountID)
         defer { syncingAccountIDs.remove(account.accountID) }
         do {
             _ = try await archiveRepository.triggerIncrementalSync(accountID: account.accountID)
+            inlineErrorCode = nil
             await loadAccounts()
             onToast?("Synced \(providerDisplayName(account.providerID)) archive.")
         } catch {
             await loadAccounts()
+            inlineErrorCode = extractErrorCode(error)
         }
     }
 
     private func disconnect(_ account: ConnectorAccount) async {
+        inlineErrorCode = nil
         do {
             try await archiveRepository.disconnectAccount(accountID: account.accountID)
-            onSetArchiveReadAccess(account.providerID, false)
             await loadAccounts()
             onToast?("Disconnected \(providerDisplayName(account.providerID)) account.")
         } catch {
@@ -507,7 +486,7 @@ struct ConnectedAccountsSection: View {
         case .unauthorized, .tokenMissing, .tokenExpired:
             return "GitHub rejected the credential. Check your token or sign in again."
         case .forbidden:
-            return "Token lacks required read-only permissions (notifications, read:user)."
+            return "GitHub /notifications requires a Classic Personal Access Token (notifications and read:user scopes, plus optional repo for private repos) or OAuth Device Flow — Fine-Grained PATs are not supported."
         case .rateLimited, .deviceAuthSlowDown:
             return "GitHub API rate limit reached. Try again shortly."
         case .networkUnavailable, .timeout:

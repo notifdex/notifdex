@@ -299,8 +299,6 @@ private struct SetupHubView: View {
                         store: dependencies.settingsStore,
                         embedded: true,
                         archiveRepository: dependencies.archiveRepository,
-                        isArchiveReadAccessEnabled: { dependencies.isArchiveReadAccessEnabled(forProvider: $0) },
-                        onSetArchiveReadAccess: { dependencies.setArchiveReadAccess($1, forProvider: $0) },
                         onToast: { dependencies.showToast($0) },
                         onShowWelcome: onShowWelcome,
                         onOpenPrivacy: { section = .privacy },

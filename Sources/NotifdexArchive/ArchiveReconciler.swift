@@ -37,6 +37,26 @@ public struct ArchiveObservationDescriptor: Equatable, Hashable, Sendable {
         self.providerMessageID = providerMessageID
         self.sourceURL = sourceURL
     }
+
+    /// Combines non-empty trimmed `title` and `subtitle` so repo/issue subjects stored in
+    /// notification subtitles are preserved during reconciliation even when `body` is non-empty.
+    public static func combinedTitle(title: String, subtitle: String) -> String {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSubtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (trimmedTitle.isEmpty, trimmedSubtitle.isEmpty) {
+        case (false, false):
+            if trimmedTitle.caseInsensitiveCompare(trimmedSubtitle) == .orderedSame {
+                return trimmedTitle
+            }
+            return "\(trimmedTitle) — \(trimmedSubtitle)"
+        case (false, true):
+            return trimmedTitle
+        case (true, false):
+            return trimmedSubtitle
+        case (true, true):
+            return ""
+        }
+    }
 }
 
 /// `PersonChannels`-compatible handle projection derived from an `ArchiveParticipant` (e.g. `github:octocat`).
@@ -711,6 +731,27 @@ public final class ArchiveReconciler: Sendable {
                 let ratio = Double(overlap) / Double(min(subjectTokens.count, titleTokens.count))
                 if ratio >= 0.6 && overlap >= 2 {
                     return true
+                }
+            }
+            // Also inspect subtitle segments when title and subtitle are combined via " — ".
+            let titleSegments = observationTitle
+                .components(separatedBy: " — ")
+                .dropFirst()
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let appLower = conversation.appID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            for segment in titleSegments {
+                let segmentLower = segment.lowercased()
+                if segmentLower.count >= 4 && segmentLower != appLower && subject.contains(segmentLower) {
+                    return true
+                }
+                let segmentTokens = normalizedTokens(segment)
+                if !subjectTokens.isEmpty && !segmentTokens.isEmpty {
+                    let overlap = subjectTokens.intersection(segmentTokens).count
+                    let ratio = Double(overlap) / Double(min(subjectTokens.count, segmentTokens.count))
+                    if ratio >= 0.6 && overlap >= 2 {
+                        return true
+                    }
                 }
             }
         }

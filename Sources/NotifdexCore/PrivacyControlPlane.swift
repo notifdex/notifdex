@@ -228,6 +228,10 @@ public struct LocalAgentPrivacySpec: Codable, Equatable, Sendable {
     public var protections: AgentProtectionFlags
     public var blockedWords: [String]
     public var appOverrides: [String: AgentAppPolicyOverride]
+    /// Independent default-deny per-provider archive access allowlist (e.g. `["github": true]`).
+    /// Strictly decoupled from notification `allowedApps`: enabling an app for notifications
+    /// never grants archive access. Missing/absent provider keys always default to `false`.
+    public var archiveAccessEnabled: [String: Bool]
 
     public init(
         schemaVersion: Int = AgentReadPolicy.currentSchemaVersion,
@@ -238,7 +242,8 @@ public struct LocalAgentPrivacySpec: Codable, Equatable, Sendable {
         maxLookbackHours: Int? = 168,
         protections: AgentProtectionFlags = AgentProtectionFlags(),
         blockedWords: [String] = [],
-        appOverrides: [String: AgentAppPolicyOverride] = [:]
+        appOverrides: [String: AgentAppPolicyOverride] = [:],
+        archiveAccessEnabled: [String: Bool] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.enabled = enabled
@@ -260,6 +265,47 @@ public struct LocalAgentPrivacySpec: Codable, Equatable, Sendable {
             }
         }
         self.appOverrides = normalizedOverrides
+        self.archiveAccessEnabled = Self.normalizeArchiveAccess(archiveAccessEnabled)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case enabled
+        case allowedApps
+        case allowedWorkspaceIDs
+        case maxLimit
+        case maxLookbackHours
+        case protections
+        case blockedWords
+        case appOverrides
+        case archiveAccessEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? AgentReadPolicy.currentSchemaVersion
+        let decodedEnabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        let decodedAllowedApps = try c.decodeIfPresent([String].self, forKey: .allowedApps)
+        let decodedWorkspaces = try c.decodeIfPresent([String].self, forKey: .allowedWorkspaceIDs)
+        let decodedMaxLimit = try c.decodeIfPresent(Int.self, forKey: .maxLimit) ?? 25
+        let decodedLookback = try c.decodeIfPresent(Int.self, forKey: .maxLookbackHours)
+        let decodedProtections = try c.decodeIfPresent(AgentProtectionFlags.self, forKey: .protections)
+            ?? AgentProtectionFlags()
+        let decodedBlockedWords = try c.decodeIfPresent([String].self, forKey: .blockedWords) ?? []
+        let decodedOverrides = try c.decodeIfPresent([String: AgentAppPolicyOverride].self, forKey: .appOverrides) ?? [:]
+        let decodedArchiveAccess = try c.decodeIfPresent([String: Bool].self, forKey: .archiveAccessEnabled) ?? [:]
+        self.init(
+            schemaVersion: decodedVersion,
+            enabled: decodedEnabled,
+            allowedApps: decodedAllowedApps,
+            allowedWorkspaceIDs: decodedWorkspaces,
+            maxLimit: decodedMaxLimit,
+            maxLookbackHours: decodedLookback,
+            protections: decodedProtections,
+            blockedWords: decodedBlockedWords,
+            appOverrides: decodedOverrides,
+            archiveAccessEnabled: decodedArchiveAccess
+        )
     }
 
     public init(from policy: AgentReadPolicy) {
@@ -272,7 +318,8 @@ public struct LocalAgentPrivacySpec: Codable, Equatable, Sendable {
             maxLookbackHours: policy.maxLookbackHours,
             protections: policy.protections,
             blockedWords: policy.blockedWords,
-            appOverrides: policy.appOverrides
+            appOverrides: policy.appOverrides,
+            archiveAccessEnabled: policy.archiveAccessEnabled
         )
     }
 
@@ -290,8 +337,47 @@ public struct LocalAgentPrivacySpec: Codable, Equatable, Sendable {
             maxLookbackHours: maxLookbackHours,
             protections: protections,
             blockedWords: blockedWords,
-            appOverrides: appOverrides
+            appOverrides: appOverrides,
+            archiveAccessEnabled: archiveAccessEnabled
         )
+    }
+
+    public static func normalizeArchiveProviderID(_ providerID: String) -> String {
+        providerID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public static func normalizeArchiveAccess(_ raw: [String: Bool]) -> [String: Bool] {
+        var normalized: [String: Bool] = [:]
+        for (provider, isEnabled) in raw {
+            let key = normalizeArchiveProviderID(provider)
+            guard !key.isEmpty else { continue }
+            normalized[key] = isEnabled
+        }
+        return normalized
+    }
+
+    /// Fail-closed check for connector archive access.
+    /// Requires both the global local-agent switch (`enabled == true`) AND an explicit
+    /// `archiveAccessEnabled[normalizedProvider] == true`. Never inherits from `allowedApps`.
+    public func isArchiveAccessEnabled(forProvider providerID: String) -> Bool {
+        guard enabled else { return false }
+        let key = Self.normalizeArchiveProviderID(providerID)
+        guard !key.isEmpty else { return false }
+        return archiveAccessEnabled[key] == true
+    }
+
+    public mutating func setArchiveAccessEnabled(_ isEnabled: Bool, forProvider providerID: String) {
+        let key = Self.normalizeArchiveProviderID(providerID)
+        guard !key.isEmpty else { return }
+        archiveAccessEnabled[key] = isEnabled
+    }
+
+    public var enabledArchiveProviders: Set<String> {
+        guard enabled else { return [] }
+        return Set(archiveAccessEnabled.compactMap { key, value in
+            let normalized = Self.normalizeArchiveProviderID(key)
+            return (!normalized.isEmpty && value) ? normalized : nil
+        })
     }
 
     public var isLegacyUnrestrictedAllowlist: Bool {
@@ -396,6 +482,28 @@ public struct PrivacyPolicySpec: Codable, Equatable, Sendable {
         } else {
             self.updateChecks = decodedUpdateChecks
         }
+    }
+
+    /// Independent default-deny per-provider archive access map projected from `localAgent`.
+    /// Always empty on platforms that do not support local agent access.
+    public var archiveAccessEnabled: [String: Bool] {
+        get {
+            guard platform.supportsLocalAgent else { return [:] }
+            return localAgent?.archiveAccessEnabled ?? [:]
+        }
+        set {
+            guard platform.supportsLocalAgent else { return }
+            var agent = localAgent ?? LocalAgentPrivacySpec.defaultSecure(enabled: false)
+            agent.archiveAccessEnabled = LocalAgentPrivacySpec.normalizeArchiveAccess(newValue)
+            localAgent = agent
+        }
+    }
+
+    /// Fail-closed check for connector archive access on this privacy policy specification.
+    /// Strictly decoupled from notification `allowedApps`.
+    public func isArchiveAccessEnabled(forProvider providerID: String) -> Bool {
+        guard platform.supportsLocalAgent, let localAgent else { return false }
+        return localAgent.isArchiveAccessEnabled(forProvider: providerID)
     }
 }
 

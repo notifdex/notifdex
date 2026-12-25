@@ -10,7 +10,7 @@ import UIKit
 /// - Tokens are validated and stored strictly in `KeychainTokenStore` via `ArchiveRepository`.
 /// - PAT input is cleared from memory immediately on save and never displayed back.
 /// - Status badges map strictly from non-PII `ConnectorErrorCode` values.
-/// - "Allow Local MCP Archive Access" defaults OFF and is completely independent of notification allowlists (#334).
+/// - "Allow Local Archive Access" defaults OFF and is completely independent of notification allowlists (#334).
 struct ConnectedAccountsSection: View {
     private enum AuthMode: String, CaseIterable, Identifiable {
         case pat = "Token (PAT)"
@@ -20,8 +20,8 @@ struct ConnectedAccountsSection: View {
 
     let archiveRepository: ArchiveRepository
     let defaultGitHubClientID: String
-    let isMCPArchiveAccessEnabled: (String) -> Bool
-    let onSetMCPArchiveAccess: (String, Bool) -> Void
+    let isArchiveReadAccessEnabled: (String) -> Bool
+    let onSetArchiveReadAccess: (String, Bool) -> Void
     let onToast: ((String) -> Void)?
 
     @Environment(\.openURL) private var openURL
@@ -43,14 +43,14 @@ struct ConnectedAccountsSection: View {
     init(
         archiveRepository: ArchiveRepository,
         defaultGitHubClientID: String = "",
-        isMCPArchiveAccessEnabled: @escaping (String) -> Bool = { _ in false },
-        onSetMCPArchiveAccess: @escaping (String, Bool) -> Void = { _, _ in },
+        isArchiveReadAccessEnabled: @escaping (String) -> Bool = { _ in false },
+        onSetArchiveReadAccess: @escaping (String, Bool) -> Void = { _, _ in },
         onToast: ((String) -> Void)? = nil
     ) {
         self.archiveRepository = archiveRepository
         self.defaultGitHubClientID = defaultGitHubClientID
-        self.isMCPArchiveAccessEnabled = isMCPArchiveAccessEnabled
-        self.onSetMCPArchiveAccess = onSetMCPArchiveAccess
+        self.isArchiveReadAccessEnabled = isArchiveReadAccessEnabled
+        self.onSetArchiveReadAccess = onSetArchiveReadAccess
         self.onToast = onToast
         _clientIDDraft = State(initialValue: defaultGitHubClientID)
     }
@@ -92,7 +92,7 @@ struct ConnectedAccountsSection: View {
         } header: {
             Text("Connected Accounts")
         } footer: {
-            Text("Archive history is stored locally on this device and never uploaded to iCloud. Local MCP archive access is off by default and separate from notification allowlists.")
+            Text("Archive history is stored locally on this device and never uploaded to iCloud. External read-only archive access is off by default and separate from notification allowlists.")
         }
         .confirmationDialog(
             "Disconnect \(pendingDisconnectAccount?.accountHandle ?? "account")?",
@@ -202,17 +202,17 @@ struct ConnectedAccountsSection: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(
-                    "Allow Local MCP Archive Access",
+                    "Allow Local Archive Read Access",
                     isOn: Binding(
-                        get: { isMCPArchiveAccessEnabled(account.providerID) },
+                        get: { isArchiveReadAccessEnabled(account.providerID) },
                         set: { enabled in
-                            onSetMCPArchiveAccess(account.providerID, enabled)
+                            onSetArchiveReadAccess(account.providerID, enabled)
                         }
                     )
                 )
                 .font(.footnote.weight(.medium))
 
-                Text("Default off. Local-only, read-only access for local AI tools via MCP — independent of your notification allowlists.")
+                Text("Default off. Local-only, read-only archive access — independent of your notification allowlists.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -468,7 +468,7 @@ struct ConnectedAccountsSection: View {
     private func disconnect(_ account: ConnectorAccount) async {
         do {
             try await archiveRepository.disconnectAccount(accountID: account.accountID)
-            onSetMCPArchiveAccess(account.providerID, false)
+            onSetArchiveReadAccess(account.providerID, false)
             await loadAccounts()
             onToast?("Disconnected \(providerDisplayName(account.providerID)) account.")
         } catch {

@@ -1,4 +1,6 @@
 import Foundation
+import NotifdexArchive
+import NotifdexConnectors
 import Observation
 import SwiftUI
 import UIKit
@@ -27,6 +29,7 @@ final class AppDependencies {
     @ObservationIgnored let todayCalendarRepository: TodayCalendarRepository
     @ObservationIgnored let notesRepository: NotesRepository
     @ObservationIgnored let settingsSyncRepository: SettingsSyncRepository
+    @ObservationIgnored let archiveRepository: ArchiveRepository
     @ObservationIgnored let contactAvatarCache: ContactAvatarCache
     @ObservationIgnored let isScreenshotDemo: Bool
 
@@ -43,6 +46,10 @@ final class AppDependencies {
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var autoSyncEngine: AutoSyncEngine?
     @ObservationIgnored private var sceneActivationTask: Task<Void, Never>?
+    @ObservationIgnored private var archiveSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var lastArchiveSyncAttemptAt: Date?
+    @ObservationIgnored private let archiveDatabaseURL: URL
+    @ObservationIgnored private let archiveDefaults: UserDefaults?
     @ObservationIgnored private var isSceneActive: Bool = false
     @ObservationIgnored private var darwinRegistered: Bool = false
     @ObservationIgnored private(set) var lastConfiguredAutoSync: (paired: Bool, autoEnabled: Bool)?
@@ -65,6 +72,53 @@ final class AppDependencies {
         self.isScreenshotDemo = isScreenshotDemo
 
         let resolvedDefaults = defaults ?? (isScreenshotDemo ? nil : .standard)
+        self.archiveDefaults = resolvedDefaults
+        let resolvedArchiveURL = ArchiveRepository.defaultArchiveDatabaseURL(alongside: service.coreDatabaseURL)
+        self.archiveDatabaseURL = resolvedArchiveURL
+        let archiveTokenStore = KeychainTokenStore()
+        let githubConnector = GitHubConnector(
+            tokenStore: archiveTokenStore,
+            configuration: GitHubConnectorConfiguration(cursorScope: ArchiveRepository.defaultCursorScope)
+        )
+        let repo = ArchiveRepository(
+            databaseURL: resolvedArchiveURL,
+            changeBus: service.changeBus,
+            tokenStore: archiveTokenStore,
+            connectors: [githubConnector.providerID: githubConnector]
+        )
+        self.archiveRepository = repo
+
+        // Wire read-only post-sync reconciliation without touching CaptureStore or opening SQLite eagerly.
+        let inboxRepoForReconcile = service.inboxRepository
+        repo.setReconcileHandler { [weak repo] batch in
+            guard let repo, !batch.conversations.isEmpty || !batch.messages.isEmpty else { return }
+            do {
+                let page = try await inboxRepoForReconcile.fetchPage(
+                    scope: .inbox(app: nil, saved: false),
+                    readFilter: .all,
+                    search: "",
+                    order: .newestFirst,
+                    limit: 200,
+                    after: nil,
+                    includeUnreadCount: false
+                )
+                let descriptors: [ArchiveObservationDescriptor] = page.items.map { item in
+                    let entry = item.primary
+                    return ArchiveObservationDescriptor(
+                        observationID: entry.id,
+                        appID: entry.app,
+                        senderDisplayName: entry.title,
+                        senderHandle: nil,
+                        title: entry.title,
+                        bodyPreview: entry.body.isEmpty ? entry.subtitle : entry.body,
+                        observedAt: Date(timeIntervalSince1970: entry.capturedAt)
+                    )
+                }
+                _ = try await repo.reconcileObservations(descriptors)
+            } catch {
+                // Reconciliation is best-effort and must never fail or log PII.
+            }
+        }
 
         // Create stores with zero eager SQLite queries — each store loads lazily when its tab becomes active.
         var toastRelay: ((String, IOSTriageUndoAction?) -> Void)?
@@ -130,6 +184,8 @@ final class AppDependencies {
     deinit {
         toastDismissTask?.cancel()
         sceneActivationTask?.cancel()
+        archiveSyncTask?.cancel()
+        archiveRepository.closeStore()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
         }
@@ -163,6 +219,8 @@ final class AppDependencies {
             isSceneActive = false
             sceneActivationTask?.cancel()
             sceneActivationTask = nil
+            archiveSyncTask?.cancel()
+            archiveSyncTask = nil
             if let engine = autoSyncEngine {
                 Task {
                     await engine.configure(paired: settingsStore.isSyncPaired, autoEnabled: false)
@@ -197,6 +255,49 @@ final class AppDependencies {
         Task { @MainActor [weak self] in
             await self?.settingsStore.runAutomaticCleanupIfDue(afterSyncSettle: true)
         }
+        scheduleDebouncedArchiveSyncIfDue()
+    }
+
+    /// Triggers an off-main-actor incremental archive sync at most once per 5 minutes when
+    /// `archive.sqlite` already exists and has connected accounts. Strictly a no-op on fresh/cold launch.
+    func scheduleDebouncedArchiveSyncIfDue(debounceSeconds: TimeInterval = 300) {
+        guard !isScreenshotDemo, isSceneActive else { return }
+        guard FileManager.default.fileExists(atPath: archiveDatabaseURL.path) else { return }
+        let now = Date()
+        if let last = lastArchiveSyncAttemptAt, now.timeIntervalSince(last) < debounceSeconds {
+            return
+        }
+        lastArchiveSyncAttemptAt = now
+        let repo = archiveRepository
+        archiveSyncTask?.cancel()
+        archiveSyncTask = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            guard let accounts = try? await repo.connectedAccounts(), !accounts.isEmpty else {
+                return
+            }
+            for account in accounts {
+                guard !Task.isCancelled else { return }
+                _ = try? await repo.triggerIncrementalSync(
+                    accountID: account.accountID,
+                    cursorScope: ArchiveRepository.defaultCursorScope
+                )
+            }
+        }
+    }
+
+    private static let archiveReadPreferencePrefix = "notifdex.ios.archive.readAccess."
+
+    /// Default-OFF per-provider local archive read-access preference (local boolean only; never stores secrets).
+    func isArchiveReadAccessEnabled(forProvider providerID: String) -> Bool {
+        let normalized = ArchiveHandleNormalizer.normalize(providerID)
+        guard !normalized.isEmpty, let archiveDefaults else { return false }
+        return archiveDefaults.bool(forKey: Self.archiveReadPreferencePrefix + normalized)
+    }
+
+    func setArchiveReadAccess(_ enabled: Bool, forProvider providerID: String) {
+        let normalized = ArchiveHandleNormalizer.normalize(providerID)
+        guard !normalized.isEmpty, let archiveDefaults else { return }
+        archiveDefaults.set(enabled, forKey: Self.archiveReadPreferencePrefix + normalized)
     }
 
     func reconfigureAutoSync() {

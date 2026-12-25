@@ -102,6 +102,19 @@ public final class ArchiveRepository: @unchecked Sendable {
         store?.close()
     }
 
+    /// Reconciles read-only observation descriptors against the local archive store without mutating observations.
+    @discardableResult
+    public func reconcileObservations(
+        _ descriptors: [ArchiveObservationDescriptor],
+        configuration: ArchiveReconcilerConfiguration = ArchiveReconcilerConfiguration()
+    ) async throws -> [ObservationArchiveLink] {
+        guard !descriptors.isEmpty else { return [] }
+        return try await performStoreWrite { store in
+            let reconciler = ArchiveReconciler(store: store, configuration: configuration)
+            return try reconciler.reconcile(observations: descriptors)
+        }
+    }
+
     // MARK: - Handle Normalization Helpers
 
     /// Extracts deduplicated archive lookup handles from a person's saved `PersonIdentity` entries.
@@ -303,14 +316,14 @@ public final class ArchiveRepository: @unchecked Sendable {
             throw ConnectorError(code: .unsupportedCapability, context: "connector_not_registered")
         }
 
-        let existingCursor = try await performStoreRead { store in
-            try store.cursor(accountID: account.accountID, scope: cursorScope)
+        let existingCheckpoint = try await performStoreRead { store in
+            try store.syncCheckpoint(accountID: account.accountID, scope: cursorScope)
         }
 
         do {
             let batch = try await connector.syncIncremental(
                 accountID: account.accountID,
-                cursor: existingCursor
+                checkpoint: existingCheckpoint
             )
             try await performStoreWrite { store in
                 try store.applySyncBatch(
@@ -318,7 +331,7 @@ public final class ArchiveRepository: @unchecked Sendable {
                     conversations: batch.conversations,
                     messages: batch.messages,
                     participants: batch.participants,
-                    cursor: batch.nextCursor,
+                    checkpoint: batch.nextCursor,
                     syncedAt: batch.fetchedAt
                 )
             }

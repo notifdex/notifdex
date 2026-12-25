@@ -101,7 +101,8 @@ struct RootTabView: View {
 
             PeopleDirectoryScreen(
                 store: dependencies.peopleStore,
-                alertActions: peopleAlertActions
+                alertActions: peopleAlertActions,
+                archiveRepository: dependencies.archiveRepository
             )
             .tabItem {
                 Label("People", systemImage: "person.2.fill")
@@ -297,6 +298,10 @@ private struct SetupHubView: View {
                     SettingsScreen(
                         store: dependencies.settingsStore,
                         embedded: true,
+                        archiveRepository: dependencies.archiveRepository,
+                        isArchiveReadAccessEnabled: { dependencies.isArchiveReadAccessEnabled(forProvider: $0) },
+                        onSetArchiveReadAccess: { dependencies.setArchiveReadAccess($1, forProvider: $0) },
+                        onToast: { dependencies.showToast($0) },
                         onShowWelcome: onShowWelcome,
                         onOpenPrivacy: { section = .privacy },
                         onSyncNow: { dependencies.syncNowWithCloudKit() },

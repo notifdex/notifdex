@@ -33,6 +33,7 @@ struct SettingsModalView: View {
             model.refreshSyncState()
             model.refreshStorageUsage()
             model.refreshAgentAccess()
+            model.refreshArchiveAccounts()
         }
     }
 
@@ -219,6 +220,31 @@ struct SettingsModalView: View {
                     recoveryTab
                 case .sync:
                     syncTab
+                case .accounts:
+                    MacConnectedAccountsView(
+                        accounts: model.archiveAccounts,
+                        syncingAccountIDs: model.syncingArchiveAccountIDs,
+                        isMCPArchiveAccessEnabled: { model.isMCPArchiveAccessEnabled(forProvider: $0) },
+                        onSetMCPArchiveAccess: { model.setMCPArchiveAccess($1, forProvider: $0) },
+                        onConnectGitHubPAT: { pat in
+                            try await model.connectGitHubArchiveAccount(pat: pat)
+                        },
+                        onStartGitHubDeviceAuth: { clientID in
+                            try await model.startGitHubArchiveDeviceAuth(clientID: clientID)
+                        },
+                        onCompleteGitHubDeviceAuth: { clientID, response in
+                            try await model.completeGitHubArchiveDeviceAuth(clientID: clientID, response: response)
+                        },
+                        onSyncAccount: { accountID in
+                            try await model.syncArchiveAccount(accountID: accountID)
+                        },
+                        onDisconnectAccount: { accountID in
+                            try await model.disconnectArchiveAccount(accountID: accountID)
+                        },
+                        onRefreshAccounts: {
+                            await model.refreshArchiveAccountsAsync()
+                        }
+                    )
                 case .storage:
                     StorageManagementView(model: model)
                 case .agents:

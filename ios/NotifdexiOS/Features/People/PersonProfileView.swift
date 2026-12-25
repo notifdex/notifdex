@@ -33,6 +33,7 @@ struct PersonProfileView: View {
     let person: PersonRecord
     let store: PeopleStore
     let alertActions: PersonProfileAlertActions
+    let archiveRepository: ArchiveRepository?
     @Environment(\.dismiss) private var dismiss
 
     @State private var showingAddNote = false
@@ -57,10 +58,16 @@ struct PersonProfileView: View {
     @State private var hasLoadedProfile = false
     @State private var loadErrorMessage: String?
 
-    init(person: PersonRecord, store: PeopleStore, alertActions: PersonProfileAlertActions) {
+    init(
+        person: PersonRecord,
+        store: PeopleStore,
+        alertActions: PersonProfileAlertActions,
+        archiveRepository: ArchiveRepository? = nil
+    ) {
         self.person = person
         self.store = store
         self.alertActions = alertActions
+        self.archiveRepository = archiveRepository
         let memberIDs = store.workspaceIDsByPerson[person.id] ?? []
         _workspaces = State(initialValue: store.workspaces.filter { memberIDs.contains($0.id) })
         _identities = State(initialValue: store.identitiesByPerson[person.id] ?? [])
@@ -120,6 +127,14 @@ struct PersonProfileView: View {
                 alertActions: alertActions,
                 onInspect: { inspectedAlert = $0 }
             )
+            if let archiveRepository {
+                PersonArchiveTimelineSection(
+                    handles: ArchiveRepository.normalizedArchiveHandles(from: channelGroups),
+                    archiveRepository: archiveRepository,
+                    initiallyExpanded: false,
+                    hideWhenEmpty: true
+                )
+            }
             PersonNotesSection(
                 personID: livePerson.id,
                 notes: notes,

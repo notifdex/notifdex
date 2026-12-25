@@ -444,6 +444,10 @@ public final class ArchiveStore: @unchecked Sendable {
     // MARK: - Cursors
 
     public func cursor(accountID: String, scope: String) throws -> ConnectorCursor? {
+        try syncCheckpoint(accountID: accountID, scope: scope)
+    }
+
+    public func syncCheckpoint(accountID: String, scope: String) throws -> ConnectorCursor? {
         try database.read { db in
             let sql = """
             SELECT account_id, scope, cursor_token, updated_at
@@ -610,6 +614,25 @@ public final class ArchiveStore: @unchecked Sendable {
     }
 
     // MARK: - Atomic Sync Batch Persistence
+
+    /// Persists conversations, messages, participants, optional sync checkpoint, and account sync timestamp in one transaction.
+    public func applySyncBatch(
+        accountID: String,
+        conversations: [ArchiveConversation],
+        messages: [ArchiveMessage],
+        participants: [ArchiveParticipant],
+        checkpoint: ConnectorCursor?,
+        syncedAt: Date = Date()
+    ) throws {
+        try applySyncBatch(
+            accountID: accountID,
+            conversations: conversations,
+            messages: messages,
+            participants: participants,
+            cursor: checkpoint,
+            syncedAt: syncedAt
+        )
+    }
 
     /// Persists conversations, messages, participants, optional cursor, and account sync timestamp in one transaction.
     public func applySyncBatch(

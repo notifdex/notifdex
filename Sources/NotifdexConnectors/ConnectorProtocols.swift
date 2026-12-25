@@ -95,6 +95,12 @@ public protocol HistorySyncConnector: ArchiveSource {
     func hydrateConversation(accountID: String, providerThreadID: String) async throws -> HydratedConversation
 }
 
+public extension HistorySyncConnector {
+    func syncIncremental(accountID: String, checkpoint: ConnectorCursor?) async throws -> HistorySyncBatch {
+        try await syncIncremental(accountID: accountID, cursor: checkpoint)
+    }
+}
+
 /// Outbound reply draft payload reserved for Phase 2 native replies (#347).
 /// Phase 1 connectors are strictly read-only and never invoke send paths.
 public struct NativeReplyDraft: Equatable, Sendable {

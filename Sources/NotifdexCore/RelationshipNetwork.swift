@@ -414,6 +414,124 @@ public extension CaptureStore {
         }
     }
 
+    /// Lightweight per-person directory summary (persisted relationship settings + SQLite-aggregated
+    /// linked-alert activity) for List mode without computing the full Relationship Map graph.
+    func peopleDirectorySummaries() throws -> [String: PersonDirectorySummary] {
+        let profiles = try readRows("""
+            SELECT person_id, pinned, manual_ring, category, excluded_from_network, updated_at
+            FROM person_relationship_profiles
+            """) { row in
+            RelationshipProfile(
+                personID: columnString(row, 0),
+                pinned: sqlite3_column_int(row, 1) != 0,
+                manualRing: optionalColumnString(row, 2).flatMap(RelationshipRing.init(rawValue:)),
+                category: columnString(row, 3),
+                excludedFromNetwork: sqlite3_column_int(row, 4) != 0,
+                updatedAt: sqlite3_column_double(row, 5)
+            )
+        }
+        var profilesByID: [String: RelationshipProfile] = [:]
+        profilesByID.reserveCapacity(profiles.count)
+        for profile in profiles {
+            profilesByID[profile.personID] = profile
+        }
+
+        refreshCustomHideRulesCacheIfNeeded()
+        let appExpr = Self.appCategory
+        let hiddenClause = """
+            (EXISTS (SELECT 1 FROM hidden_observations h WHERE h.observation_id = o.id)
+             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'title' AND f.value = o.title)
+             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'body' AND f.value = o.body)
+             OR EXISTS (SELECT 1 FROM inbox_filters f WHERE f.enabled = 1 AND f.app = \(appExpr) AND f.field = 'app')
+             OR notifdex_custom_hide_match(\(appExpr), o.title, o.subtitle, o.body) = 1)
+            """
+        let ruleJoin = personMatchRuleJoinSQL(obsAlias: "o", manualLinkAlias: "l", ruleAlias: "m")
+
+        struct AppActivityRow {
+            let personID: String
+            let app: String
+            let count: Int
+            let lastAt: Double
+        }
+
+        let activityRows = try readRows("""
+            SELECT coalesce(l.person_id, m.person_id) AS resolved_person_id,
+                   CASE WHEN COALESCE(NULLIF(o.app_label, ''), 'Unknown app') = 'Twitter'
+                        THEN 'X'
+                        ELSE COALESCE(NULLIF(o.app_label, ''), 'Unknown app')
+                   END AS app_name,
+                   COUNT(DISTINCT o.source_id || char(31) || o.source_event_id) AS event_count,
+                   MAX(o.captured_at) AS last_at
+            FROM observations o
+            LEFT JOIN person_observations l ON l.observation_id = o.id
+            \(ruleJoin)
+            WHERE coalesce(l.person_id, m.person_id) IS NOT NULL
+              AND NOT \(hiddenClause)
+            GROUP BY resolved_person_id, app_name
+            """) { row in
+            AppActivityRow(
+                personID: columnString(row, 0),
+                app: columnString(row, 1),
+                count: Int(sqlite3_column_int64(row, 2)),
+                lastAt: sqlite3_column_double(row, 3)
+            )
+        }
+
+        struct ActivityAccumulator {
+            var totalCount: Int = 0
+            var lastAt: Double? = nil
+            var bestApp: String? = nil
+            var bestAppCount: Int = -1
+            var bestAppLastAt: Double = -Double.greatestFiniteMagnitude
+        }
+
+        var activityByPerson: [String: ActivityAccumulator] = [:]
+        for row in activityRows {
+            var acc = activityByPerson[row.personID] ?? ActivityAccumulator()
+            acc.totalCount += row.count
+            if let existing = acc.lastAt {
+                if row.lastAt > existing { acc.lastAt = row.lastAt }
+            } else {
+                acc.lastAt = row.lastAt
+            }
+            let isBetterApp: Bool
+            if row.count != acc.bestAppCount {
+                isBetterApp = row.count > acc.bestAppCount
+            } else if row.lastAt != acc.bestAppLastAt {
+                isBetterApp = row.lastAt > acc.bestAppLastAt
+            } else if let currentBest = acc.bestApp {
+                isBetterApp = row.app < currentBest
+            } else {
+                isBetterApp = true
+            }
+            if isBetterApp {
+                acc.bestApp = row.app
+                acc.bestAppCount = row.count
+                acc.bestAppLastAt = row.lastAt
+            }
+            activityByPerson[row.personID] = acc
+        }
+
+        let allIDs = Set(profilesByID.keys).union(activityByPerson.keys)
+        var summaries: [String: PersonDirectorySummary] = [:]
+        summaries.reserveCapacity(allIDs.count)
+        for personID in allIDs {
+            let profile = profilesByID[personID]
+            let activity = activityByPerson[personID]
+            summaries[personID] = PersonDirectorySummary(
+                personID: personID,
+                pinned: profile?.pinned ?? false,
+                manualRing: profile?.manualRing,
+                category: profile?.category ?? "",
+                excludedFromNetwork: profile?.excludedFromNetwork ?? false,
+                interactionCount: activity?.totalCount ?? 0,
+                lastInteractionAt: activity?.lastAt,
+                topApp: activity?.bestApp
+            )
+        }
+        return summaries
+    }
+
     /// Computes a snapshot of all people and their deduplicated communication activity
     /// over the requested time window.
     func relationshipNetworkSnapshot(

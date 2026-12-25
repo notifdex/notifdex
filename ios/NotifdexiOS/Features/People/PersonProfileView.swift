@@ -54,6 +54,7 @@ struct PersonProfileView: View {
     @State private var notes: [PersonNote] = []
     @State private var alerts: [HybridInboxItem] = []
     @State private var relationshipProfile: RelationshipProfile?
+    @State private var loadErrorMessage: String?
 
     private var livePerson: PersonRecord {
         store.people.first(where: { $0.id == person.id }) ?? person
@@ -70,6 +71,22 @@ struct PersonProfileView: View {
     var body: some View {
         List {
             profileHeroSection
+            if let loadErrorMessage {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(loadErrorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("Retry") {
+                            Task { await loadProfile() }
+                        }
+                        .font(.footnote.weight(.semibold))
+                    }
+                }
+            }
             PersonChannelsSection(
                 personID: livePerson.id,
                 channelGroups: channelGroups,
@@ -217,7 +234,9 @@ struct PersonProfileView: View {
                                 .background(Capsule().fill(NotifdexTheme.prussian.opacity(0.12)))
                                 .foregroundStyle(NotifdexTheme.prussian)
                         }
-                        if let last = node?.lastInteractionAt ?? alerts.first?.primary.capturedAt {
+                        if let last = node?.lastInteractionAt
+                            ?? store.directorySummariesByPerson[person.id]?.lastInteractionAt
+                            ?? alerts.first?.primary.capturedAt {
                             Text("Active \(Date(timeIntervalSince1970: last).formatted(.relative(presentation: .named)))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -372,13 +391,21 @@ struct PersonProfileView: View {
     }
 
     private func loadProfile() async {
-        guard let detail = try? await store.fetchPersonProfile(personID: person.id),
-              !Task.isCancelled else { return }
-        workspaces = detail.workspaces
-        identities = detail.identities
-        matchRules = detail.matchRules
-        notes = detail.notes
-        alerts = detail.alerts
-        relationshipProfile = detail.relationshipProfile
+        do {
+            let detail = try await store.fetchPersonProfile(personID: person.id)
+            guard !Task.isCancelled else { return }
+            workspaces = detail.workspaces
+            identities = detail.identities
+            matchRules = detail.matchRules
+            notes = detail.notes
+            alerts = detail.alerts
+            relationshipProfile = detail.relationshipProfile
+            loadErrorMessage = detail.loadErrors.isEmpty
+                ? nil
+                : "Some profile details couldn't be loaded (\(detail.loadErrors.joined(separator: "; ")))."
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadErrorMessage = "Couldn't load profile details: \(error.localizedDescription)"
+        }
     }
 }

@@ -7,6 +7,7 @@ public struct PeopleDirectorySnapshot: @unchecked Sendable {
     public let workspaces: [WorkspaceRecord]
     public let identitiesByPerson: [String: [PersonIdentity]]
     public let workspaceIDsByPerson: [String: Set<String>]
+    public let directorySummariesByPerson: [String: PersonDirectorySummary]
     public let frequentUnlinkedSenders: [FrequentUnlinkedSender]
     public let appleContactsSyncStatus: AppleContactsSyncStatus
 
@@ -15,6 +16,7 @@ public struct PeopleDirectorySnapshot: @unchecked Sendable {
         workspaces: [WorkspaceRecord],
         identitiesByPerson: [String: [PersonIdentity]],
         workspaceIDsByPerson: [String: Set<String>],
+        directorySummariesByPerson: [String: PersonDirectorySummary] = [:],
         frequentUnlinkedSenders: [FrequentUnlinkedSender],
         appleContactsSyncStatus: AppleContactsSyncStatus
     ) {
@@ -22,6 +24,7 @@ public struct PeopleDirectorySnapshot: @unchecked Sendable {
         self.workspaces = workspaces
         self.identitiesByPerson = identitiesByPerson
         self.workspaceIDsByPerson = workspaceIDsByPerson
+        self.directorySummariesByPerson = directorySummariesByPerson
         self.frequentUnlinkedSenders = frequentUnlinkedSenders
         self.appleContactsSyncStatus = appleContactsSyncStatus
     }
@@ -34,6 +37,7 @@ public struct PersonProfileDetail: @unchecked Sendable {
     public let notes: [PersonNote]
     public let alerts: [HybridInboxItem]
     public let relationshipProfile: RelationshipProfile
+    public let loadErrors: [String]
 
     public init(
         workspaces: [WorkspaceRecord],
@@ -41,7 +45,8 @@ public struct PersonProfileDetail: @unchecked Sendable {
         matchRules: [PersonMatchRule],
         notes: [PersonNote],
         alerts: [HybridInboxItem],
-        relationshipProfile: RelationshipProfile
+        relationshipProfile: RelationshipProfile,
+        loadErrors: [String] = []
     ) {
         self.workspaces = workspaces
         self.identities = identities
@@ -49,6 +54,7 @@ public struct PersonProfileDetail: @unchecked Sendable {
         self.notes = notes
         self.alerts = alerts
         self.relationshipProfile = relationshipProfile
+        self.loadErrors = loadErrors
     }
 }
 
@@ -83,6 +89,7 @@ public final class PeopleRepository: @unchecked Sendable {
                     wsMap[person.id] = ids
                 }
             }
+            let directorySummaries = try store.peopleDirectorySummaries()
             let frequentSenders = try store.frequentUnlinkedSenders(limit: 8)
             let syncStatus = try store.appleContactsSyncStatus()
             return PeopleDirectorySnapshot(
@@ -90,6 +97,7 @@ public final class PeopleRepository: @unchecked Sendable {
                 workspaces: workspaces,
                 identitiesByPerson: identitiesByPerson,
                 workspaceIDsByPerson: wsMap,
+                directorySummariesByPerson: directorySummaries,
                 frequentUnlinkedSenders: frequentSenders,
                 appleContactsSyncStatus: syncStatus
             )
@@ -108,23 +116,60 @@ public final class PeopleRepository: @unchecked Sendable {
 
     public func fetchPersonProfile(personID: String) async throws -> PersonProfileDetail {
         try await coordinator.read(domain: .people) { store in
-            let allWorkspaces = try store.workspaces()
-            let memberIDs = try store.workspaceIDs(for: personID)
-            let memberWorkspaces = allWorkspaces.filter { memberIDs.contains($0.id) }
-            let identities = try store.identities(for: personID)
-            let matchRules = try store.personMatchRules(for: personID)
-            let notes = try store.personNotes(for: personID)
-            let alerts = try store.collapsedInbox(InboxQuery(scope: .person(personID), limit: 400))
-            let profile = try store.relationshipProfile(for: personID)
-            return PersonProfileDetail(
-                workspaces: memberWorkspaces,
-                identities: identities,
-                matchRules: matchRules,
-                notes: notes,
-                alerts: alerts,
-                relationshipProfile: profile
+            Self.buildPersonProfile(
+                personID: personID,
+                workspaces: {
+                    let allWorkspaces = try store.workspaces()
+                    let memberIDs = try store.workspaceIDs(for: personID)
+                    return allWorkspaces.filter { memberIDs.contains($0.id) }
+                },
+                identities: { try store.identities(for: personID) },
+                matchRules: { try store.personMatchRules(for: personID) },
+                notes: { try store.personNotes(for: personID) },
+                alerts: { try store.collapsedInbox(InboxQuery(scope: .person(personID), limit: 400)) },
+                relationshipProfile: { try store.relationshipProfile(for: personID) }
             )
         }
+    }
+
+    /// Evaluates each profile section independently so an error in one sub-query does not
+    /// silently discard `alerts` or other sections.
+    static func buildPersonProfile(
+        personID: String,
+        workspaces: () throws -> [WorkspaceRecord],
+        identities: () throws -> [PersonIdentity],
+        matchRules: () throws -> [PersonMatchRule],
+        notes: () throws -> [PersonNote],
+        alerts: () throws -> [HybridInboxItem],
+        relationshipProfile: () throws -> RelationshipProfile
+    ) -> PersonProfileDetail {
+        var errors: [String] = []
+
+        func load<T>(_ label: String, fallback: T, _ block: () throws -> T) -> T {
+            do {
+                return try block()
+            } catch {
+                errors.append("\(label): \(error.localizedDescription)")
+                return fallback
+            }
+        }
+
+        let loadedWorkspaces = load("Workspaces", fallback: [], workspaces)
+        let loadedIdentities = load("Handles", fallback: [], identities)
+        let loadedMatchRules = load("Match rules", fallback: [], matchRules)
+        let loadedNotes = load("Notes", fallback: [], notes)
+        let loadedAlerts = load("Linked alerts", fallback: [], alerts)
+        let loadedProfile = load("Relationship profile", fallback: RelationshipProfile(personID: personID), relationshipProfile)
+
+        return PersonProfileDetail(
+            workspaces: loadedWorkspaces,
+            identities: loadedIdentities,
+            matchRules: loadedMatchRules,
+            notes: loadedNotes,
+            alerts: loadedAlerts,
+            relationshipProfile: loadedProfile,
+            loadErrors: errors
+        )
     }
 
     public func fetchAppleContactLinks() async throws -> [String: AppleContactLinkRecord] {

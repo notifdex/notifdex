@@ -123,6 +123,10 @@ final class AppModel: ObservableObject {
     @Published var cleanupProtectionOptions: StorageProtectionOptions = .all
     @Published var showingCleanupProtectionOptions = false
     @Published var confirmingStorageCleanup: StorageCleanupPreview?
+    @Published var autoCleanupPolicy: AutoCleanupPolicy = .disabled
+    @Published var autoCleanupStatus: AutoCleanupRunStatus = AutoCleanupRunStatus(lastRunAt: nil, lastRemovedCount: 0)
+    @Published var showingAutoCleanupProtectionOptions = false
+    @Published var confirmingAutoCleanup: AutoCleanupConfirmationPresentation?
     @Published var showingStorageBreakdown = false
     @Published var storageBusy = false
     @Published var storageResultMessage: String?
@@ -161,6 +165,7 @@ final class AppModel: ObservableObject {
     private let databaseURL: URL
     private var sleepObservers: [NSObjectProtocol] = []
     private var activeObserver: NSObjectProtocol?
+    private var autoCleanupTimer: Timer?
     private var lastObservedCaptureAt: Date?
     private var autoSyncEngine: AutoSyncEngine?
 
@@ -196,6 +201,7 @@ final class AppModel: ObservableObject {
                     self?.worker.setSleeping(false)
                     self?.triggerAutoSync(.foreground)
                     self?.checkForUpdatesInBackgroundIfDue()
+                    self?.runAutomaticCleanupIfDue(afterSyncSettle: true)
                 }
             },
             center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -236,11 +242,14 @@ final class AppModel: ObservableObject {
                 self.triggerAutoSync(.foreground)
                 self.refreshPrivacyStatus()
                 self.checkForUpdatesInBackgroundIfDue()
+                self.runAutomaticCleanupIfDue(afterSyncSettle: false)
             }
         }
         setupAutoSyncEngine()
+        setupAutoCleanupTimer()
         refreshAgentAccess()
         refreshSyncState()
+        refreshAutoCleanupState()
         refreshPrivacyStatus()
     }
 
@@ -259,8 +268,10 @@ final class AppModel: ObservableObject {
                 self.refreshMenuBarData()
             }
             if becameReady {
+                self.refreshAutoCleanupState()
                 self.refreshPrivacyStatus()
                 self.checkForUpdatesInBackgroundIfDue()
+                self.runAutomaticCleanupIfDue(afterSyncSettle: true)
             } else {
                 self.recomputePrivacyDriftLocally()
             }
@@ -535,6 +546,9 @@ final class AppModel: ObservableObject {
                     if result.applied.hasChanges {
                         self.syncDataRevision += 1
                     }
+                    if result.applied.appliedAutoCleanupPolicy {
+                        self.refreshAutoCleanupState()
+                    }
                     self.refreshSyncMetadataOnly()
                 }
             },
@@ -731,6 +745,9 @@ final class AppModel: ObservableObject {
                     if result.applied.hasChanges {
                         self.syncDataRevision += 1
                     }
+                    if result.applied.appliedAutoCleanupPolicy {
+                        self.refreshAutoCleanupState()
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -790,7 +807,8 @@ final class AppModel: ObservableObject {
             syncPaired: syncPaired,
             autoSyncEnabled: autoSyncEnabled,
             localPrunedBefore: localPrunedBefore,
-            agentPolicy: agentAccessPolicy
+            agentPolicy: agentAccessPolicy,
+            autoCleanupPolicy: autoCleanupPolicy
         )
     }
 
@@ -1453,18 +1471,208 @@ final class AppModel: ObservableObject {
                 databaseURL: dbURL,
                 mediaFileURLs: mediaURLs
             )
-            return (report, preview)
+            let policy = try store.autoCleanupPolicy()
+            let autoStatus = try store.lastAutoCleanupStatus()
+            return (report, preview, policy, autoStatus)
         }, completion: { [weak self] result in
             guard let self else { return }
             self.storageBusy = false
             switch result {
-            case .success(let pair):
-                self.storageReport = pair.0
-                self.storagePreview = pair.1
+            case .success(let quad):
+                self.storageReport = quad.0
+                self.storagePreview = quad.1
+                self.autoCleanupPolicy = quad.2
+                self.autoCleanupStatus = quad.3
+                self.recomputePrivacyDriftLocally()
             case .failure(let error):
                 self.storageError = error.localizedDescription
             }
         })
+    }
+
+    // MARK: - Automatic Scheduled Cleanup (Issue #333)
+
+    struct AutoCleanupConfirmationPresentation: Identifiable {
+        let id = UUID()
+        let proposedPolicy: AutoCleanupPolicy
+        let preview: StorageCleanupPreview
+        let isInitialEnable: Bool
+    }
+
+    var lastAutoCleanupStatusText: String? {
+        guard let lastRunAt = autoCleanupStatus.lastRunAt else { return nil }
+        let date = Date(timeIntervalSince1970: lastRunAt)
+        let formatted = date.formatted(date: .abbreviated, time: .shortened)
+        let count = autoCleanupStatus.lastRemovedCount
+        if count == 0 {
+            return "Last automatic cleanup: \(formatted) · nothing to remove"
+        }
+        return "Last automatic cleanup: \(formatted) · \(count.formatted()) notification\(count == 1 ? "" : "s") removed"
+    }
+
+    private func setupAutoCleanupTimer() {
+        autoCleanupTimer?.invalidate()
+        autoCleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.runAutomaticCleanupIfDue(afterSyncSettle: false)
+            }
+        }
+    }
+
+    func refreshAutoCleanupState() {
+        worker.withStore({ store in
+            let policy = try store.autoCleanupPolicy()
+            let status = try store.lastAutoCleanupStatus()
+            return (policy, status)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            if case .success(let pair) = result {
+                self.autoCleanupPolicy = pair.0
+                self.autoCleanupStatus = pair.1
+                self.recomputePrivacyDriftLocally()
+            }
+        })
+    }
+
+    func proposeAutoCleanupChange(
+        enabled: Bool? = nil,
+        period: StorageCleanupPeriod? = nil,
+        protection: StorageProtectionOptions? = nil
+    ) {
+        guard !storageBusy else { return }
+        let current = autoCleanupPolicy
+        let proposed = AutoCleanupPolicy(
+            enabled: enabled ?? current.enabled,
+            period: (period ?? current.period).isClearAll ? .olderThan30Days : (period ?? current.period),
+            protection: protection ?? current.protection,
+            updatedAt: current.updatedAt,
+            originDeviceID: current.originDeviceID
+        )
+        let isDestructive = proposed.isMoreDestructive(than: current)
+        guard isDestructive else {
+            commitAutoCleanupPolicy(proposed, runImmediately: false)
+            return
+        }
+
+        storageBusy = true
+        storageError = nil
+        let dbURL = databaseURL
+        let mediaURLs = storageMediaURLs
+        let isInitialEnable = !current.enabled && proposed.enabled
+        worker.withStore({ store in
+            try store.previewStorageCleanup(
+                period: proposed.period,
+                protection: proposed.protection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.storageBusy = false
+            switch result {
+            case .success(let preview):
+                if preview.removableObservationCount > 0 {
+                    self.confirmingAutoCleanup = AutoCleanupConfirmationPresentation(
+                        proposedPolicy: proposed,
+                        preview: preview,
+                        isInitialEnable: isInitialEnable
+                    )
+                } else {
+                    self.commitAutoCleanupPolicy(proposed, runImmediately: true)
+                }
+            case .failure(let error):
+                self.storageError = error.localizedDescription
+            }
+        })
+    }
+
+    func commitAutoCleanupPolicy(_ policy: AutoCleanupPolicy, runImmediately: Bool) {
+        guard !storageBusy else { return }
+        storageBusy = true
+        storageError = nil
+        storageResultMessage = nil
+        let dbURL = databaseURL
+        let mediaURLs = storageMediaURLs
+        let activePeriod = selectedCleanupPeriod
+        let activeProtection = cleanupProtectionOptions
+        worker.withStore({ store in
+            let saved = try store.saveAutoCleanupPolicy(
+                enabled: policy.enabled,
+                period: policy.period,
+                protection: policy.protection
+            )
+            let execution: AutoCleanupExecutionOutcome?
+            if runImmediately && saved.enabled {
+                execution = try store.runAutomaticCleanupIfNeeded(
+                    databaseURL: dbURL,
+                    mediaFileURLs: mediaURLs,
+                    force: true
+                )
+            } else {
+                execution = nil
+            }
+            let status = try store.lastAutoCleanupStatus()
+            let report = try store.storageUsageReport(databaseURL: dbURL, mediaFileURLs: mediaURLs)
+            let preview = try store.previewStorageCleanup(
+                period: activePeriod,
+                protection: activeProtection,
+                databaseURL: dbURL,
+                mediaFileURLs: mediaURLs
+            )
+            return (saved, execution, status, report, preview)
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.storageBusy = false
+            switch result {
+            case .success(let tuple):
+                self.autoCleanupPolicy = tuple.0
+                self.autoCleanupStatus = tuple.2
+                self.storageReport = tuple.3
+                self.storagePreview = tuple.4
+                self.recomputePrivacyDriftLocally()
+                if let outcome = tuple.1?.result, outcome.removedObservations > 0 {
+                    self.syncDataRevision += 1
+                    self.storageResultMessage = "Automatic cleanup removed \(outcome.removedObservations.formatted()) alert(s) and reclaimed \(outcome.formattedReclaimedBytes)."
+                }
+                self.triggerAutoSync(.localEdit)
+            case .failure(let error):
+                self.storageError = error.localizedDescription
+            }
+        })
+    }
+
+    func runAutomaticCleanupIfDue(afterSyncSettle: Bool) {
+        guard !CommandLine.arguments.contains("--smoke-test") else { return }
+        guard state.ready, !storageBusy else { return }
+        let delaySeconds: UInt64 = (afterSyncSettle && syncPaired) ? 4 : 0
+        let dbURL = databaseURL
+        let mediaURLs = storageMediaURLs
+        Task { @MainActor [weak self] in
+            if delaySeconds > 0 {
+                try? await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
+            }
+            guard let self, self.state.ready, !self.storageBusy else { return }
+            self.worker.withStore({ store in
+                let execution = try store.runAutomaticCleanupIfNeeded(
+                    databaseURL: dbURL,
+                    mediaFileURLs: mediaURLs,
+                    force: false
+                )
+                let status = try store.lastAutoCleanupStatus()
+                return (execution, status)
+            }, completion: { [weak self] result in
+                guard let self else { return }
+                if case .success(let pair) = result {
+                    self.autoCleanupPolicy = pair.0.policy
+                    self.autoCleanupStatus = pair.1
+                    self.recomputePrivacyDriftLocally()
+                    if pair.0.ran, let cleanupResult = pair.0.result, cleanupResult.removedObservations > 0 {
+                        self.syncDataRevision += 1
+                        self.triggerAutoSync(.localEdit)
+                    }
+                }
+            })
+        }
     }
 
     func refreshStoragePreview(

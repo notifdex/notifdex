@@ -112,6 +112,8 @@ struct StorageManagementView: View {
                 }
                 .notifdexSurface(.card)
 
+                automaticCleanupCard
+
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) {
                         Picker("Remove notifications", selection: Binding(
@@ -228,6 +230,172 @@ struct StorageManagementView: View {
         )) { preview in
             cleanupConfirmationSheet(preview)
         }
+        .sheet(item: Binding(
+            get: { model.confirmingAutoCleanup },
+            set: { model.confirmingAutoCleanup = $0 }
+        )) { confirmation in
+            autoCleanupConfirmationSheet(confirmation)
+        }
+    }
+
+    private var automaticCleanupCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Automatic Cleanup")
+                    .font(.headline)
+                Spacer()
+                Text(model.syncPaired ? "iCloud Sync" : "This Mac only")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+
+            Toggle("Automatically remove older notifications", isOn: Binding(
+                get: { model.autoCleanupPolicy.enabled },
+                set: { newValue in
+                    model.proposeAutoCleanupChange(enabled: newValue)
+                }
+            ))
+            .disabled(model.storageBusy || !model.state.ready)
+
+            HStack(spacing: 12) {
+                Picker("Remove notifications", selection: Binding(
+                    get: { model.autoCleanupPolicy.period },
+                    set: { newPeriod in
+                        model.proposeAutoCleanupChange(period: newPeriod)
+                    }
+                )) {
+                    ForEach(StorageCleanupPeriod.ageRetentionOptions) { period in
+                        Text(period.title).tag(period)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(model.storageBusy || !model.state.ready)
+                Spacer(minLength: 8)
+            }
+
+            DisclosureGroup(isExpanded: Binding(
+                get: { model.showingAutoCleanupProtectionOptions },
+                set: { model.showingAutoCleanupProtectionOptions = $0 }
+            )) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 16) {
+                        Toggle("Flagged", isOn: autoProtectionBinding(\.keepFlagged))
+                        Toggle("Saved", isOn: autoProtectionBinding(\.keepSaved))
+                        Toggle("Open follow-ups", isOn: autoProtectionBinding(\.keepOpenFollowUps))
+                    }
+                    .toggleStyle(.checkbox)
+
+                    HStack(spacing: 12) {
+                        Toggle("Linked to People (manual & auto-matched)", isOn: autoProtectionBinding(\.keepLinkedToPeople))
+                            .toggleStyle(.checkbox)
+                        Spacer(minLength: 8)
+                        Button(model.autoCleanupPolicy.protection.isAllEnabled ? "Uncheck all" : "Keep all 4") {
+                            model.proposeAutoCleanupChange(
+                                protection: model.autoCleanupPolicy.protection.isAllEnabled ? StorageProtectionOptions.none : StorageProtectionOptions.all
+                            )
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .disabled(model.storageBusy)
+                    }
+
+                    Text("Protected categories are preserved across automatic cleanups and synced devices.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.top, 6)
+                .disabled(model.storageBusy || !model.state.ready)
+            } label: {
+                HStack {
+                    Text("Keep protected alerts")
+                        .font(.callout)
+                    Spacer()
+                    Text(model.autoCleanupPolicy.protection.summaryLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(model.syncPaired
+                 ? "Syncs across your paired devices via iCloud. People, notes, workspaces, and hide rules are always preserved."
+                 : "Applies to this Mac only. People, notes, workspaces, and hide rules are always preserved.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let status = model.lastAutoCleanupStatusText {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(14)
+        .notifdexSurface(.card)
+    }
+
+    private func autoCleanupConfirmationSheet(_ confirmation: AppModel.AutoCleanupConfirmationPresentation) -> some View {
+        let preview = confirmation.preview
+        let policy = confirmation.proposedPolicy
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(confirmation.isInitialEnable
+                 ? "Enable automatic cleanup (\(policy.period.title.lowercased()))?"
+                 : "Update automatic cleanup (\(policy.period.title.lowercased()))?")
+                .font(.title2)
+
+            Text("Notifdex will immediately remove \(preview.removableObservationCount.formatted()) older notification\(preview.removableObservationCount == 1 ? "" : "s") and continue removing expired alerts daily.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 6) {
+                LabeledContent("Notifications to remove now", value: preview.removableObservationCount.formatted())
+                if preview.preservedObservationCount > 0 {
+                    LabeledContent("Protected alerts kept", value: "\(preview.preservedObservationCount.formatted()) (\(preview.protection.shortDescription))")
+                }
+                LabeledContent("Estimated space reclaimed", value: preview.formattedEstimatedReclaim)
+                LabeledContent("User data preserved", value: preservedUserDataText(preview))
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+
+            Text(model.syncPaired
+                 ? "iCloud Sync is active: this retention policy and cleanup will also apply to your paired iPhone and Apple Watch."
+                 : "iCloud Sync is off: this policy applies to this Mac only.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Button("Cancel") {
+                    model.confirmingAutoCleanup = nil
+                }
+                .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button(confirmation.isInitialEnable ? "Enable & Clean Up Now" : "Apply & Clean Up Now", role: .destructive) {
+                    model.confirmingAutoCleanup = nil
+                    model.commitAutoCleanupPolicy(policy, runImmediately: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .disabled(model.storageBusy)
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+    }
+
+    private func autoProtectionBinding(_ keyPath: WritableKeyPath<StorageProtectionOptions, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { model.autoCleanupPolicy.protection[keyPath: keyPath] },
+            set: { newValue in
+                var updated = model.autoCleanupPolicy.protection
+                updated[keyPath: keyPath] = newValue
+                model.proposeAutoCleanupChange(protection: updated)
+            }
+        )
     }
 
     private func cleanupConfirmationSheet(_ preview: StorageCleanupPreview) -> some View {

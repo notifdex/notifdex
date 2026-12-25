@@ -598,4 +598,187 @@ final class StorageManagementTests: XCTestCase {
         XCTAssertEqual(remaining, [recentID])
         _ = (ruleMatchedID, plainID)
     }
+
+    // MARK: - Automatic Scheduled Cleanup & Cross-Device Sync (Issue #333)
+
+    func testAutoCleanupPolicyDefaultsPresetsDestructivenessAndLWW() throws {
+        let (store, _) = try makeStore()
+        let initial = try store.autoCleanupPolicy()
+        XCTAssertFalse(initial.enabled, "Auto-cleanup must default to opt-in disabled on fresh/upgraded installs")
+        XCTAssertEqual(StorageCleanupPeriod.ageRetentionOptions.prefix(2), [.olderThan7Days, .olderThan14Days])
+        XCTAssertEqual(StorageCleanupPeriod.olderThan7Days.retentionDays, 7)
+        XCTAssertEqual(StorageCleanupPeriod.olderThan14Days.retentionDays, 14)
+
+        let p30All = AutoCleanupPolicy(enabled: true, period: .olderThan30Days, protection: .all, updatedAt: 100, originDeviceID: "dev-a")
+        let p90All = AutoCleanupPolicy(enabled: true, period: .olderThan90Days, protection: .all, updatedAt: 100, originDeviceID: "dev-b")
+        let p30NoFlag = AutoCleanupPolicy(
+            enabled: true,
+            period: .olderThan30Days,
+            protection: StorageProtectionOptions(keepFlagged: false, keepSaved: true, keepOpenFollowUps: true, keepLinkedToPeople: true),
+            updatedAt: 200,
+            originDeviceID: "dev-a"
+        )
+
+        XCTAssertTrue(p30All.isMoreDestructive(than: .disabled))
+        XCTAssertTrue(p30All.isMoreDestructive(than: p90All))
+        XCTAssertFalse(p90All.isMoreDestructive(than: p30All))
+        XCTAssertTrue(p30NoFlag.isMoreDestructive(than: p30All))
+        XCTAssertFalse(AutoCleanupPolicy.disabled.isMoreDestructive(than: p30All))
+
+        // LWW conflict resolution: newer timestamp wins; equal timestamp tie-breaks deterministically on originDeviceID.
+        XCTAssertTrue(p30NoFlag.shouldWinLWW(over: p30All))
+        XCTAssertFalse(p30All.shouldWinLWW(over: p30NoFlag))
+        XCTAssertTrue(p90All.shouldWinLWW(over: p30All))
+        XCTAssertFalse(p30All.shouldWinLWW(over: p90All))
+    }
+
+    func testAutomaticCleanupThrottlingSkipsVacuumOnZeroRemovalsAndPreservesProtectedAlerts() throws {
+        let (store, dbURL) = try makeStore()
+        let now: Double = 1_760_000_000
+        let day: Double = 86_400
+
+        let personID = try store.createPerson(name: "Alex")
+        try store.addPersonMatchRule(person: personID, app: "Messages", title: "Alex Auto", matchMode: .exact)
+
+        // Seed 10-day-old unprotected alert, 10-day-old rule-matched person alert, and 2-day-old recent alert.
+        _ = try store.recordDirectObservation(
+            sourceID: "mac-1:ax", originDeviceID: "mac-1",
+            appLabel: "Gmail", title: "Newsletter", subtitle: "", body: "Promo",
+            capturedAt: now - 10 * day, origin: .mac, channel: .macosAX
+        )
+        _ = try store.recordDirectObservation(
+            sourceID: "mac-1:ax", originDeviceID: "mac-1",
+            appLabel: "Messages", title: "Alex Auto", subtitle: "", body: "Rule-matched",
+            capturedAt: now - 10 * day, origin: .mac, channel: .macosAX
+        )
+        _ = try store.recordDirectObservation(
+            sourceID: "mac-1:ax", originDeviceID: "mac-1",
+            appLabel: "X", title: "Fresh", subtitle: "", body: "Recent",
+            capturedAt: now - 2 * day, origin: .mac, channel: .macosAX
+        )
+
+        // Disabled by default -> does not run.
+        let skippedDisabled = try store.runAutomaticCleanupIfNeeded(databaseURL: dbURL, now: now)
+        XCTAssertFalse(skippedDisabled.ran)
+        XCTAssertEqual(try store.observationCount(), 3)
+
+        // Enable 7-day auto-cleanup -> removes the 10-day-old unprotected alert, preserves rule-matched & recent.
+        _ = try store.saveAutoCleanupPolicy(enabled: true, period: .olderThan7Days, protection: .all, at: now)
+        let firstRun = try store.runAutomaticCleanupIfNeeded(databaseURL: dbURL, now: now)
+        XCTAssertTrue(firstRun.ran)
+        XCTAssertEqual(firstRun.result?.removedObservations, 1)
+        XCTAssertEqual(firstRun.result?.preservedObservations, 1)
+        XCTAssertEqual(firstRun.result?.vacuumPerformed, true)
+        XCTAssertEqual(try store.observationCount(), 2)
+
+        // Within 24h window -> throttled.
+        let throttled = try store.runAutomaticCleanupIfNeeded(databaseURL: dbURL, now: now + 3_600)
+        XCTAssertFalse(throttled.ran)
+
+        // After 24h with 0 eligible rows -> runs check but skips VACUUM.
+        let zeroRun = try store.runAutomaticCleanupIfNeeded(databaseURL: dbURL, now: now + day + 10)
+        XCTAssertTrue(zeroRun.ran)
+        XCTAssertEqual(zeroRun.result?.removedObservations, 0)
+        XCTAssertEqual(zeroRun.result?.vacuumPerformed, false, "VACUUM must be skipped when 0 rows were removed")
+        XCTAssertEqual(zeroRun.result?.integrityOK, true)
+    }
+
+    func testAutoCleanupPolicySyncsAcrossDevicesWipesPeerAndPreservesProtectedAlertsWithoutResurrection() async throws {
+        let (macStore, macURL) = try makeStore(named: "mac")
+        let (iosStore, _) = try makeStore(named: "ios")
+        let transport = InMemorySyncTransport()
+        let now: Double = 1_760_000_000
+        let day: Double = 86_400
+
+        try macStore.pairDevice(deviceID: "mac-1", displayName: "Mac", platform: .mac, at: now - 100)
+        try iosStore.pairDevice(deviceID: "ios-1", displayName: "iPhone", platform: .iphone, at: now - 100)
+
+        // Seed identical history on iPhone:
+        // 1) Old unprotected alert (45d old)
+        // 2) Old alert that iPhone flags BEFORE Mac enables auto-wipe (45d old)
+        // 3) Recent alert (2d old)
+        _ = try iosStore.recordDirectObservation(
+            sourceID: "ios-1:shortcuts", originDeviceID: "ios-1",
+            appLabel: "Gmail", title: "Old Promo", subtitle: "", body: "Expired",
+            capturedAt: now - 45 * day, origin: .iphone, channel: .iosShortcuts
+        )
+        let (flaggedOnIOSID, _, _) = try iosStore.recordDirectObservation(
+            sourceID: "ios-1:shortcuts", originDeviceID: "ios-1",
+            appLabel: "Messages", title: "Important Old", subtitle: "", body: "Flagged on iPhone",
+            capturedAt: now - 45 * day, origin: .iphone, channel: .iosShortcuts
+        )
+        try iosStore.setFlag(flaggedOnIOSID, flagged: true)
+        _ = try iosStore.recordDirectObservation(
+            sourceID: "ios-1:shortcuts", originDeviceID: "ios-1",
+            appLabel: "X", title: "Recent", subtitle: "", body: "Keep",
+            capturedAt: now - 2 * day, origin: .iphone, channel: .iosShortcuts
+        )
+
+        // Mac also has its own old unprotected alert (50d old) and enables 30-day auto-cleanup BEFORE pulling iPhone's flagged alert.
+        _ = try macStore.recordDirectObservation(
+            sourceID: "mac-1:ax", originDeviceID: "mac-1",
+            appLabel: "Slack", title: "Mac Old", subtitle: "", body: "Old local",
+            capturedAt: now - 50 * day, origin: .mac, channel: .macosAX
+        )
+        _ = try macStore.saveAutoCleanupPolicy(enabled: true, period: .olderThan30Days, protection: .all, at: now)
+        let macCleanup = try macStore.runAutomaticCleanupIfNeeded(databaseURL: macURL, now: now, force: true)
+        XCTAssertEqual(macCleanup.result?.removedObservations, 1)
+
+        let macCoord = HybridSyncCoordinator(store: macStore, transport: transport)
+        let iosCoord = HybridSyncCoordinator(store: iosStore, transport: transport)
+
+        // 1. iPhone pushes its batch (contains old promo + old flagged + recent).
+        _ = try await iosCoord.syncNow(localDeviceID: "ios-1", at: now + 1)
+
+        // 2. Mac syncs: pulls iPhone's batch (must DROP old promo due to auto-wipe cutoff,
+        //    must KEEP old flagged alert because it is protected, and pushes AutoCleanupPolicy).
+        _ = try await macCoord.syncNow(localDeviceID: "mac-1", at: now + 2)
+        let macTitles = Set(try macStore.inbox(InboxQuery(limit: 50)).map(\.title))
+        XCTAssertTrue(macTitles.contains("Important Old"), "Protected alert flagged on iPhone must survive Mac's prune watermark on sync pull")
+        XCTAssertTrue(macTitles.contains("Recent"))
+        XCTAssertFalse(macTitles.contains("Old Promo"), "Expired unprotected alert must not be resurrected on Mac")
+        XCTAssertFalse(macTitles.contains("Mac Old"))
+
+        // 3. iPhone syncs again: receives Mac's AutoCleanupPolicy, wipes "Old Promo" locally,
+        //    keeps "Important Old" and "Recent", and pushes its pruned snapshot.
+        let iosSync2 = try await iosCoord.syncNow(localDeviceID: "ios-1", at: now + 3)
+        XCTAssertTrue(iosSync2.applied.appliedAutoCleanupPolicy)
+        let iosPolicy = try iosStore.autoCleanupPolicy()
+        XCTAssertTrue(iosPolicy.enabled)
+        XCTAssertEqual(iosPolicy.period, .olderThan30Days)
+
+        let iosTitles = Set(try iosStore.inbox(InboxQuery(limit: 50)).map(\.title))
+        XCTAssertEqual(iosTitles, Set(["Important Old", "Recent"]))
+
+        // 4. Subsequent sync cycle on Mac does not resurrect any wiped alerts.
+        _ = try await macCoord.syncNow(localDeviceID: "mac-1", at: now + 4)
+        let macTitlesAfter = Set(try macStore.inbox(InboxQuery(limit: 50)).map(\.title))
+        XCTAssertEqual(macTitlesAfter, Set(["Important Old", "Recent"]))
+    }
+
+    func testPrivacyControlPlaneProjectsAutomaticRetentionAndStripsDeviceMetadataOnPortableExport() {
+        let policy = AutoCleanupPolicy(
+            enabled: true,
+            period: .olderThan14Days,
+            protection: .all,
+            updatedAt: 1_760_000_000,
+            originDeviceID: "device-secret-uuid"
+        )
+        let spec = PrivacyPolicyProjection.projectMacOS(
+            captureSettings: nil,
+            syncPaired: true,
+            autoSyncEnabled: true,
+            localPrunedBefore: 1_759_000_000,
+            agentPolicy: .defaultSecure(enabled: false),
+            autoCleanupPolicy: policy
+        )
+        XCTAssertEqual(spec.retention.mode, .automatic)
+        XCTAssertEqual(spec.retention.autoCleanupPolicy?.period, .olderThan14Days)
+
+        let portable = PrivacyPolicyCodec.portableSpec(from: spec)
+        XCTAssertNil(portable.retention.localPrunedBefore)
+        XCTAssertEqual(portable.retention.autoCleanupPolicy?.originDeviceID, "")
+        XCTAssertEqual(portable.retention.autoCleanupPolicy?.updatedAt, 0)
+        XCTAssertEqual(portable.retention.autoCleanupPolicy?.period, .olderThan14Days)
+    }
 }

@@ -407,6 +407,58 @@ public final class SettingsSyncRepository: @unchecked Sendable {
         return result
     }
 
+    public func autoCleanupPolicy() async throws -> AutoCleanupPolicy {
+        try await coordinator.read(domain: .storage) { store in
+            try store.autoCleanupPolicy()
+        }
+    }
+
+    public func lastAutoCleanupStatus() async throws -> AutoCleanupRunStatus {
+        try await coordinator.read(domain: .storage) { store in
+            try store.lastAutoCleanupStatus()
+        }
+    }
+
+    @discardableResult
+    public func saveAutoCleanupPolicy(
+        enabled: Bool,
+        period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions,
+        at now: Double = Date().timeIntervalSince1970
+    ) async throws -> AutoCleanupPolicy {
+        let saved = try await coordinator.write { store, _ in
+            try store.saveAutoCleanupPolicy(
+                enabled: enabled,
+                period: period,
+                protection: protection,
+                at: now
+            )
+        }
+        changeBus.publish(.settings)
+        return saved
+    }
+
+    @discardableResult
+    public func runAutomaticCleanupIfNeeded(
+        now: Double = Date().timeIntervalSince1970,
+        force: Bool = false
+    ) async throws -> AutoCleanupExecutionOutcome {
+        let coreURL = coordinator.coreDatabaseURL
+        let auxURL = coordinator.legacyStore.databaseURL
+        let outcome = try await coordinator.write { store, _ in
+            try store.runAutomaticCleanupIfNeeded(
+                databaseURL: coreURL,
+                auxiliaryDatabaseURLs: [auxURL],
+                now: now,
+                force: force
+            )
+        }
+        if outcome.ran {
+            changeBus.publish(.all)
+        }
+        return outcome
+    }
+
     @discardableResult
     public func clearAppHistory(
         appLabels: [String],

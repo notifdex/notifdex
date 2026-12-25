@@ -8,6 +8,8 @@ import enum NotifdexCore.PrivacyPolicyCodec
 import enum NotifdexCore.PrivacyPolicyProjection
 import enum NotifdexCore.PrivacyPosturePreset
 import enum NotifdexCore.StorageCleanupPeriod
+import struct NotifdexCore.AutoCleanupPolicy
+import struct NotifdexCore.AutoCleanupRunStatus
 import struct NotifdexCore.CustomHideRule
 import struct NotifdexCore.InboxFilter
 import struct NotifdexCore.PrivacyDriftReport
@@ -55,6 +57,8 @@ public final class SettingsSyncStore {
     public private(set) var selectiveCounts: SelectiveCleanupCounts? = nil
     public var selectedCleanupPeriod: StorageCleanupPeriod = .olderThan90Days
     public var cleanupProtectionOptions: StorageProtectionOptions = .all
+    public var autoCleanupPolicy: AutoCleanupPolicy = .disabled
+    public var autoCleanupStatus: AutoCleanupRunStatus = AutoCleanupRunStatus(lastRunAt: nil, lastRemovedCount: 0)
     public private(set) var storageBusy: Bool = false
     public private(set) var storageResultMessage: String? = nil
 
@@ -142,7 +146,8 @@ public final class SettingsSyncStore {
             syncPaired: isSyncPaired,
             autoSyncEnabled: autoSyncEnabled,
             localPrunedBefore: localPrunedBefore,
-            platform: .iOS
+            platform: .iOS,
+            autoCleanupPolicy: autoCleanupPolicy
         )
     }
 
@@ -458,10 +463,16 @@ public final class SettingsSyncStore {
             async let reportTask = repository.storageUsageReport()
             async let previewTask = repository.previewStorageCleanup(period: period, protection: protection)
             async let countsTask = repository.selectiveCleanupCounts()
-            let (report, preview, counts) = try await (reportTask, previewTask, countsTask)
+            async let policyTask = repository.autoCleanupPolicy()
+            async let autoStatusTask = repository.lastAutoCleanupStatus()
+            let (report, preview, counts, policy, autoStatus) = try await (
+                reportTask, previewTask, countsTask, policyTask, autoStatusTask
+            )
             storageReport = report
             storagePreview = preview
             selectiveCounts = counts
+            autoCleanupPolicy = policy
+            autoCleanupStatus = autoStatus
             isStorageDirty = false
             errorMessage = nil
         } catch {
@@ -502,6 +513,125 @@ public final class SettingsSyncStore {
             await refreshStorageUsage()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Automatic Scheduled Cleanup (Issue #333)
+
+    public struct AutoCleanupConfirmation: Equatable {
+        public let proposedPolicy: AutoCleanupPolicy
+        public let preview: StorageCleanupPreview
+        public let isInitialEnable: Bool
+    }
+
+    public var lastAutoCleanupStatusText: String? {
+        guard let lastRunAt = autoCleanupStatus.lastRunAt else { return nil }
+        let formatted = Date(timeIntervalSince1970: lastRunAt).formatted(date: .abbreviated, time: .shortened)
+        let count = autoCleanupStatus.lastRemovedCount
+        if count == 0 {
+            return "\(formatted) · nothing to remove"
+        }
+        return "\(formatted) · \(count.formatted()) removed"
+    }
+
+    public func refreshAutoCleanupState() async {
+        do {
+            async let policyTask = repository.autoCleanupPolicy()
+            async let statusTask = repository.lastAutoCleanupStatus()
+            let (policy, status) = try await (policyTask, statusTask)
+            autoCleanupPolicy = policy
+            autoCleanupStatus = status
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func proposeAutoCleanup(
+        enabled: Bool? = nil,
+        period: StorageCleanupPeriod? = nil,
+        protection: StorageProtectionOptions? = nil,
+        onConfirm: @escaping (AutoCleanupConfirmation) -> Void
+    ) {
+        guard !storageBusy else { return }
+        let current = autoCleanupPolicy
+        let resolvedPeriod = (period ?? current.period).isClearAll ? .olderThan30Days : (period ?? current.period)
+        let proposed = AutoCleanupPolicy(
+            enabled: enabled ?? current.enabled,
+            period: resolvedPeriod,
+            protection: protection ?? current.protection,
+            updatedAt: current.updatedAt,
+            originDeviceID: current.originDeviceID
+        )
+        let isInitialEnable = !current.enabled && proposed.enabled
+        guard proposed.isMoreDestructive(than: current) else {
+            Task { await commitAutoCleanupPolicy(proposed, runImmediately: false) }
+            return
+        }
+        Task {
+            do {
+                let preview = try await repository.previewStorageCleanup(
+                    period: proposed.period,
+                    protection: proposed.protection
+                )
+                if preview.removableObservationCount > 0 {
+                    onConfirm(AutoCleanupConfirmation(
+                        proposedPolicy: proposed,
+                        preview: preview,
+                        isInitialEnable: isInitialEnable
+                    ))
+                } else {
+                    await commitAutoCleanupPolicy(proposed, runImmediately: true)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func commitAutoCleanupPolicy(_ policy: AutoCleanupPolicy, runImmediately: Bool) async {
+        guard !storageBusy else { return }
+        storageBusy = true
+        storageResultMessage = nil
+        do {
+            let saved = try await repository.saveAutoCleanupPolicy(
+                enabled: policy.enabled,
+                period: policy.period,
+                protection: policy.protection
+            )
+            autoCleanupPolicy = saved
+            if runImmediately && saved.enabled {
+                let execution = try await repository.runAutomaticCleanupIfNeeded(force: true)
+                if let result = execution.result, result.removedObservations > 0 {
+                    let msg = "Automatic cleanup removed \(result.removedObservations) alert(s) and reclaimed \(result.formattedReclaimedBytes)."
+                    storageResultMessage = msg
+                    lastToastMessage = msg
+                }
+            }
+            autoCleanupStatus = try await repository.lastAutoCleanupStatus()
+            storageBusy = false
+            onSyncStateChanged?()
+            await refreshStorageUsage()
+        } catch {
+            storageBusy = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func runAutomaticCleanupIfDue(afterSyncSettle: Bool) async {
+        guard !storageBusy else { return }
+        if afterSyncSettle && isSyncPaired {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+        }
+        guard !Task.isCancelled, !storageBusy else { return }
+        do {
+            let execution = try await repository.runAutomaticCleanupIfNeeded(force: false)
+            autoCleanupPolicy = execution.policy
+            autoCleanupStatus = try await repository.lastAutoCleanupStatus()
+            if execution.ran, let result = execution.result, result.removedObservations > 0 {
+                onSyncStateChanged?()
+            }
+        } catch {
+            // Non-fatal background check; surface only on explicit user actions.
         }
     }
 

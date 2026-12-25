@@ -939,6 +939,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
     public var relationshipTemplates: [SyncedRelationshipTemplateRecord]
     public var personTemplates: [SyncedPersonTemplateRecord]
     public var preferences: SyncedUserPreferences?
+    public var autoCleanupPolicy: AutoCleanupPolicy?
 
     public init(
         schemaVersion: Int = 2,
@@ -960,7 +961,8 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         personWorkspaces: [SyncedPersonWorkspaceRecord] = [],
         relationshipTemplates: [SyncedRelationshipTemplateRecord] = [],
         personTemplates: [SyncedPersonTemplateRecord] = [],
-        preferences: SyncedUserPreferences? = nil
+        preferences: SyncedUserPreferences? = nil,
+        autoCleanupPolicy: AutoCleanupPolicy? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.senderDeviceID = senderDeviceID
@@ -982,6 +984,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         self.relationshipTemplates = relationshipTemplates
         self.personTemplates = personTemplates
         self.preferences = preferences
+        self.autoCleanupPolicy = autoCleanupPolicy
     }
 
     public init(from decoder: Decoder) throws {
@@ -1006,6 +1009,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         relationshipTemplates = try c.decodeIfPresent([SyncedRelationshipTemplateRecord].self, forKey: .relationshipTemplates) ?? []
         personTemplates = try c.decodeIfPresent([SyncedPersonTemplateRecord].self, forKey: .personTemplates) ?? []
         preferences = try c.decodeIfPresent(SyncedUserPreferences.self, forKey: .preferences)
+        autoCleanupPolicy = try c.decodeIfPresent(AutoCleanupPolicy.self, forKey: .autoCleanupPolicy)
     }
 
     /// Deterministic content digest excluding `exportedAt` so unchanged sync runs skip redundant pushes.
@@ -1036,6 +1040,7 @@ public struct SyncApplySummary: Equatable, Sendable {
     public let appliedHiddenAlerts: Int
     public let appliedWorkspaces: Int
     public let appliedPreferences: Bool
+    public let appliedAutoCleanupPolicy: Bool
 
     public init(
         insertedObservations: Int,
@@ -1046,7 +1051,8 @@ public struct SyncApplySummary: Equatable, Sendable {
         appliedHideRules: Int = 0,
         appliedHiddenAlerts: Int = 0,
         appliedWorkspaces: Int = 0,
-        appliedPreferences: Bool = false
+        appliedPreferences: Bool = false,
+        appliedAutoCleanupPolicy: Bool = false
     ) {
         self.insertedObservations = insertedObservations
         self.appliedWorkflows = appliedWorkflows
@@ -1057,6 +1063,7 @@ public struct SyncApplySummary: Equatable, Sendable {
         self.appliedHiddenAlerts = appliedHiddenAlerts
         self.appliedWorkspaces = appliedWorkspaces
         self.appliedPreferences = appliedPreferences
+        self.appliedAutoCleanupPolicy = appliedAutoCleanupPolicy
     }
 
     public var hasChanges: Bool {
@@ -1069,6 +1076,7 @@ public struct SyncApplySummary: Equatable, Sendable {
             || appliedHiddenAlerts > 0
             || appliedWorkspaces > 0
             || appliedPreferences
+            || appliedAutoCleanupPolicy
     }
 }
 
@@ -1164,6 +1172,7 @@ public struct HybridSyncCoordinator {
         var totalHiddenAlerts = 0
         var totalWorkspaces = 0
         var anyPreferences = false
+        var anyAutoCleanupPolicy = false
 
         for remoteBatch in pullResult.batches where remoteBatch.senderDeviceID != localDeviceID {
             let summary = try store.applySyncBatch(remoteBatch, localDeviceID: localDeviceID, at: time)
@@ -1176,11 +1185,17 @@ public struct HybridSyncCoordinator {
             totalHiddenAlerts += summary.appliedHiddenAlerts
             totalWorkspaces += summary.appliedWorkspaces
             anyPreferences = anyPreferences || summary.appliedPreferences
+            anyAutoCleanupPolicy = anyAutoCleanupPolicy || summary.appliedAutoCleanupPolicy
         }
 
         if let nextToken = pullResult.nextToken {
             try store.saveSyncChangeToken(nextToken)
         }
+
+        // Enforce active synced AutoCleanupPolicy before exporting our outgoing snapshot so
+        // paired devices (macOS, iOS, watchOS) converge and overwrite their CloudKit snapshot
+        // without expired unprotected alerts.
+        _ = try store.pruneExpiredObservationsForAutoCleanup(now: time)
 
         let outgoing = try store.exportSyncBatch(deviceID: localDeviceID, at: time)
         let digest = outgoing.contentDigest()
@@ -1216,7 +1231,8 @@ public struct HybridSyncCoordinator {
                 appliedHideRules: totalHideRules,
                 appliedHiddenAlerts: totalHiddenAlerts,
                 appliedWorkspaces: totalWorkspaces,
-                appliedPreferences: anyPreferences
+                appliedPreferences: anyPreferences,
+                appliedAutoCleanupPolicy: anyAutoCleanupPolicy
             ),
             syncedAt: time
         )

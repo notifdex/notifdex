@@ -35,10 +35,14 @@ VARIABLES
     prunedOld,          \* Device-local retention watermark (old alerts pruned locally)
     prunedAll,          \* Device-local clear-all watermark
     integrityOK,        \* SQLite PRAGMA integrity_check status
-    usedClearAll        \* Tracks whether user explicitly confirmed Clear All History
+    usedClearAll,       \* Tracks whether user explicitly confirmed Clear All History
+    autoPolicyEnabled,  \* Synced AutoCleanupPolicy.enabled (opt-in default FALSE, Issue #333)
+    autoPolicyVersion,  \* Monotonic LWW version for AutoCleanupPolicy
+    cloudSnapshot       \* Device snapshot stored in CloudKit Private DB (NotifdexSyncBatch)
 
 vars == <<observations, pendingDelete, pendingUserData, userData, optedInUserData,
-          phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+          phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll,
+          autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 Init ==
     /\ observations = AllObservations
@@ -52,6 +56,9 @@ Init ==
     /\ prunedAll = FALSE
     /\ integrityOK = TRUE
     /\ usedClearAll = FALSE
+    /\ autoPolicyEnabled = FALSE
+    /\ autoPolicyVersion = 0
+    /\ cloudSnapshot = AllObservations
 
 \* User initiates age-based retention cleanup (e.g. Older than 30/90/180/365 days),
 \* which targets ONLY old, non-protected observations inside an atomic transaction.
@@ -61,7 +68,7 @@ BeginAgeCleanup ==
        IN /\ targets # {}
           /\ pendingDelete' = targets
           /\ phase' = "deleting_age"
-    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* User initiates per-app cleanup (default: preserves protected observations and all user data,
 \* and does not advance global prune watermarks for other apps).
@@ -71,7 +78,7 @@ BeginAppCleanup(o) ==
     /\ o \notin ProtectedObservations
     /\ pendingDelete' = {o}
     /\ phase' = "deleting_app"
-    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* User explicitly confirms "Clear All Notification History", targeting all observations
 \* while leaving all user-created data (people, notes, workspaces, rules) untouched.
@@ -80,7 +87,7 @@ BeginClearAll ==
     /\ observations # {}
     /\ pendingDelete' = observations
     /\ phase' = "deleting_all"
-    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* User explicitly opts into clearing a single user-data category (e.g., hide rules, people, notes)
 \* via its own destructive confirmation dialog — never bundled into routine history cleanup.
@@ -90,7 +97,7 @@ BeginSelectiveUserDataCleanup(d) ==
     /\ d \in userData
     /\ pendingUserData' = {d}
     /\ phase' = "deleting_userdata"
-    /\ UNCHANGED <<observations, pendingDelete, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* Atomic COMMIT of the active deletion transaction.
 CommitDelete ==
@@ -105,7 +112,7 @@ CommitDelete ==
     /\ prunedAll' = IF phase = "deleting_all" THEN TRUE ELSE prunedAll
     /\ usedClearAll' = IF phase = "deleting_all" THEN TRUE ELSE usedClearAll
     /\ phase' = "vacuuming"
-    /\ UNCHANGED <<integrityOK>>
+    /\ UNCHANGED <<integrityOK, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* Crash or interruption before COMMIT rolls back atomically; committed state & integrity stay intact.
 CrashDuringDelete ==
@@ -113,41 +120,74 @@ CrashDuringDelete ==
     /\ pendingDelete' = {}
     /\ pendingUserData' = {}
     /\ phase' = "idle"
-    /\ UNCHANGED <<observations, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* Post-commit SQLite maintenance: WAL checkpoint (TRUNCATE) + VACUUM + integrity check.
 CompleteMaintenance ==
     /\ phase = "vacuuming"
     /\ walPending' = FALSE
     /\ phase' = "idle"
-    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* Crash or SQLITE_BUSY during VACUUM leaves committed deletions intact and DB integral;
 \* walPending remains TRUE until a subsequent compaction succeeds.
 InterruptMaintenance ==
     /\ phase = "vacuuming"
     /\ phase' = "idle"
-    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* Manual compaction ("Compact Database") reclaims pending WAL/freelist space without deleting data.
 RunStandaloneCompaction ==
     /\ phase = "idle"
     /\ walPending = TRUE
     /\ walPending' = FALSE
-    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, phase, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, phase, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
+
+\* Synced AutoCleanupPolicy LWW update (enabled or disabled across paired devices, Issue #333).
+SyncAutoPolicy(enabled, v) ==
+    /\ phase = "idle"
+    /\ v \in 1..2
+    /\ v > autoPolicyVersion
+    /\ autoPolicyEnabled' = enabled
+    /\ autoPolicyVersion' = v
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData,
+                   phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, cloudSnapshot>>
+
+\* Scheduled or post-sync automatic cleanup runs when AutoCleanupPolicy is enabled.
+BeginAutoCleanup ==
+    /\ phase = "idle"
+    /\ autoPolicyEnabled = TRUE
+    /\ LET targets == {o \in observations : o \in OldObservations /\ o \notin ProtectedObservations}
+       IN /\ targets # {}
+          /\ pendingDelete' = targets
+          /\ phase' = "deleting_age"
+    /\ UNCHANGED <<observations, pendingUserData, userData, optedInUserData, walPending,
+                   prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled,
+                   autoPolicyVersion, cloudSnapshot>>
+
+\* Pushing the local SyncBatch overwrites this device's CloudKit snapshot in-place,
+\* purging wiped non-protected alerts while preserving protected alerts.
+PushCloudSnapshot ==
+    /\ phase = "idle"
+    /\ cloudSnapshot' = observations
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData,
+                   phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll,
+                   autoPolicyEnabled, autoPolicyVersion>>
 
 \* Paired CloudKit sync pulls remote alerts from another device:
-\* - Old alerts are filtered out when `prunedOld` is TRUE.
+\* - Old non-protected alerts are filtered out when `prunedOld` or `autoPolicyEnabled` is TRUE.
+\* - Protected alerts (OldProtected) are NEVER blocked by age-based prune watermarks or AutoCleanupPolicy.
 \* - Alerts older than clear-all cutoff are filtered out when `prunedAll` is TRUE.
-\* - Fresh alerts arriving after cleanup can still be captured normally (modeled when ~prunedAll).
 RemoteSyncPull(o) ==
     /\ phase = "idle"
-    /\ o \in {OldNormal, RecentNormal}
+    /\ o \in {OldNormal, OldProtected, RecentNormal}
     /\ o \notin observations
-    /\ ~(prunedOld /\ o \in OldObservations)
+    /\ ~((prunedOld \/ autoPolicyEnabled) /\ o \in OldObservations /\ o \notin ProtectedObservations)
     /\ ~prunedAll
     /\ observations' = observations \cup {o}
-    /\ UNCHANGED <<pendingDelete, pendingUserData, userData, optedInUserData, phase, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<pendingDelete, pendingUserData, userData, optedInUserData, phase, walPending,
+                   prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled,
+                   autoPolicyVersion, cloudSnapshot>>
 
 \* Read-only storage usage refresh is always available while idle (prevents artificial terminal deadlock).
 RefreshStorageUsage ==
@@ -156,6 +196,9 @@ RefreshStorageUsage ==
 
 Next ==
     \/ BeginAgeCleanup
+    \/ BeginAutoCleanup
+    \/ \E enabled \in BOOLEAN, v \in 1..2 : SyncAutoPolicy(enabled, v)
+    \/ PushCloudSnapshot
     \/ \E o \in {OldNormal, RecentNormal} : BeginAppCleanup(o)
     \/ BeginClearAll
     \/ \E d \in SelectiveUserDataSet : BeginSelectiveUserDataCleanup(d)
@@ -164,7 +207,7 @@ Next ==
     \/ CompleteMaintenance
     \/ InterruptMaintenance
     \/ RunStandaloneCompaction
-    \/ \E o \in {OldNormal, RecentNormal} : RemoteSyncPull(o)
+    \/ \E o \in {OldNormal, OldProtected, RecentNormal} : RemoteSyncPull(o)
     \/ RefreshStorageUsage
 
 Spec == Init /\ [][Next]_vars
@@ -181,15 +224,22 @@ TypeOK ==
     /\ prunedAll \in BOOLEAN
     /\ integrityOK \in BOOLEAN
     /\ usedClearAll \in BOOLEAN
+    /\ autoPolicyEnabled \in BOOLEAN
+    /\ autoPolicyVersion \in 0..2
+    /\ cloudSnapshot \subseteq AllObservations
 
 \* People, notes, workspaces, and hide rules are NEVER deleted unless explicitly opted into;
 \* routine notification cleanup and Clear All History never mutate optedInUserData or userData.
 UserDataAlwaysPreserved ==
     (UserDataSet \ optedInUserData) \subseteq userData
 
-\* Standard age-based and default per-app cleanup NEVER removes protected (saved/flagged/follow-up/person-linked) alerts.
+\* Standard age-based, auto-cleanup, and default per-app cleanup NEVER remove protected alerts.
 ProtectedAlertsPreservedByAgeCleanup ==
     (~usedClearAll) => (ProtectedObservations \subseteq observations)
+
+\* CloudKit snapshot overwrites preserve protected alerts unless user explicitly ran Clear All.
+CloudSnapshotPreservesProtected ==
+    (~usedClearAll) => (ProtectedObservations \subseteq cloudSnapshot)
 
 \* Database integrity always holds across deletes, crashes, and VACUUM interruptions.
 IntegrityAlwaysOK ==
@@ -205,9 +255,10 @@ UncommittedDeleteNeverMutatesObservations == [][
         => (observations' = observations /\ userData' = userData)
     ]_vars
 
-\* Device-local prune watermarks are monotonic.
+\* Device-local prune watermarks and synced AutoCleanupPolicy LWW version are monotonic.
 PruneWatermarksMonotonic == [][
     /\ (prunedOld => prunedOld')
     /\ (prunedAll => prunedAll')
+    /\ (autoPolicyVersion' >= autoPolicyVersion)
     ]_vars
 =============================================================================

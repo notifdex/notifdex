@@ -1294,6 +1294,58 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
+    public func autoCleanupPolicy() throws -> AutoCleanupPolicy {
+        try ingestQueue.sync {
+            try coreStore.autoCleanupPolicy()
+        }
+    }
+
+    @discardableResult
+    public func saveAutoCleanupPolicy(
+        enabled: Bool,
+        period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions,
+        at now: Double = Date().timeIntervalSince1970
+    ) throws -> AutoCleanupPolicy {
+        try ingestQueue.sync {
+            let saved = try coreStore.saveAutoCleanupPolicy(
+                enabled: enabled,
+                period: period,
+                protection: protection,
+                at: now
+            )
+            notifyChanged()
+            return saved
+        }
+    }
+
+    public func lastAutoCleanupStatus() throws -> AutoCleanupRunStatus {
+        try ingestQueue.sync {
+            try coreStore.lastAutoCleanupStatus()
+        }
+    }
+
+    @discardableResult
+    public func runAutomaticCleanupIfNeeded(
+        now: Double = Date().timeIntervalSince1970,
+        force: Bool = false,
+        minimumIntervalSeconds: Double = CaptureStore.defaultAutoCleanupIntervalSeconds
+    ) throws -> AutoCleanupExecutionOutcome {
+        try ingestQueue.sync {
+            let outcome = try coreStore.runAutomaticCleanupIfNeeded(
+                databaseURL: coreDatabaseURL,
+                auxiliaryDatabaseURLs: [store.databaseURL],
+                now: now,
+                force: force,
+                minimumIntervalSeconds: minimumIntervalSeconds
+            )
+            if outcome.ran {
+                notifyChanged()
+            }
+            return outcome
+        }
+    }
+
     internal func performMaintenanceBarrierForTesting(_ work: () -> Void) {
         coordinator.withBlockedWriteQueueForTesting(work)
     }

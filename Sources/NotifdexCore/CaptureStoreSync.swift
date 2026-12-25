@@ -17,6 +17,10 @@ public extension CaptureStore {
     private static let syncResyncGenerationKey = "sync_v2_resync_gen"
     private static let currentSyncResyncGeneration = "2"
     internal static let localPrunedBeforeKey = "local_pruned_before"
+    internal static let localPrunedAllBeforeKey = "local_pruned_all_before"
+    internal static let autoCleanupPolicyKey = "auto_cleanup_policy_json"
+    internal static let lastAutoCleanupAtKey = "last_auto_cleanup_at"
+    internal static let lastAutoCleanupRemovedKey = "last_auto_cleanup_removed"
 
     /// Ensures devices that upgraded across v1 -> v2 (or from earlier v0.2.2/build 158 builds affected
     /// by identity/workspace upsert rollbacks) perform one clean full CloudKit zone pull & push.
@@ -215,6 +219,37 @@ public extension CaptureStore {
         guard cutoff.isFinite && cutoff > 0 else { return }
         let existing = (try? localPrunedBeforeTimestamp()) ?? 0
         try setSyncStateValue(String(max(existing, cutoff)), for: Self.localPrunedBeforeKey)
+    }
+
+    internal func localPrunedAllBeforeTimestamp() throws -> Double? {
+        guard let raw = try syncStateValue(for: Self.localPrunedAllBeforeKey),
+              let ts = Double(raw), ts.isFinite, ts > 0 else {
+            return nil
+        }
+        return ts
+    }
+
+    internal func setLocalPrunedAllBeforeTimestamp(_ cutoff: Double) throws {
+        guard cutoff.isFinite && cutoff > 0 else { return }
+        let existing = (try? localPrunedAllBeforeTimestamp()) ?? 0
+        try setSyncStateValue(String(max(existing, cutoff)), for: Self.localPrunedAllBeforeKey)
+    }
+
+    internal func persistAutoCleanupPolicyInTransaction(_ policy: AutoCleanupPolicy) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(policy)
+        guard let json = String(data: data, encoding: .utf8) else { return }
+        try setSyncStateValue(json, for: Self.autoCleanupPolicyKey)
+    }
+
+    internal func applyAutoCleanupPolicyInTransaction(_ incoming: AutoCleanupPolicy) throws -> Bool {
+        let existing = try autoCleanupPolicy()
+        guard incoming.shouldWinLWW(over: existing.updatedAt > 0 ? existing : nil) else {
+            return false
+        }
+        try persistAutoCleanupPolicyInTransaction(incoming)
+        return true
     }
 
     internal func ensureAndBumpWorkflowVersion(for observationID: Int64, at time: Double = Date().timeIntervalSince1970) throws {
@@ -915,6 +950,8 @@ public extension CaptureStore {
             }
 
             let preferences = try sharedPreferences()
+            let currentAutoPolicy = try autoCleanupPolicy()
+            let exportedAutoPolicy: AutoCleanupPolicy? = currentAutoPolicy.updatedAt > 0 ? currentAutoPolicy : nil
 
             return SyncBatch(
                 senderDeviceID: deviceID,
@@ -935,7 +972,8 @@ public extension CaptureStore {
                 personWorkspaces: syncedPersonWorkspaces,
                 relationshipTemplates: syncedTemplates,
                 personTemplates: syncedPersonTemplates,
-                preferences: preferences
+                preferences: preferences,
+                autoCleanupPolicy: exportedAutoPolicy
             )
         }
     }
@@ -1489,12 +1527,85 @@ public extension CaptureStore {
                 }
             }
 
-            // 5. Apply Observations (respecting tombstones and device-local storage cleanup watermark).
+            // 4b. Apply Synced AutoCleanupPolicy (LWW) before filtering incoming observations
+            // so newly synced retention policies immediately govern pull filtering.
+            var appliedAutoCleanupPolicy = false
+            if let incomingPolicy = batch.autoCleanupPolicy {
+                appliedAutoCleanupPolicy = try applyAutoCleanupPolicyInTransaction(incomingPolicy)
+            }
+            let activeAutoPolicy = try autoCleanupPolicy()
+
+            // 5. Apply Observations (respecting tombstones, clear-all watermark, age-prune watermark,
+            // and synced AutoCleanupPolicy while preserving protected alerts).
             let localPrunedBefore = try localPrunedBeforeTimestamp()
+            let localPrunedAllBefore = try localPrunedAllBeforeTimestamp()
+            let autoPolicyCutoff: Double? = activeAutoPolicy.enabled
+                ? activeAutoPolicy.period.cutoffTimestamp(now: time)
+                : nil
+            let agePrunedCutoff: Double?
+            switch (localPrunedBefore, autoPolicyCutoff) {
+            case let (a?, b?): agePrunedCutoff = max(a, b)
+            case let (a?, nil): agePrunedCutoff = a
+            case let (nil, b?): agePrunedCutoff = b
+            case (nil, nil): agePrunedCutoff = nil
+            }
+            let activeProtection: StorageProtectionOptions = activeAutoPolicy.enabled
+                ? activeAutoPolicy.protection
+                : .all
+            let incomingWorkflowByUUID: [String: SyncedWorkflowRecord] = Dictionary(
+                batch.workflows.map { ($0.syncUUID, $0) },
+                uniquingKeysWith: { lhs, rhs in rhs.workflowVersion >= lhs.workflowVersion ? rhs : lhs }
+            )
+            let activeMatchRules: [(app: String, title: String, mode: PersonMatchMode)]
+            if agePrunedCutoff != nil && activeProtection.keepLinkedToPeople {
+                activeMatchRules = try readRows("""
+                    SELECT lower(trim(app)), lower(trim(title)), match_mode
+                    FROM person_match_rules
+                    """) { row in
+                    (
+                        app: columnString(row, 0),
+                        title: columnString(row, 1),
+                        mode: PersonMatchMode(rawValue: columnString(row, 2)) ?? .exact
+                    )
+                }
+            } else {
+                activeMatchRules = []
+            }
+
             var insertedObservations = 0
             for obs in batch.observations where !tombstonedObs.contains(obs.syncUUID) {
-                if let prunedBefore = localPrunedBefore, obs.capturedAt < prunedBefore {
+                if let prunedAll = localPrunedAllBefore, obs.capturedAt < prunedAll {
                     continue
+                }
+                if let cutoff = agePrunedCutoff, obs.capturedAt < cutoff {
+                    let wf = incomingWorkflowByUUID[obs.syncUUID]
+                    let isProtectedByWorkflow =
+                        (activeProtection.keepFlagged && wf?.isFlagged == true)
+                        || (activeProtection.keepSaved && wf?.saved == true)
+                        || (activeProtection.keepOpenFollowUps && wf?.dueAt != nil && wf?.done == false)
+                        || (activeProtection.keepLinkedToPeople && wf?.personID != nil)
+                    let isProtectedByMatchRule: Bool = {
+                        guard activeProtection.keepLinkedToPeople, !activeMatchRules.isEmpty else { return false }
+                        let obsApp = obs.appLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        let obsTitle = obs.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        guard !obsTitle.isEmpty else { return false }
+                        return activeMatchRules.contains { rule in
+                            guard rule.app.isEmpty || rule.app == obsApp else { return false }
+                            switch rule.mode {
+                            case .exact:
+                                return obsTitle == rule.title
+                            case .contains:
+                                return !rule.title.isEmpty && obsTitle.contains(rule.title)
+                            case .startsWith:
+                                return !rule.title.isEmpty && obsTitle.hasPrefix(rule.title)
+                            case .endsWith:
+                                return !rule.title.isEmpty && obsTitle.hasSuffix(rule.title)
+                            }
+                        }
+                    }()
+                    if !isProtectedByWorkflow && !isProtectedByMatchRule {
+                        continue
+                    }
                 }
                 let existingID = try readRows(
                     "SELECT observation_id FROM sync_observation_links WHERE sync_uuid = ? LIMIT 1",
@@ -1616,7 +1727,8 @@ public extension CaptureStore {
                 appliedHideRules: appliedHideRules,
                 appliedHiddenAlerts: appliedHiddenAlerts,
                 appliedWorkspaces: appliedWorkspaces,
-                appliedPreferences: appliedPreferences
+                appliedPreferences: appliedPreferences,
+                appliedAutoCleanupPolicy: appliedAutoCleanupPolicy
             )
         }
     }

@@ -171,17 +171,25 @@ public struct CapturePrivacySpec: Codable, Equatable, Sendable {
 }
 
 public enum RetentionPolicyMode: String, Codable, Equatable, Sendable {
-    /// Manual one-shot storage cleanup only (scheduled auto-wipe is tracked in #333).
+    /// Manual one-shot storage cleanup only.
     case manualOnly = "manual_only"
+    /// Scheduled automatic retention cleanup synced across paired devices (#333).
+    case automatic = "automatic"
 }
 
 public struct RetentionPrivacySpec: Codable, Equatable, Sendable {
     public var mode: RetentionPolicyMode
     public var localPrunedBefore: Double?
+    public var autoCleanupPolicy: AutoCleanupPolicy?
 
-    public init(mode: RetentionPolicyMode = .manualOnly, localPrunedBefore: Double? = nil) {
+    public init(
+        mode: RetentionPolicyMode = .manualOnly,
+        localPrunedBefore: Double? = nil,
+        autoCleanupPolicy: AutoCleanupPolicy? = nil
+    ) {
         self.mode = mode
         self.localPrunedBefore = localPrunedBefore
+        self.autoCleanupPolicy = autoCleanupPolicy
     }
 }
 
@@ -397,7 +405,8 @@ public enum PrivacyPolicyProjection {
         syncPaired: Bool,
         autoSyncEnabled: Bool,
         localPrunedBefore: Double?,
-        agentPolicy: AgentReadPolicy
+        agentPolicy: AgentReadPolicy,
+        autoCleanupPolicy: AutoCleanupPolicy? = nil
     ) -> PrivacyPolicySpec {
         let enabledNames = captureSettings?.apps.filter(\.enabled).map(\.name) ?? []
         let capture = CapturePrivacySpec(
@@ -406,9 +415,11 @@ public enum PrivacyPolicyProjection {
             automaticRecovery: captureSettings?.automaticRecovery ?? true,
             silentDatabaseRecoveryEnabled: captureSettings?.silentDatabaseRecoveryEnabled ?? true
         )
+        let isAutoEnabled = autoCleanupPolicy?.enabled == true
         let retention = RetentionPrivacySpec(
-            mode: .manualOnly,
-            localPrunedBefore: localPrunedBefore
+            mode: isAutoEnabled ? .automatic : .manualOnly,
+            localPrunedBefore: localPrunedBefore,
+            autoCleanupPolicy: isAutoEnabled ? autoCleanupPolicy : nil
         )
         let sync = CloudKitSyncPrivacySpec(
             enabled: syncPaired,
@@ -435,7 +446,8 @@ public enum PrivacyPolicyProjection {
         syncPaired: Bool,
         autoSyncEnabled: Bool,
         localPrunedBefore: Double?,
-        platform: PrivacyPlatform = .iOS
+        platform: PrivacyPlatform = .iOS,
+        autoCleanupPolicy: AutoCleanupPolicy? = nil
     ) -> PrivacyPolicySpec {
         let resolvedPlatform: PrivacyPlatform = platform == .watchOS ? .watchOS : .iOS
         let capture = CapturePrivacySpec(
@@ -444,9 +456,11 @@ public enum PrivacyPolicyProjection {
             automaticRecovery: false,
             silentDatabaseRecoveryEnabled: false
         )
+        let isAutoEnabled = autoCleanupPolicy?.enabled == true
         let retention = RetentionPrivacySpec(
-            mode: .manualOnly,
-            localPrunedBefore: localPrunedBefore
+            mode: isAutoEnabled ? .automatic : .manualOnly,
+            localPrunedBefore: localPrunedBefore,
+            autoCleanupPolicy: isAutoEnabled ? autoCleanupPolicy : nil
         )
         let sync = CloudKitSyncPrivacySpec(
             enabled: syncPaired,
@@ -613,10 +627,15 @@ public enum PrivacyPolicyCodec {
         }
     }
 
-    /// Exports a portable, PII-free `PrivacyPolicySpec` (strips `localPrunedBefore` machine timestamp).
+    /// Exports a portable, PII-free `PrivacyPolicySpec` (strips `localPrunedBefore` and device-specific metadata).
     public static func portableSpec(from spec: PrivacyPolicySpec) -> PrivacyPolicySpec {
         var copy = spec
         copy.retention.localPrunedBefore = nil
+        if var autoPolicy = copy.retention.autoCleanupPolicy {
+            autoPolicy.updatedAt = 0
+            autoPolicy.originDeviceID = ""
+            copy.retention.autoCleanupPolicy = autoPolicy
+        }
         if !copy.platform.supportsLocalAgent {
             copy.localAgent = nil
         }

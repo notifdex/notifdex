@@ -185,6 +185,9 @@ final class AppDependencies {
         guard !Task.isCancelled, isSceneActive else { return }
         reconfigureAutoSync()
         triggerAutoSync(.foreground)
+        Task { @MainActor [weak self] in
+            await self?.settingsStore.runAutomaticCleanupIfDue(afterSyncSettle: true)
+        }
     }
 
     func reconfigureAutoSync() {

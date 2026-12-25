@@ -7,6 +7,8 @@ import CSQLite
 // integrity verification, and device-local prune watermark for CloudKit sync safety.
 
 public enum StorageCleanupPeriod: String, CaseIterable, Identifiable, Codable, Sendable {
+    case olderThan7Days = "7d"
+    case olderThan14Days = "14d"
     case olderThan30Days = "30d"
     case olderThan90Days = "90d"
     case olderThan180Days = "180d"
@@ -17,6 +19,8 @@ public enum StorageCleanupPeriod: String, CaseIterable, Identifiable, Codable, S
 
     public var retentionDays: Int? {
         switch self {
+        case .olderThan7Days: 7
+        case .olderThan14Days: 14
         case .olderThan30Days: 30
         case .olderThan90Days: 90
         case .olderThan180Days: 180
@@ -30,11 +34,20 @@ public enum StorageCleanupPeriod: String, CaseIterable, Identifiable, Codable, S
     }
 
     public static var ageRetentionOptions: [StorageCleanupPeriod] {
-        [.olderThan30Days, .olderThan90Days, .olderThan180Days, .olderThan1Year]
+        [
+            .olderThan7Days,
+            .olderThan14Days,
+            .olderThan30Days,
+            .olderThan90Days,
+            .olderThan180Days,
+            .olderThan1Year
+        ]
     }
 
     public var title: String {
         switch self {
+        case .olderThan7Days: "Older than 7 days"
+        case .olderThan14Days: "Older than 14 days"
         case .olderThan30Days: "Older than 30 days"
         case .olderThan90Days: "Older than 90 days"
         case .olderThan180Days: "Older than 180 days"
@@ -45,6 +58,8 @@ public enum StorageCleanupPeriod: String, CaseIterable, Identifiable, Codable, S
 
     public var shortTitle: String {
         switch self {
+        case .olderThan7Days: "7 days"
+        case .olderThan14Days: "14 days"
         case .olderThan30Days: "30 days"
         case .olderThan90Days: "90 days"
         case .olderThan180Days: "180 days"
@@ -122,6 +137,85 @@ public struct StorageProtectionOptions: Equatable, Codable, Sendable {
         }
         let head = parts.dropLast().joined(separator: ", ")
         return "\(head), and \(parts.last!) alerts"
+    }
+}
+
+public struct AutoCleanupPolicy: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var period: StorageCleanupPeriod
+    public var protection: StorageProtectionOptions
+    public var updatedAt: Double
+    public var originDeviceID: String
+
+    public init(
+        enabled: Bool = false,
+        period: StorageCleanupPeriod = .olderThan30Days,
+        protection: StorageProtectionOptions = .all,
+        updatedAt: Double = 0,
+        originDeviceID: String = ""
+    ) {
+        self.enabled = enabled
+        self.period = period.isClearAll ? .olderThan30Days : period
+        self.protection = protection
+        self.updatedAt = updatedAt
+        self.originDeviceID = originDeviceID
+    }
+
+    public static let disabled = AutoCleanupPolicy(
+        enabled: false,
+        period: .olderThan30Days,
+        protection: .all,
+        updatedAt: 0,
+        originDeviceID: ""
+    )
+
+    /// Returns `true` when adopting `self` over `previous` would delete additional notifications
+    /// (enabling auto-wipe, shortening the retention window, or relaxing a protection toggle).
+    public func isMoreDestructive(than previous: AutoCleanupPolicy) -> Bool {
+        guard enabled else { return false }
+        if !previous.enabled { return true }
+        let newDays = period.retentionDays ?? Int.max
+        let oldDays = previous.period.retentionDays ?? Int.max
+        if newDays < oldDays { return true }
+        if previous.protection.keepFlagged && !protection.keepFlagged { return true }
+        if previous.protection.keepSaved && !protection.keepSaved { return true }
+        if previous.protection.keepOpenFollowUps && !protection.keepOpenFollowUps { return true }
+        if previous.protection.keepLinkedToPeople && !protection.keepLinkedToPeople { return true }
+        return false
+    }
+
+    /// Deterministic Last-Write-Wins comparison (mirrors `FilterSync.tla` / `StorageCleanup.tla`).
+    public func shouldWinLWW(over existing: AutoCleanupPolicy?) -> Bool {
+        guard updatedAt.isFinite, updatedAt > 0 else { return false }
+        guard let existing, existing.updatedAt > 0 else { return true }
+        if updatedAt > existing.updatedAt { return true }
+        if updatedAt < existing.updatedAt { return false }
+        if originDeviceID != existing.originDeviceID {
+            return originDeviceID > existing.originDeviceID
+        }
+        return false
+    }
+}
+
+public struct AutoCleanupRunStatus: Equatable, Sendable {
+    public let lastRunAt: Double?
+    public let lastRemovedCount: Int
+
+    public init(lastRunAt: Double?, lastRemovedCount: Int) {
+        self.lastRunAt = lastRunAt
+        self.lastRemovedCount = lastRemovedCount
+    }
+}
+
+public struct AutoCleanupExecutionOutcome: Equatable, Sendable {
+    public let ran: Bool
+    public let result: StorageCleanupResult?
+    public let policy: AutoCleanupPolicy
+
+    public init(ran: Bool, result: StorageCleanupResult?, policy: AutoCleanupPolicy) {
+        self.ran = ran
+        self.result = result
+        self.policy = policy
     }
 }
 
@@ -657,7 +751,8 @@ public extension CaptureStore {
         databaseURL: URL,
         auxiliaryDatabaseURLs: [URL] = [],
         mediaFileURLs: [URL] = [],
-        now: Double = Date().timeIntervalSince1970
+        now: Double = Date().timeIntervalSince1970,
+        skipVacuumIfNoRemovals: Bool = false
     ) throws -> StorageCleanupResult {
         let beforeReport = try storageUsageReport(
             databaseURL: databaseURL,
@@ -692,12 +787,22 @@ public extension CaptureStore {
 
             if removed > 0 || period.isClearAll {
                 try setLocalPrunedBeforeTimestamp(cutoff ?? now)
+                if period.isClearAll {
+                    try setLocalPrunedAllBeforeTimestamp(now)
+                }
             }
             try execute("DROP TABLE IF EXISTS _notifdex_cleanup_targets")
             return (removed, preserved)
         }
 
-        let (vacuumed, integrityOK) = runMaintenanceAndIntegrityCheck()
+        let vacuumed: Bool
+        let integrityOK: Bool
+        if skipVacuumIfNoRemovals && removedCount == 0 && !period.isClearAll {
+            vacuumed = false
+            integrityOK = true
+        } else {
+            (vacuumed, integrityOK) = runMaintenanceAndIntegrityCheck()
+        }
         let afterReport = try storageUsageReport(
             databaseURL: databaseURL,
             auxiliaryDatabaseURLs: auxiliaryDatabaseURLs,
@@ -717,6 +822,122 @@ public extension CaptureStore {
             integrityOK: integrityOK,
             completedAt: now
         )
+    }
+
+    // MARK: - Automatic Scheduled Cleanup (Issue #333)
+
+    /// Default minimum interval between automatic cleanup passes (24 hours).
+    static let defaultAutoCleanupIntervalSeconds: Double = 86_400
+
+    /// Reads the persisted `AutoCleanupPolicy` (defaults to disabled so upgrades never wipe history).
+    func autoCleanupPolicy() throws -> AutoCleanupPolicy {
+        guard let raw = try syncStateValue(for: Self.autoCleanupPolicyKey),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(AutoCleanupPolicy.self, from: data) else {
+            return .disabled
+        }
+        return decoded
+    }
+
+    /// Saves a local user update to `AutoCleanupPolicy`, stamping `updatedAt` and `originDeviceID`.
+    @discardableResult
+    func saveAutoCleanupPolicy(
+        enabled: Bool,
+        period: StorageCleanupPeriod,
+        protection: StorageProtectionOptions,
+        at now: Double = Date().timeIntervalSince1970
+    ) throws -> AutoCleanupPolicy {
+        let deviceID = try localSyncDeviceID()
+        let existing = try autoCleanupPolicy()
+        let stampedAt = max(now, existing.updatedAt + 0.001)
+        let policy = AutoCleanupPolicy(
+            enabled: enabled,
+            period: period.isClearAll ? .olderThan30Days : period,
+            protection: protection,
+            updatedAt: stampedAt,
+            originDeviceID: deviceID
+        )
+        try persistAutoCleanupPolicyInTransaction(policy)
+        return policy
+    }
+
+    /// Returns the last automatic cleanup timestamp and removed observation count on this device.
+    func lastAutoCleanupStatus() throws -> AutoCleanupRunStatus {
+        let lastAt = (try syncStateValue(for: Self.lastAutoCleanupAtKey)).flatMap(Double.init)
+        let removed = (try syncStateValue(for: Self.lastAutoCleanupRemovedKey)).flatMap(Int.init) ?? 0
+        return AutoCleanupRunStatus(
+            lastRunAt: (lastAt?.isFinite == true && (lastAt ?? 0) > 0) ? lastAt : nil,
+            lastRemovedCount: max(0, removed)
+        )
+    }
+
+    /// Lightweight atomic row-pruning pass used during `HybridSyncCoordinator.syncNow` so
+    /// paired devices (macOS, iOS, watchOS) immediately converge on a synced `AutoCleanupPolicy`
+    /// and push pruned CloudKit snapshots without running a blocking `VACUUM`.
+    @discardableResult
+    func pruneExpiredObservationsForAutoCleanup(
+        now: Double = Date().timeIntervalSince1970
+    ) throws -> Int {
+        let policy = try autoCleanupPolicy()
+        guard policy.enabled, let cutoff = policy.period.cutoffTimestamp(now: now) else {
+            return 0
+        }
+        let protectedClause = protectedObservationClause(for: policy.protection)
+        return try transaction {
+            try execute("CREATE TEMP TABLE IF NOT EXISTS _notifdex_cleanup_targets (id INTEGER PRIMARY KEY)")
+            try execute("DELETE FROM _notifdex_cleanup_targets")
+            try execute("""
+                INSERT INTO _notifdex_cleanup_targets (id)
+                SELECT o.id FROM observations o
+                WHERE o.captured_at < ? AND NOT \(protectedClause)
+                """, numbers: [cutoff])
+            let removed = try deleteTargetObservationsInTransaction()
+            if removed > 0 {
+                try setLocalPrunedBeforeTimestamp(cutoff)
+                try setSyncStateValue(String(now), for: Self.lastAutoCleanupAtKey)
+                try setSyncStateValue(String(removed), for: Self.lastAutoCleanupRemovedKey)
+            }
+            try execute("DROP TABLE IF EXISTS _notifdex_cleanup_targets")
+            return removed
+        }
+    }
+
+    /// Runs automatic scheduled cleanup if `AutoCleanupPolicy.enabled` is true and either `force == true`
+    /// or at least `minimumIntervalSeconds` (default 24h) has elapsed since the last run.
+    /// Skips `VACUUM` when zero observations were removed to avoid unnecessary disk I/O.
+    @discardableResult
+    func runAutomaticCleanupIfNeeded(
+        databaseURL: URL,
+        auxiliaryDatabaseURLs: [URL] = [],
+        mediaFileURLs: [URL] = [],
+        now: Double = Date().timeIntervalSince1970,
+        force: Bool = false,
+        minimumIntervalSeconds: Double = CaptureStore.defaultAutoCleanupIntervalSeconds
+    ) throws -> AutoCleanupExecutionOutcome {
+        let policy = try autoCleanupPolicy()
+        guard policy.enabled else {
+            return AutoCleanupExecutionOutcome(ran: false, result: nil, policy: policy)
+        }
+        if !force {
+            let status = try lastAutoCleanupStatus()
+            if let lastAt = status.lastRunAt, (now - lastAt) < minimumIntervalSeconds {
+                return AutoCleanupExecutionOutcome(ran: false, result: nil, policy: policy)
+            }
+        }
+        let result = try performStorageCleanup(
+            period: policy.period,
+            protection: policy.protection,
+            databaseURL: databaseURL,
+            auxiliaryDatabaseURLs: auxiliaryDatabaseURLs,
+            mediaFileURLs: mediaFileURLs,
+            now: now,
+            skipVacuumIfNoRemovals: true
+        )
+        try transaction {
+            try setSyncStateValue(String(now), for: Self.lastAutoCleanupAtKey)
+            try setSyncStateValue(String(result.removedObservations), for: Self.lastAutoCleanupRemovedKey)
+        }
+        return AutoCleanupExecutionOutcome(ran: true, result: result, policy: policy)
     }
 
     // MARK: - Granular & Selective Cleanup (Issue #185)

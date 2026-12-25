@@ -6,12 +6,14 @@ struct StorageManagementScreen: View {
     let clearAllButtonTitle: String
 
     @State private var pendingConfirmation: StorageCleanupPreview?
+    @State private var pendingAutoCleanupConfirmation: SettingsSyncStore.AutoCleanupConfirmation?
     @State private var pendingAppCleanup: AppStorageCleanupPreview?
     @State private var confirmClearSamples = false
     @State private var confirmClearExecutionLog = false
     @State private var pendingUserDataCategory: UserDataCleanupCategory?
     @State private var showBreakdown = false
     @State private var showProtectionOptions: Bool
+    @State private var showAutoProtectionOptions = false
 
     init(
         store: SettingsSyncStore,
@@ -50,6 +52,7 @@ struct StorageManagementScreen: View {
 
             quickCleanupSection
             perAppCleanupSection
+            automaticCleanupSection
             olderHistorySection
             clearAllSection
             selectiveUserDataSection
@@ -69,6 +72,39 @@ struct StorageManagementScreen: View {
         }
         .onDisappear {
             store.setStorageActive(false)
+        }
+        .confirmationDialog(
+            pendingAutoCleanupConfirmation.map {
+                $0.isInitialEnable
+                    ? "Enable automatic cleanup (\($0.proposedPolicy.period.title.lowercased()))?"
+                    : "Update automatic cleanup (\($0.proposedPolicy.period.title.lowercased()))?"
+            } ?? "Confirm automatic cleanup?",
+            isPresented: Binding(
+                get: { pendingAutoCleanupConfirmation != nil },
+                set: { if !$0 { pendingAutoCleanupConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let confirmation = pendingAutoCleanupConfirmation {
+                Button(
+                    confirmation.isInitialEnable
+                        ? "Enable & Remove \(confirmation.preview.removableObservationCount) Alerts"
+                        : "Apply & Remove \(confirmation.preview.removableObservationCount) Alerts",
+                    role: .destructive
+                ) {
+                    let target = confirmation
+                    pendingAutoCleanupConfirmation = nil
+                    Task { await store.commitAutoCleanupPolicy(target.proposedPolicy, runImmediately: true) }
+                }
+            }
+            Button("Cancel", role: .cancel) { pendingAutoCleanupConfirmation = nil }
+        } message: {
+            if let confirmation = pendingAutoCleanupConfirmation {
+                let syncNote = store.isSyncPaired
+                    ? " This policy and cleanup will also sync across your paired Mac and Apple Watch via iCloud."
+                    : " This policy applies to this iPhone only."
+                Text(StorageCleanupFormatter.previewSummary(confirmation.preview) + syncNote)
+            }
         }
         .confirmationDialog(
             pendingConfirmation.map { $0.period.isClearAll ? "Clear all notification history?" : "Clean up \($0.period.title.lowercased())?" } ?? "Confirm cleanup?",
@@ -273,6 +309,89 @@ struct StorageManagementScreen: View {
                 Text("Clear stored alerts from a single app on this iPhone only. Protected (saved, flagged, follow-up, or person-linked) alerts are kept unless you explicitly include them.")
             }
         }
+    }
+
+    private var automaticCleanupSection: some View {
+        Section {
+            Toggle("Automatically Remove Older Alerts", isOn: Binding(
+                get: { store.autoCleanupPolicy.enabled },
+                set: { enabled in
+                    store.proposeAutoCleanup(enabled: enabled) { confirmation in
+                        pendingAutoCleanupConfirmation = confirmation
+                    }
+                }
+            ))
+            .disabled(store.storageBusy)
+
+            Picker("Remove Notifications", selection: Binding(
+                get: { store.autoCleanupPolicy.period },
+                set: { period in
+                    store.proposeAutoCleanup(period: period) { confirmation in
+                        pendingAutoCleanupConfirmation = confirmation
+                    }
+                }
+            )) {
+                ForEach(StorageCleanupPeriod.ageRetentionOptions) { period in
+                    Text(period.title).tag(period)
+                }
+            }
+            .disabled(store.storageBusy)
+
+            DisclosureGroup(isExpanded: $showAutoProtectionOptions) {
+                Toggle("Keep Flagged", isOn: autoProtectionBinding(\.keepFlagged))
+                Toggle("Keep Saved", isOn: autoProtectionBinding(\.keepSaved))
+                Toggle("Keep Open Follow-Ups", isOn: autoProtectionBinding(\.keepOpenFollowUps))
+                Toggle(isOn: autoProtectionBinding(\.keepLinkedToPeople)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep Linked to People")
+                        Text("Includes manual & auto-matched alerts")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Button(store.autoCleanupPolicy.protection.isAllEnabled ? "Turn Off All Protections" : "Keep All 4 Categories") {
+                    store.proposeAutoCleanup(
+                        protection: store.autoCleanupPolicy.protection.isAllEnabled ? StorageProtectionOptions.none : StorageProtectionOptions.all
+                    ) { confirmation in
+                        pendingAutoCleanupConfirmation = confirmation
+                    }
+                }
+                .font(.subheadline)
+                .disabled(store.storageBusy)
+            } label: {
+                HStack {
+                    Text("Keep Protected Alerts")
+                    Spacer()
+                    Text(store.autoCleanupPolicy.protection.summaryLabel)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(store.storageBusy)
+
+            if let lastRun = store.lastAutoCleanupStatusText {
+                LabeledContent("Last Automatic Cleanup", value: lastRun)
+                    .font(.footnote)
+            }
+        } header: {
+            Text("Automatic Cleanup")
+        } footer: {
+            Text(store.isSyncPaired
+                 ? "Syncs across your paired devices via iCloud. Expired unprotected notifications are removed automatically each day while preserving People, notes, workspaces, and hide rules."
+                 : "This device only. Expired unprotected notifications are removed automatically each day while preserving People, notes, workspaces, and hide rules.")
+        }
+    }
+
+    private func autoProtectionBinding(_ keyPath: WritableKeyPath<StorageProtectionOptions, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { store.autoCleanupPolicy.protection[keyPath: keyPath] },
+            set: { newValue in
+                var updated = store.autoCleanupPolicy.protection
+                updated[keyPath: keyPath] = newValue
+                store.proposeAutoCleanup(protection: updated) { confirmation in
+                    pendingAutoCleanupConfirmation = confirmation
+                }
+            }
+        )
     }
 
     private var olderHistorySection: some View {

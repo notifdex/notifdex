@@ -16,6 +16,7 @@ struct InboxScreen: View {
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
     @State private var isScopeBarCollapsed = false
+    @State private var scopeBarHeight: CGFloat = 44
     @State private var scopeBarScrollDriver = InboxScopeBarScrollDriver()
 
     private var isInSelectionMode: Bool {
@@ -36,17 +37,13 @@ struct InboxScreen: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if !isScopeBarCollapsed {
-                    InboxScopePicker(filter: $store.filter)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
+            ZStack(alignment: .top) {
                 ScrollViewReader { proxy in
                     List {
                         InboxHeaderBar(
                             store: store,
                             isInSelectionMode: isInSelectionMode,
+                            topInset: scopeBarHeight,
                             onOpenHideRules: { showingHideRules = true }
                         )
                         .id(Self.topAnchorID)
@@ -113,9 +110,22 @@ struct InboxScreen: View {
                         }
                     }
                 }
+
+                InboxScopePicker(filter: $store.filter)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { _, newHeight in
+                        if newHeight > 0, abs(newHeight - scopeBarHeight) > 0.5 {
+                            scopeBarHeight = newHeight
+                        }
+                    }
+                    .offset(y: isScopeBarCollapsed ? -scopeBarHeight : 0)
+                    .opacity(isScopeBarCollapsed ? 0 : 1)
+                    .allowsHitTesting(!isScopeBarCollapsed)
+                    .accessibilityHidden(isScopeBarCollapsed)
+                    .clipped()
+                    .animation(.snappy(duration: 0.24), value: isScopeBarCollapsed)
             }
-            .clipped()
-            .animation(.snappy(duration: 0.24), value: isScopeBarCollapsed)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !selectedIDs.isEmpty {
                     InboxBulkActionBar(

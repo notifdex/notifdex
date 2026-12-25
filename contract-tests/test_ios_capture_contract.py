@@ -327,6 +327,21 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertNotIn("scrollPosition.scrollTo(", ui_sources)
         self.assertIn(".safeAreaInset(edge: .bottom", ui_sources)
 
+        # Scope bar collapse must keep List in a fixed-frame ZStack (never conditionally removing
+        # InboxScopePicker inside a VStack, which shifts the List frame mid-scroll; #418).
+        inbox_screen = (
+            ROOT / "ios" / "NotifdexiOS" / "Features" / "Inbox" / "InboxScreen.swift"
+        ).read_text(encoding="utf-8")
+        inbox_header = (
+            ROOT / "ios" / "NotifdexiOS" / "Features" / "Inbox" / "InboxHeaderBar.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ZStack(alignment: .top)", inbox_screen)
+        self.assertNotIn("if !isScopeBarCollapsed", inbox_screen)
+        self.assertIn(".offset(y: isScopeBarCollapsed ? -scopeBarHeight : 0)", inbox_screen)
+        self.assertIn(".allowsHitTesting(!isScopeBarCollapsed)", inbox_screen)
+        self.assertIn("topInset: scopeBarHeight", inbox_screen)
+        self.assertIn(".background(Color(.systemBackground))", inbox_header)
+
         # Inbox & Today use shared NotifdexCore bulk summary, selection presets, and follow-up presets.
         self.assertIn("InboxBulkActionSummary(", ui_sources)
         self.assertIn("InboxSelectionPreset", ui_sources)

@@ -480,37 +480,13 @@ public extension CaptureStore {
             clauses.append("EXISTS (SELECT 1 FROM observation_work w WHERE w.observation_id = o.id AND w.due_at IS NOT NULL AND w.done = 0)")
         }
         if options.keepLinkedToPeople {
+            refreshPersonMatchRulesCacheIfNeeded()
             clauses.append("EXISTS (SELECT 1 FROM person_observations po WHERE po.observation_id = o.id)")
-            if hasMatchModeColumn {
-                let exactWhere = """
-                    m1.match_mode = 'exact' AND \(Self.personRuleMatchSQL(obsAlias: "o", ruleAlias: "m1", hasMatchMode: true))
-                    AND o.id > m1.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m1", hasMatchMode: true)))
-                    """
-                let subWhere = """
-                    m2.match_mode <> 'exact' AND \(Self.personRuleMatchSQL(obsAlias: "o", ruleAlias: "m2", hasMatchMode: true))
-                    AND o.id > m2.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m2", hasMatchMode: true)))
-                    """
-                clauses.append("""
-                    (NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
-                     AND (
-                         (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 1
-                         OR (
-                             (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 0
-                             AND (SELECT count(DISTINCT m2.person_id) FROM person_match_rules m2 WHERE \(subWhere)) = 1
-                         )
-                     ))
-                    """)
-            } else {
-                clauses.append("""
-                    (NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
-                     AND EXISTS (
-                         SELECT 1 FROM person_match_rules m
-                         WHERE \(Self.personRuleMatchSQL(obsAlias: "o", ruleAlias: "m", hasMatchMode: false))
-                           AND o.id > m.after_observation_id
-                           AND NOT (\(Self.matchConflictSQL(ruleAlias: "m", hasMatchMode: false)))
-                     ))
-                    """)
-            }
+            let app = Self.appCategoryFor("o")
+            clauses.append("""
+                (NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
+                 AND notifdex_resolve_person_rule(o.id, \(app), o.title) IS NOT NULL)
+                """)
         }
         guard !clauses.isEmpty else { return "(0)" }
         return "(\(clauses.joined(separator: "\n OR ")))"

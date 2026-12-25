@@ -98,12 +98,20 @@ struct PersonProfileRelationshipSection: View {
 
 struct PersonProfileLinkedAlertsSection: View {
     let alerts: [HybridInboxItem]
+    var isLoading: Bool = false
     let alertActions: PersonProfileAlertActions
     let onInspect: (HybridInboxItem) -> Void
 
     var body: some View {
         Section("Linked Alerts (\(alerts.count))") {
-            if alerts.isEmpty {
+            if isLoading && alerts.isEmpty {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading linked alerts…")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else if alerts.isEmpty {
                 Text("No linked notifications yet.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

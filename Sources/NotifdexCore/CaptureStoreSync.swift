@@ -15,7 +15,7 @@ public extension CaptureStore {
     private static let sharedPrefGroupByAppKey = "pref_group_by_app"
     private static let sharedPrefUpdatedAtKey = "pref_updated_at"
     private static let syncResyncGenerationKey = "sync_v2_resync_gen"
-    private static let currentSyncResyncGeneration = "2"
+    private static let currentSyncResyncGeneration = "3"
     internal static let localPrunedBeforeKey = "local_pruned_before"
     internal static let localPrunedAllBeforeKey = "local_pruned_all_before"
     internal static let autoCleanupPolicyKey = "auto_cleanup_policy_json"
@@ -1350,7 +1350,7 @@ public extension CaptureStore {
                         if existingByKey == nil || existingByKey?.id == match.id {
                             try execute("""
                                 UPDATE person_match_rules
-                                SET updated_at = max(updated_at, ?), app = ?, title = ?, match_mode = ?, person_id = ?
+                                SET updated_at = max(updated_at, ?), app = ?, title = ?, match_mode = ?, person_id = ?, after_observation_id = 0
                                 WHERE id = ?
                                 """, numbersFirst: [rule.updatedAt],
                                      strings: [rule.app, rule.title, rule.matchMode.rawValue, rule.personID, match.id])
@@ -1360,7 +1360,7 @@ public extension CaptureStore {
                     if rule.updatedAt >= match.updatedAt {
                         try execute("""
                             UPDATE person_match_rules
-                            SET updated_at = max(updated_at, ?), person_id = ?
+                            SET updated_at = max(updated_at, ?), person_id = ?, after_observation_id = 0
                             WHERE id = ?
                             """, numbersFirst: [rule.updatedAt], strings: [rule.personID, match.id])
                     }
@@ -1373,6 +1373,7 @@ public extension CaptureStore {
             }
 
             var appliedWorkspaces = 0
+            var workspaceIDRemap: [String: String] = [:]
             for ws in batch.workspaces {
                 if let tombAt = tombstoneTime["workspace"]?[ws.id], ws.updatedAt <= tombAt { continue }
                 let existingByID = try readRows(
@@ -1391,7 +1392,11 @@ public extension CaptureStore {
                             """, numbersFirst: [ws.updatedAt], strings: [ws.name, match.id])
                         appliedWorkspaces += 1
                     }
-                } else if existingByName == nil {
+                } else if let existingID = existingByName {
+                    // Remap incoming person_workspaces memberships onto the existing same-name workspace
+                    // instead of silently dropping them on secondary-key name collisions.
+                    workspaceIDRemap[ws.id] = existingID
+                } else {
                     try execute("""
                         INSERT INTO workspaces (id, name, updated_at) VALUES (?, ?, ?)
                         """, strings: [ws.id, ws.name], numbers: [ws.updatedAt])
@@ -1400,20 +1405,25 @@ public extension CaptureStore {
             }
 
             for pw in batch.personWorkspaces {
-                let key = "\(pw.personID)\u{001F}\(pw.workspaceID)"
-                if let tombAt = tombstoneTime["person_workspace"]?[key], pw.updatedAt <= tombAt { continue }
+                let targetWorkspaceID = workspaceIDRemap[pw.workspaceID] ?? pw.workspaceID
+                let remoteKey = "\(pw.personID)\u{001F}\(pw.workspaceID)"
+                let localKey = "\(pw.personID)\u{001F}\(targetWorkspaceID)"
+                if let tombAt = tombstoneTime["person_workspace"]?[remoteKey], pw.updatedAt <= tombAt { continue }
+                if targetWorkspaceID != pw.workspaceID,
+                   let tombAt = tombstoneTime["person_workspace"]?[localKey], pw.updatedAt <= tombAt { continue }
                 let ok = try scalar("""
                     SELECT (SELECT count(*) FROM people WHERE id = ?) * (SELECT count(*) FROM workspaces WHERE id = ?)
-                    """, strings: [pw.personID, pw.workspaceID]) > 0
+                    """, strings: [pw.personID, targetWorkspaceID]) > 0
                 guard ok else { continue }
                 try execute("""
                     INSERT INTO person_workspaces (person_id, workspace_id, updated_at) VALUES (?, ?, ?)
                     ON CONFLICT(person_id, workspace_id) DO UPDATE SET
                         updated_at = max(person_workspaces.updated_at, excluded.updated_at)
-                    """, strings: [pw.personID, pw.workspaceID], numbers: [pw.updatedAt])
+                    """, strings: [pw.personID, targetWorkspaceID], numbers: [pw.updatedAt])
             }
 
             // 4. Apply Note Folders, Personal Notes, People Notes & Relationship Templates.
+            var folderIDRemap: [String: String] = [:]
             for folder in batch.noteFolders {
                 if let tombAt = tombstoneTime["note_folder"]?[folder.id], folder.updatedAt <= tombAt { continue }
                 let existingByID = try readRows(
@@ -1431,7 +1441,9 @@ public extension CaptureStore {
                             UPDATE note_folders SET updated_at = max(updated_at, ?), name = ? WHERE id = ?
                             """, numbersFirst: [folder.updatedAt], strings: [folder.name, match.id])
                     }
-                } else if existingByName == nil {
+                } else if let existingID = existingByName {
+                    folderIDRemap[folder.id] = existingID
+                } else {
                     try execute("""
                         INSERT INTO note_folders (id, name, updated_at) VALUES (?, ?, ?)
                         """, strings: [folder.id, folder.name], numbers: [folder.updatedAt])
@@ -1441,8 +1453,9 @@ public extension CaptureStore {
             var appliedNotes = 0
             for note in batch.personalNotes {
                 if let tombAt = tombstoneTime["personal_note"]?[note.id], note.updatedAt <= tombAt { continue }
+                let remappedFolderID = note.folderID.map { folderIDRemap[$0] ?? $0 }
                 let resolvedFolderID: String?
-                if let folderID = note.folderID,
+                if let folderID = remappedFolderID,
                    try scalar("SELECT count(*) FROM note_folders WHERE id = ?", strings: [folderID]) > 0 {
                     resolvedFolderID = folderID
                 } else {
@@ -1643,10 +1656,9 @@ public extension CaptureStore {
                 try execute("""
                     INSERT OR IGNORE INTO sync_observation_links
                     (observation_id, sync_uuid, capture_channel, origin_device_id, logical_key, workflow_version, updated_at, hidden_version, hidden_updated_at)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0)
+                    VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0)
                     """, strings: [String(obsID), obs.syncUUID, obs.captureChannel.rawValue,
-                                   obs.originDeviceID, obs.logicalKey],
-                         numbers: [time])
+                                   obs.originDeviceID, obs.logicalKey])
 
                 // If a local cross-device twin was already hidden locally, keep the newly synced twin hidden too.
                 let localTwins = (try? crossDeviceTwinIDs(for: obsID)) ?? []

@@ -296,6 +296,12 @@ public final class SettingsSyncRepository: @unchecked Sendable {
         }
     }
 
+    public func resetLocalSyncCursors() async throws {
+        try await coordinator.write { store, _ in
+            try store.resetLocalSyncCursors()
+        }
+    }
+
     public func runSync(using transport: any SyncTransport) async throws -> SyncRunResult {
         let deviceID = try await fetchSettings().deviceID
         let syncCoordinator = HybridSyncCoordinator(
@@ -303,7 +309,7 @@ public final class SettingsSyncRepository: @unchecked Sendable {
             transport: transport
         )
         let result = try await syncCoordinator.syncNow(localDeviceID: deviceID)
-        changeBus.publish(.all)
+        changeBus.publish(.all, broadcastExternally: false)
         return result
     }
 
@@ -418,6 +424,7 @@ public final class SettingsSyncRepository: @unchecked Sendable {
                 now: now
             )
         }
+        coordinator.invalidateReaders()
         changeBus.publish(.all)
         return result
     }
@@ -469,6 +476,7 @@ public final class SettingsSyncRepository: @unchecked Sendable {
             )
         }
         if outcome.ran {
+            coordinator.invalidateReaders()
             changeBus.publish(.all)
         }
         return outcome
@@ -491,6 +499,7 @@ public final class SettingsSyncRepository: @unchecked Sendable {
                 now: now
             )
         }
+        coordinator.invalidateReaders()
         changeBus.publish(.all)
         return result
     }
@@ -508,6 +517,7 @@ public final class SettingsSyncRepository: @unchecked Sendable {
                 now: now
             )
         }
+        coordinator.invalidateReaders()
         changeBus.publish([.inbox, .followUps, .settings])
         return result
     }
@@ -529,6 +539,7 @@ public final class SettingsSyncRepository: @unchecked Sendable {
                 now: now
             )
         }
+        coordinator.invalidateReaders()
         changeBus.publish(.all)
         return result
     }

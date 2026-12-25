@@ -658,5 +658,36 @@ final class FilterAndPreferenceSyncTests: XCTestCase {
                        Set(expectedRules.map(\.canonicalSyncKey)))
         XCTAssertEqual(Set(try iosStore.inboxFilters().map(\.match.canonicalSyncKey)),
                        Set(expectedRules.map(\.canonicalSyncKey)))
+
+        // Same-name colliding workspaces must remap person_workspaces onto the local workspace UUID
+        // instead of dropping memberships when syncing from macOS to iOS.
+        let macPeopleOnIOS = try iosStore.people(in: iosWs)
+        XCTAssertGreaterThanOrEqual(
+            macPeopleOnIOS.count,
+            2,
+            "Both Mac's Maya and iOS's Maya must be members of the local 'founders' workspace after remap"
+        )
+    }
+
+    func testCloudKitPayloadSupportsCKAssetThresholdAndWildcardMobileProvision() throws {
+        // Large snapshots approaching CloudKit's 1 MB inline CKRecord limit must route to CKAsset.
+        let smallPayload = Data(repeating: 0x41, count: 100_000)
+        XCTAssertFalse(CloudKitSyncTransport.shouldStorePayloadAsAsset(smallPayload))
+        let largePayload = Data(repeating: 0x42, count: 750_000)
+        XCTAssertTrue(CloudKitSyncTransport.shouldStorePayloadAsAsset(largePayload))
+
+        // Wildcard iCloud container provisioning profiles must pass evaluateMobileEntitlement.
+        let wildcardProfile = """
+            <key>com.apple.developer.icloud-container-identifiers</key>
+            <array><string>*</string></array>
+            """
+        XCTAssertTrue(
+            CloudKitSyncTransport.evaluateMobileEntitlement(
+                containerIdentifier: CloudKitSyncTransport.defaultContainerIdentifier,
+                mobileProvisionASCII: wildcardProfile,
+                isSimulator: false,
+                hasUbiquityIdentityToken: false
+            )
+        )
     }
 }

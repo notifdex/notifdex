@@ -300,6 +300,7 @@ private struct SetupHubView: View {
                         onShowWelcome: onShowWelcome,
                         onOpenPrivacy: { section = .privacy },
                         onSyncNow: { dependencies.syncNowWithCloudKit() },
+                        onFullResync: { dependencies.syncNowWithCloudKit(fullResync: true) },
                         onLoadSamples: { dependencies.loadSampleAlerts() },
                         onRequestEnableSync: { dependencies.settingsStore.requestEnableCloudKitSync() },
                         onRequestSetAutoSync: { dependencies.settingsStore.requestSetAutoSyncEnabled($0) },

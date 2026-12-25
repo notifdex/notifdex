@@ -48,13 +48,34 @@ struct PersonProfileView: View {
     @State private var showingMergeSheet = false
     @State private var dismissedMergeSuggestion = false
 
-    @State private var workspaces: [WorkspaceRecord] = []
-    @State private var identities: [PersonIdentity] = []
+    @State private var workspaces: [WorkspaceRecord]
+    @State private var identities: [PersonIdentity]
     @State private var matchRules: [PersonMatchRule] = []
     @State private var notes: [PersonNote] = []
     @State private var alerts: [HybridInboxItem] = []
     @State private var relationshipProfile: RelationshipProfile?
+    @State private var hasLoadedProfile = false
     @State private var loadErrorMessage: String?
+
+    init(person: PersonRecord, store: PeopleStore, alertActions: PersonProfileAlertActions) {
+        self.person = person
+        self.store = store
+        self.alertActions = alertActions
+        let memberIDs = store.workspaceIDsByPerson[person.id] ?? []
+        _workspaces = State(initialValue: store.workspaces.filter { memberIDs.contains($0.id) })
+        _identities = State(initialValue: store.identitiesByPerson[person.id] ?? [])
+        if let summary = store.directorySummariesByPerson[person.id] {
+            _relationshipProfile = State(initialValue: RelationshipProfile(
+                personID: person.id,
+                pinned: summary.pinned,
+                manualRing: summary.manualRing,
+                category: summary.category,
+                excludedFromNetwork: summary.excludedFromNetwork
+            ))
+        } else {
+            _relationshipProfile = State(initialValue: nil)
+        }
+    }
 
     private var livePerson: PersonRecord {
         store.people.first(where: { $0.id == person.id }) ?? person
@@ -95,6 +116,7 @@ struct PersonProfileView: View {
             )
             PersonProfileLinkedAlertsSection(
                 alerts: alerts,
+                isLoading: !hasLoadedProfile,
                 alertActions: alertActions,
                 onInspect: { inspectedAlert = $0 }
             )
@@ -400,11 +422,13 @@ struct PersonProfileView: View {
             notes = detail.notes
             alerts = detail.alerts
             relationshipProfile = detail.relationshipProfile
+            hasLoadedProfile = true
             loadErrorMessage = detail.loadErrors.isEmpty
                 ? nil
                 : "Some profile details couldn't be loaded (\(detail.loadErrors.joined(separator: "; ")))."
         } catch {
             guard !Task.isCancelled else { return }
+            hasLoadedProfile = true
             loadErrorMessage = "Couldn't load profile details: \(error.localizedDescription)"
         }
     }

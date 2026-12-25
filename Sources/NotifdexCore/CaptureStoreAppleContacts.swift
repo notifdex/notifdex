@@ -337,9 +337,10 @@ public extension CaptureStore {
             ) { columnString($0, 0) }
             for wsID in sourceWorkspaces {
                 try execute("""
-                    INSERT INTO person_workspaces (person_id, workspace_id) VALUES (?, ?)
-                    ON CONFLICT DO NOTHING
-                    """, strings: [targetID, wsID])
+                    INSERT INTO person_workspaces (person_id, workspace_id, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT(person_id, workspace_id) DO UPDATE SET
+                        updated_at = max(person_workspaces.updated_at, excluded.updated_at)
+                    """, strings: [targetID, wsID], numbers: [now])
             }
             try execute("DELETE FROM person_workspaces WHERE person_id = ?", strings: [sourceID])
 

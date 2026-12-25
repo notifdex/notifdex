@@ -192,14 +192,20 @@ final class AppDependencies {
             peopleStore.isSyncPaired = flags.isSyncPaired
         }
         guard !Task.isCancelled, isSceneActive else { return }
-        reconfigureAutoSync()
-        triggerAutoSync(.foreground)
+        await reconfigureAutoSyncAsync()
+        await triggerAutoSyncAsync(.foreground)
         Task { @MainActor [weak self] in
             await self?.settingsStore.runAutomaticCleanupIfDue(afterSyncSettle: true)
         }
     }
 
     func reconfigureAutoSync() {
+        Task { @MainActor [weak self] in
+            await self?.reconfigureAutoSyncAsync()
+        }
+    }
+
+    private func reconfigureAutoSyncAsync() async {
         #if canImport(CloudKit)
         let entitled = CloudKitSyncTransport().hasCloudKitEntitlement()
         let paired = settingsStore.isSyncPaired
@@ -207,9 +213,7 @@ final class AppDependencies {
         let effectiveAuto = isSceneActive && paired && autoEnabled && entitled
         lastConfiguredAutoSync = (paired: paired, autoEnabled: effectiveAuto)
         if let engine = autoSyncEngine {
-            Task {
-                await engine.configure(paired: paired, autoEnabled: effectiveAuto)
-            }
+            await engine.configure(paired: paired, autoEnabled: effectiveAuto)
         }
         if effectiveAuto {
             Task {
@@ -227,11 +231,22 @@ final class AppDependencies {
         }
     }
 
-    func syncNowWithCloudKit() {
+    private func triggerAutoSyncAsync(_ reason: AutoSyncTrigger) async {
+        triggeredAutoSyncReasons.append(reason)
+        guard let engine = autoSyncEngine else { return }
+        await engine.trigger(reason)
+    }
+
+    func syncNowWithCloudKit(fullResync: Bool = false) {
         #if canImport(CloudKit)
         settingsStore.clearError()
         if let engine = autoSyncEngine {
-            Task {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if fullResync {
+                    try? await self.settingsSyncRepository.resetLocalSyncCursors()
+                }
+                await self.reconfigureAutoSyncAsync()
                 await engine.trigger(.manual)
             }
             return
@@ -241,9 +256,12 @@ final class AppDependencies {
         Task {
             defer { settingsStore.updateSyncProgress(isSyncing: false) }
             do {
+                if fullResync {
+                    try await settingsSyncRepository.resetLocalSyncCursors()
+                }
                 let transport = CloudKitSyncTransport()
                 let result = try await settingsSyncRepository.runSync(using: transport)
-                let summary = "Pushed \(result.pushedObservations) alerts · Pulled \(result.applied.insertedObservations) new"
+                let summary = Self.formatSyncSummary(result)
                 settingsStore.recordSyncResult(
                     syncedAt: Date(timeIntervalSince1970: result.syncedAt),
                     summary: summary,
@@ -267,6 +285,30 @@ final class AppDependencies {
         #endif
     }
 
+    private static func formatSyncSummary(_ result: SyncRunResult) -> String {
+        guard result.pushedObservations > 0 || result.pushedHideRules > 0 || result.applied.hasChanges else {
+            return "Up to date with iCloud"
+        }
+        var pulledParts: [String] = []
+        if result.applied.insertedObservations > 0 {
+            pulledParts.append("\(result.applied.insertedObservations) alerts")
+        }
+        if result.applied.appliedPeople > 0 {
+            pulledParts.append("\(result.applied.appliedPeople) people")
+        }
+        if result.applied.appliedWorkspaces > 0 {
+            pulledParts.append("\(result.applied.appliedWorkspaces) workspaces")
+        }
+        if result.applied.appliedNotes > 0 {
+            pulledParts.append("\(result.applied.appliedNotes) notes")
+        }
+        if result.applied.appliedHideRules > 0 {
+            pulledParts.append("\(result.applied.appliedHideRules) rules")
+        }
+        let pulledText = pulledParts.isEmpty ? "0 new" : pulledParts.joined(separator: ", ")
+        return "Pushed \(result.pushedObservations) alerts · Pulled \(pulledText)"
+    }
+
     private func setupAutoSyncEngine() {
         #if canImport(CloudKit)
         let repo = self.settingsSyncRepository
@@ -283,12 +325,7 @@ final class AppDependencies {
             onSyncCompleted: { [weak self] result in
                 Task { @MainActor in
                     guard let self else { return }
-                    let summary: String
-                    if result.pushedObservations > 0 || result.pushedHideRules > 0 || result.applied.hasChanges {
-                        summary = "Pushed \(result.pushedObservations) alerts (\(result.pushedHideRules) rules) · Pulled \(result.applied.insertedObservations) new & \(result.applied.appliedHideRules) rules"
-                    } else {
-                        summary = "Up to date with iCloud"
-                    }
+                    let summary = Self.formatSyncSummary(result)
                     self.settingsStore.recordSyncResult(
                         syncedAt: Date(timeIntervalSince1970: result.syncedAt),
                         summary: summary,

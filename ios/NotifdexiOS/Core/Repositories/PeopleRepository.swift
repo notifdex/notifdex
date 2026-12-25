@@ -80,18 +80,18 @@ public final class PeopleRepository: @unchecked Sendable {
     public func fetchDirectory() async throws -> PeopleDirectorySnapshot {
         try await coordinator.read(domain: .people) { store in
             let people = try store.people(in: nil)
-            let workspaces = try store.workspaces()
-            let identitiesByPerson = try store.allIdentitiesByPerson()
+            let workspaces = (try? store.workspaces()) ?? []
+            let identitiesByPerson = (try? store.allIdentitiesByPerson()) ?? [:]
             var wsMap: [String: Set<String>] = [:]
             for person in people {
-                let ids = try store.workspaceIDs(for: person.id)
+                let ids = (try? store.workspaceIDs(for: person.id)) ?? []
                 if !ids.isEmpty {
                     wsMap[person.id] = ids
                 }
             }
-            let directorySummaries = try store.peopleDirectorySummaries()
-            let frequentSenders = try store.frequentUnlinkedSenders(limit: 8)
-            let syncStatus = try store.appleContactsSyncStatus()
+            let directorySummaries = (try? store.peopleDirectorySummaries()) ?? [:]
+            let frequentSenders = (try? store.frequentUnlinkedSenders(limit: 8)) ?? []
+            let syncStatus = (try? store.appleContactsSyncStatus()) ?? AppleContactsSyncStatus()
             return PeopleDirectorySnapshot(
                 people: people,
                 workspaces: workspaces,

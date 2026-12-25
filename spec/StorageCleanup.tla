@@ -134,7 +134,7 @@ CompleteMaintenance ==
 InterruptMaintenance ==
     /\ phase = "vacuuming"
     /\ phase' = "idle"
-    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll>>
+    /\ UNCHANGED <<observations, pendingDelete, pendingUserData, userData, optedInUserData, walPending, prunedOld, prunedAll, integrityOK, usedClearAll, autoPolicyEnabled, autoPolicyVersion, cloudSnapshot>>
 
 \* Manual compaction ("Compact Database") reclaims pending WAL/freelist space without deleting data.
 RunStandaloneCompaction ==

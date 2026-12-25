@@ -25,6 +25,8 @@
 		A10000090000000000000001 /* RootTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000090000000000000001 /* RootTabView.swift */; };
 		A10000130000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* Assets.xcassets */; };
 		A10000180000000000000001 /* NotifdexCore in Frameworks */ = {isa = PBXBuildFile; productRef = AB0000020000000000000001 /* NotifdexCore */; };
+		A10000250000000000000001 /* NotifdexArchive in Frameworks */ = {isa = PBXBuildFile; productRef = AB0000030000000000000001 /* NotifdexArchive */; };
+		A10000260000000000000001 /* NotifdexConnectors in Frameworks */ = {isa = PBXBuildFile; productRef = AB0000040000000000000001 /* NotifdexConnectors */; };
 		A10000190000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000210000000000000001 /* PrivacyInfo.xcprivacy */; };
 		B10000010000000000000001 /* NotifdexWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* NotifdexWatchApp.swift */; };
 		B10000020000000000000001 /* WatchAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000020000000000000001 /* WatchAppModel.swift */; };
@@ -147,6 +149,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000180000000000000001 /* NotifdexCore in Frameworks */,
+				A10000250000000000000001 /* NotifdexArchive in Frameworks */,
+				A10000260000000000000001 /* NotifdexConnectors in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -297,6 +301,8 @@
 			name = NotifdexiOS;
 			packageProductDependencies = (
 				AB0000020000000000000001 /* NotifdexCore */,
+				AB0000030000000000000001 /* NotifdexArchive */,
+				AB0000040000000000000001 /* NotifdexConnectors */,
 			);
 			productName = NotifdexiOS;
 			productReference = A20000160000000000000001 /* NotifdexiOS.app */;
@@ -789,6 +795,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AB0000010000000000000001 /* XCLocalSwiftPackageReference ".." */;
 			productName = NotifdexCore;
+		};
+		AB0000030000000000000001 /* NotifdexArchive */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB0000010000000000000001 /* XCLocalSwiftPackageReference ".." */;
+			productName = NotifdexArchive;
+		};
+		AB0000040000000000000001 /* NotifdexConnectors */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB0000010000000000000001 /* XCLocalSwiftPackageReference ".." */;
+			productName = NotifdexConnectors;
 		};
 		BB0000010000000000000001 /* NotifdexCore */ = {
 			isa = XCSwiftPackageProductDependency;

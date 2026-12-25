@@ -70,16 +70,17 @@ public final class PeopleStore {
     /// Lazily populated only when People Map is opened or `loadRelationshipSnapshotIfNeeded()` is called.
     public private(set) var relationshipSnapshot: RelationshipNetworkSnapshot? = nil
     public private(set) var isLoadingDirectory: Bool = false
+    public private(set) var hasCompletedInitialLoad: Bool = false
     public private(set) var isLoadingRelationshipSnapshot: Bool = false
     public private(set) var relationshipSnapshotLoadCount: Int = 0
 
     public var isActive: Bool = false {
         didSet {
             guard isActive && !oldValue && !isActivating else { return }
-            if needsReload {
+            if (needsReload || !hasCompletedInitialLoad) && !isLoadingDirectory {
                 scheduleDirectoryReload()
             }
-            if displayMode == .map && (relationshipSnapshot == nil || needsRelationshipReload) {
+            if displayMode == .map && (relationshipSnapshot == nil || needsRelationshipReload) && !isLoadingRelationshipSnapshot {
                 scheduleRelationshipReload()
             }
         }
@@ -184,8 +185,12 @@ public final class PeopleStore {
         isActivating = true
         isActive = true
         isActivating = false
-        if needsReload {
-            await loadDirectory()
+        if needsReload || !hasCompletedInitialLoad {
+            if let existing = directoryReloadTask, isLoadingDirectory {
+                await existing.value
+            } else {
+                await loadDirectory()
+            }
         }
         if displayMode == .map && (relationshipSnapshot == nil || needsRelationshipReload) {
             await loadRelationshipSnapshotIfNeeded()
@@ -198,15 +203,32 @@ public final class PeopleStore {
 
     public func setActive(_ active: Bool) {
         if active {
+            isActivating = true
             isActive = true
-            if needsReload {
+            isActivating = false
+            if (needsReload || !hasCompletedInitialLoad) && !isLoadingDirectory {
                 scheduleDirectoryReload()
             }
-            if displayMode == .map && (relationshipSnapshot == nil || needsRelationshipReload) {
+            if displayMode == .map && (relationshipSnapshot == nil || needsRelationshipReload) && !isLoadingRelationshipSnapshot {
                 scheduleRelationshipReload()
             }
         } else {
             deactivate()
+        }
+    }
+
+    public func markNeedsReload() {
+        needsReload = true
+        needsRelationshipReload = true
+    }
+
+    public func reloadIfNeeded() {
+        guard isActive else { return }
+        if (needsReload || !hasCompletedInitialLoad) && !isLoadingDirectory {
+            scheduleDirectoryReload()
+        }
+        if displayMode == .map && (relationshipSnapshot == nil || needsRelationshipReload) && !isLoadingRelationshipSnapshot {
+            scheduleRelationshipReload()
         }
     }
 
@@ -219,16 +241,23 @@ public final class PeopleStore {
         directoryGeneration &+= 1
         let generation = directoryGeneration
         isLoadingDirectory = true
+        if !hasCompletedInitialLoad {
+            errorMessage = nil
+        }
+        defer {
+            if generation == directoryGeneration {
+                isLoadingDirectory = false
+            }
+        }
         do {
             let snapshot = try await repository.fetchDirectory()
             guard !Task.isCancelled, generation == directoryGeneration else { return }
             applyDirectorySnapshot(snapshot)
             needsReload = false
-            isLoadingDirectory = false
+            hasCompletedInitialLoad = true
             errorMessage = nil
         } catch {
-            guard generation == directoryGeneration else { return }
-            isLoadingDirectory = false
+            guard !Task.isCancelled, generation == directoryGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -269,6 +298,7 @@ public final class PeopleStore {
 
     private func scheduleDirectoryReload() {
         directoryReloadTask?.cancel()
+        isLoadingDirectory = true
         directoryReloadTask = Task { @MainActor [weak self] in
             await self?.loadDirectory()
         }
@@ -570,13 +600,15 @@ public final class PeopleStore {
         excludedFromNetwork: Bool
     ) async {
         do {
-            try await repository.setRelationshipProfile(
-                for: personID,
-                pinned: pinned,
-                manualRing: manualRing,
-                category: category,
-                excludedFromNetwork: excludedFromNetwork
-            )
+            try await withLocalMutation {
+                try await repository.setRelationshipProfile(
+                    for: personID,
+                    pinned: pinned,
+                    manualRing: manualRing,
+                    category: category,
+                    excludedFromNetwork: excludedFromNetwork
+                )
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription

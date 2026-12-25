@@ -78,3 +78,24 @@ enum IOSPeopleMapActivityFilter: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 }
+
+/// Classifies what an empty list screen should render so in-flight initial loads
+/// and transient read errors are never masked as a fresh-install onboarding state.
+enum InitialLoadEmptyState: Equatable {
+    case loading
+    case error(String)
+    case empty
+
+    static func resolve(
+        hasCompletedInitialLoad: Bool,
+        errorMessage: String?
+    ) -> InitialLoadEmptyState {
+        if let errorMessage, !errorMessage.isEmpty {
+            return .error(errorMessage)
+        }
+        if !hasCompletedInitialLoad {
+            return .loading
+        }
+        return .empty
+    }
+}

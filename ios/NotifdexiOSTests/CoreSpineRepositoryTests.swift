@@ -98,6 +98,76 @@ final class CoreSpineRepositoryTests: XCTestCase {
         XCTAssertNil(metrics[.followUps])
     }
 
+    func testDatabaseCoordinatorFallbackSerializesCoreStoreReads() async throws {
+        let legacyStore = try NotificationStore(databaseURL: dbURL)
+        let coreURL = tempDir.appendingPathComponent("core-real.db")
+        let coreStore = try CaptureStore(path: coreURL.path)
+        // Point coreDatabaseURL to a missing path so CaptureStore(readOnlyPath:) fails and triggers fallback.
+        let missingReadOnlyURL = tempDir.appendingPathComponent("missing-dir/unavailable.db")
+        let coord = DatabaseCoordinator(
+            coreStore: coreStore,
+            legacyStore: legacyStore,
+            coreDatabaseURL: missingReadOnlyURL,
+            readPoolSize: 3
+        )
+
+        final class ConcurrencyTracker: @unchecked Sendable {
+            private let lock = NSLock()
+            private var active = 0
+            private var maxActive = 0
+
+            func enter() {
+                lock.withLock {
+                    active += 1
+                    if active > maxActive {
+                        maxActive = active
+                    }
+                }
+            }
+
+            func leave() {
+                lock.withLock {
+                    active -= 1
+                }
+            }
+
+            var peak: Int {
+                lock.withLock { maxActive }
+            }
+        }
+
+        let tracker = ConcurrencyTracker()
+        try await withThrowingTaskGroup(of: Int.self) { group in
+            for _ in 0..<4 {
+                group.addTask {
+                    try await coord.read(domain: .inbox) { store in
+                        tracker.enter()
+                        defer { tracker.leave() }
+                        Thread.sleep(forTimeInterval: 0.04)
+                        return try store.observationCount()
+                    }
+                }
+            }
+            group.addTask {
+                try await coord.write { store, _ in
+                    tracker.enter()
+                    defer { tracker.leave() }
+                    Thread.sleep(forTimeInterval: 0.04)
+                    return try store.observationCount()
+                }
+            }
+            for try await count in group {
+                XCTAssertEqual(count, 0)
+            }
+        }
+
+        XCTAssertEqual(
+            tracker.peak,
+            1,
+            "Fallback reads onto coreStore must serialize on writeQueue and never access coreStore concurrently"
+        )
+    }
+
     // MARK: - 3. StoreChangeBus Multi-Subscriber Fan-Out
 
     func testStoreChangeBusFansOutToMultipleSubscribersAndFiltersByDomain() async {

@@ -179,13 +179,23 @@ final class TodayCalendarStore {
 
     func setActive(_ active: Bool) {
         isActive = active
-        if active && needsReload {
+        if active && needsReload && !isLoadingFollowUps {
             scheduleReload()
         }
     }
 
+    func markNeedsReload() {
+        needsReload = true
+    }
+
+    func reloadIfNeeded() {
+        guard isActive, needsReload, !isLoadingFollowUps else { return }
+        scheduleReload()
+    }
+
     func scheduleReload() {
         reloadTask?.cancel()
+        isLoadingFollowUps = true
         reloadTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled else { return }
             await self?.performReload()
@@ -193,9 +203,11 @@ final class TodayCalendarStore {
     }
 
     func reload() async {
-        reloadTask?.cancel()
-        reloadTask = nil
-        await performReload()
+        scheduleReload()
+        while let active = reloadTask {
+            await active.value
+            if reloadTask == active { break }
+        }
     }
 
     private func performReload() async {

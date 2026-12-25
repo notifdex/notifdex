@@ -79,9 +79,18 @@ public final class NotesStore {
 
     public func setActive(_ active: Bool) {
         isActive = active
-        if active && (isDirty || !hasLoaded) {
+        if active && (isDirty || !hasLoaded) && !isLoading {
             scheduleReload()
         }
+    }
+
+    public func markDirty() {
+        isDirty = true
+    }
+
+    public func reloadIfNeeded() {
+        guard isActive, isDirty || !hasLoaded, !isLoading else { return }
+        scheduleReload()
     }
 
     public func reload() async {
@@ -96,6 +105,9 @@ public final class NotesStore {
         reloadGeneration &+= 1
         let generation = reloadGeneration
         isLoading = true
+        if !hasLoaded {
+            errorMessage = nil
+        }
         defer {
             if reloadGeneration == generation {
                 isLoading = false
@@ -175,6 +187,7 @@ public final class NotesStore {
 
     private func scheduleReload() {
         reloadTask?.cancel()
+        isLoading = true
         reloadTask = Task { @MainActor [weak self] in
             await self?.performReload()
         }

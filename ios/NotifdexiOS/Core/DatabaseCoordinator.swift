@@ -25,6 +25,8 @@ public final class DatabaseCoordinator: @unchecked Sendable {
     public let coreDatabaseURL: URL
     public let readPoolSize: Int
 
+    private static let writeQueueKey = DispatchSpecificKey<Bool>()
+
     private let writeQueue = DispatchQueue(label: "com.notifdex.ios.db.write", qos: .userInitiated)
     private let readQueue = DispatchQueue(label: "com.notifdex.ios.db.read", qos: .userInitiated, attributes: .concurrent)
     private let poolLock = NSLock()
@@ -34,6 +36,7 @@ public final class DatabaseCoordinator: @unchecked Sendable {
 
     private let metricsLock = NSLock()
     private var readCounts: [QueryDomain: Int] = [:]
+    private var readErrorInjector: (@Sendable (QueryDomain?) -> Error?)?
 
     public init(
         coreStore: CaptureStore,
@@ -47,6 +50,7 @@ public final class DatabaseCoordinator: @unchecked Sendable {
         let clampedPool = max(1, readPoolSize)
         self.readPoolSize = clampedPool
         self.poolSemaphore = DispatchSemaphore(value: clampedPool)
+        self.writeQueue.setSpecific(key: Self.writeQueueKey, value: true)
     }
 
     // MARK: - Instrumentation (Zero-PII Structural Counters)
@@ -80,6 +84,9 @@ public final class DatabaseCoordinator: @unchecked Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             readQueue.async { [self] in
                 do {
+                    if let injected = self.injectedReadError(for: domain) {
+                        throw injected
+                    }
                     let result = try self.withPooledReader(work)
                     continuation.resume(returning: result)
                 } catch {
@@ -100,6 +107,9 @@ public final class DatabaseCoordinator: @unchecked Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             readQueue.async { [self] in
                 do {
+                    if let injected = self.injectedReadError(for: domain) {
+                        throw injected
+                    }
                     let result = try self.withPooledReader { reader in
                         try work(reader, self.legacyStore)
                     }
@@ -162,35 +172,57 @@ public final class DatabaseCoordinator: @unchecked Sendable {
         writeQueue.sync(execute: work)
     }
 
+    /// Test helper: injects transient read errors for deterministic error/retry coverage.
+    public func setReadErrorInjectorForTesting(_ injector: (@Sendable (QueryDomain?) -> Error?)?) {
+        metricsLock.withLock {
+            readErrorInjector = injector
+        }
+    }
+
+    private func injectedReadError(for domain: QueryDomain?) -> Error? {
+        let injector = metricsLock.withLock { readErrorInjector }
+        return injector?(domain)
+    }
+
     // MARK: - Reader Pool Management
 
     private func withPooledReader<T>(_ work: (CaptureStore) throws -> T) throws -> T {
         poolSemaphore.wait()
-        let (reader, generation, isDedicatedReader) = checkoutReader()
-        defer {
-            checkinReader(reader, generation: generation, isDedicatedReader: isDedicatedReader)
-            poolSemaphore.signal()
+        let (dedicatedReader, generation) = checkoutDedicatedReader()
+        if let reader = dedicatedReader {
+            defer {
+                checkinReader(reader, generation: generation)
+                poolSemaphore.signal()
+            }
+            return try work(reader)
         }
-        return try work(reader)
+        // Read-only WAL connection checkout failed transiently; release the pool slot and
+        // serialize the fallback read onto `writeQueue` so `coreStore` is never accessed concurrently.
+        poolSemaphore.signal()
+        if DispatchQueue.getSpecific(key: Self.writeQueueKey) == true {
+            return try work(coreStore)
+        }
+        return try writeQueue.sync {
+            try work(coreStore)
+        }
     }
 
-    private func checkoutReader() -> (CaptureStore, UInt64, Bool) {
+    private func checkoutDedicatedReader() -> (CaptureStore?, UInt64) {
         let (cached, generation): (CaptureStore?, UInt64) = poolLock.withLock {
             let gen = readerGeneration
             let store = idleReaders.popLast()
             return (store, gen)
         }
         if let cached {
-            return (cached, generation, true)
+            return (cached, generation)
         }
         if let opened = try? CaptureStore(readOnlyPath: coreDatabaseURL.path, busyTimeoutMs: 3000) {
-            return (opened, generation, true)
+            return (opened, generation)
         }
-        return (coreStore, generation, false)
+        return (nil, generation)
     }
 
-    private func checkinReader(_ reader: CaptureStore, generation: UInt64, isDedicatedReader: Bool) {
-        guard isDedicatedReader else { return }
+    private func checkinReader(_ reader: CaptureStore, generation: UInt64) {
         poolLock.withLock {
             if readerGeneration == generation, idleReaders.count < readPoolSize {
                 idleReaders.append(reader)

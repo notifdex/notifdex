@@ -230,6 +230,7 @@ struct RootTabView: View {
         guard !dependencies.isScreenshotDemo,
               !hasSeenWelcome,
               dependencies.inboxStore.hasCompletedInitialLoad,
+              dependencies.inboxStore.errorMessage == nil,
               dependencies.inboxStore.items.isEmpty else {
             return
         }

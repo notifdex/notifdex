@@ -52,12 +52,40 @@ struct InboxScreen: View {
                         .listRowBackground(Color.clear)
 
                         if store.items.isEmpty {
-                            InboxEmptyStateView(
-                                store: store,
-                                onOpenCapture: onOpenCapture,
-                                onLoadSamples: { dependencies.loadSampleAlerts() },
-                                onOpenHideRules: { showingHideRules = true }
-                            )
+                            Group {
+                                switch InitialLoadEmptyState.resolve(
+                                    hasCompletedInitialLoad: store.hasCompletedInitialLoad,
+                                    errorMessage: store.errorMessage
+                                ) {
+                                case .loading:
+                                    VStack(spacing: 12) {
+                                        ProgressView()
+                                        Text("Loading notifications…")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 56)
+                                case .error(let message):
+                                    ContentUnavailableView {
+                                        Label("Couldn't Load Notifications", systemImage: "exclamationmark.triangle")
+                                    } description: {
+                                        Text(message)
+                                    } actions: {
+                                        Button("Retry") {
+                                            store.reload()
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                    }
+                                case .empty:
+                                    InboxEmptyStateView(
+                                        store: store,
+                                        onOpenCapture: onOpenCapture,
+                                        onLoadSamples: { dependencies.loadSampleAlerts() },
+                                        onOpenHideRules: { showingHideRules = true }
+                                    )
+                                }
+                            }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 36)
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))

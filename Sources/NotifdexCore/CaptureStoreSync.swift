@@ -1586,21 +1586,14 @@ public extension CaptureStore {
                         || (activeProtection.keepLinkedToPeople && wf?.personID != nil)
                     let isProtectedByMatchRule: Bool = {
                         guard activeProtection.keepLinkedToPeople, !activeMatchRules.isEmpty else { return false }
-                        let obsApp = obs.appLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        let obsTitle = obs.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        guard !obsTitle.isEmpty else { return false }
                         return activeMatchRules.contains { rule in
-                            guard rule.app.isEmpty || rule.app == obsApp else { return false }
-                            switch rule.mode {
-                            case .exact:
-                                return obsTitle == rule.title
-                            case .contains:
-                                return !rule.title.isEmpty && obsTitle.contains(rule.title)
-                            case .startsWith:
-                                return !rule.title.isEmpty && obsTitle.hasPrefix(rule.title)
-                            case .endsWith:
-                                return !rule.title.isEmpty && obsTitle.hasSuffix(rule.title)
-                            }
+                            SyncLogicalKey.matchesPersonMatchRule(
+                                obsApp: obs.appLabel,
+                                obsTitle: obs.title,
+                                ruleApp: rule.app,
+                                ruleTitle: rule.title,
+                                matchMode: rule.mode
+                            )
                         }
                     }()
                     if !isProtectedByWorkflow && !isProtectedByMatchRule {

@@ -76,7 +76,7 @@ struct PersonChannelsSection: View {
                                     personID: personID,
                                     app: handle.identity.platform,
                                     title: handle.identity.identifier,
-                                    includeExisting: false
+                                    includeExisting: true
                                 )
                             }
                         } label: {
@@ -170,6 +170,7 @@ struct AddPersonHandleSheet: View {
     @State private var platform: String
     @State private var identifier = ""
     @State private var createMatchRule = true
+    @State private var includeExisting = true
 
     init(personID: String, personName: String, store: PeopleStore) {
         self.personID = personID
@@ -193,9 +194,16 @@ struct AddPersonHandleSheet: View {
                 }
 
                 Section {
-                    Toggle("Auto-link future alerts", isOn: $createMatchRule)
+                    Toggle("Auto-link alerts", isOn: $createMatchRule)
+                    if createMatchRule {
+                        Toggle("Include existing alerts", isOn: $includeExisting)
+                    }
                 } footer: {
-                    Text("Creates a matching rule so future \(platform) notifications with this exact title link to \(personName) automatically.")
+                    Text(
+                        createMatchRule && includeExisting
+                        ? "Creates a matching rule so existing and future \(platform) notifications with this title link to \(personName) automatically."
+                        : "Creates a matching rule so future \(platform) notifications with this title link to \(personName) automatically."
+                    )
                 }
             }
             .navigationTitle("Add Handle")
@@ -209,12 +217,14 @@ struct AddPersonHandleSheet: View {
                         let chosenPlatform = platform
                         let chosenIdentifier = identifier
                         let shouldAutoLink = createMatchRule
+                        let shouldIncludeExisting = includeExisting
                         Task {
                             await store.addIdentity(
                                 personID: personID,
                                 platform: chosenPlatform,
                                 identifier: chosenIdentifier,
-                                createMatchRule: shouldAutoLink
+                                createMatchRule: shouldAutoLink,
+                                includeExisting: shouldIncludeExisting
                             )
                         }
                         dismiss()

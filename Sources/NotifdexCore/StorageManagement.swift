@@ -481,14 +481,13 @@ public extension CaptureStore {
         }
         if options.keepLinkedToPeople {
             clauses.append("EXISTS (SELECT 1 FROM person_observations po WHERE po.observation_id = o.id)")
-            let app = Self.appCategoryFor("o")
             if hasMatchModeColumn {
                 let exactWhere = """
-                    m1.app = \(app) AND m1.match_mode = 'exact' AND o.title = m1.title
+                    m1.match_mode = 'exact' AND \(Self.personRuleMatchSQL(obsAlias: "o", ruleAlias: "m1", hasMatchMode: true))
                     AND o.id > m1.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m1", hasMatchMode: true)))
                     """
                 let subWhere = """
-                    m2.app = \(app) AND m2.match_mode <> 'exact' AND \(Self.substringMatchSQL(obsAlias: "o", ruleAlias: "m2"))
+                    m2.match_mode <> 'exact' AND \(Self.personRuleMatchSQL(obsAlias: "o", ruleAlias: "m2", hasMatchMode: true))
                     AND o.id > m2.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m2", hasMatchMode: true)))
                     """
                 clauses.append("""
@@ -506,7 +505,7 @@ public extension CaptureStore {
                     (NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = o.id)
                      AND EXISTS (
                          SELECT 1 FROM person_match_rules m
-                         WHERE m.app = \(app) AND m.title = o.title
+                         WHERE \(Self.personRuleMatchSQL(obsAlias: "o", ruleAlias: "m", hasMatchMode: false))
                            AND o.id > m.after_observation_id
                            AND NOT (\(Self.matchConflictSQL(ruleAlias: "m", hasMatchMode: false)))
                      ))

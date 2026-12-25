@@ -363,4 +363,76 @@ final class CoreSpineRepositoryTests: XCTestCase {
         XCTAssertEqual(settingsSnapshot.stats.totalCount, 1)
         XCTAssertFalse(settingsSnapshot.isSyncPaired)
     }
+
+    func testSettingsSyncRepositoryRunSyncSerializesCoreStoreAccessOnWriteQueue() async throws {
+        let service = try makeService()
+        try await service.settingsSyncRepository.enableAndPairLocalSync(displayName: "Test iPhone")
+
+        final class SerializedCheckTransport: SyncTransport, @unchecked Sendable {
+            let coordinator: DatabaseCoordinator
+            let pullStarted = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var _pullRanAfterWriteUnblocked = false
+            private var _writeSucceededDuringPull = false
+            private var _writeSucceededDuringPush = false
+
+            init(coordinator: DatabaseCoordinator) {
+                self.coordinator = coordinator
+            }
+
+            var writeSucceededDuringPull: Bool { lock.withLock { _writeSucceededDuringPull } }
+            var writeSucceededDuringPush: Bool { lock.withLock { _writeSucceededDuringPush } }
+
+            func pull(since token: Data?) async throws -> SyncPullResult {
+                pullStarted.signal()
+                // Prove writeQueue is NOT held while transport.pull awaits network I/O.
+                let count = try await coordinator.write { store, _ in
+                    try store.observationCount()
+                }
+                lock.withLock { _writeSucceededDuringPull = (count >= 0) }
+                return SyncPullResult(batches: [], nextToken: Data("tok-1".utf8))
+            }
+
+            func push(_ batch: SyncBatch) async throws {
+                // Prove writeQueue is NOT held while transport.push awaits network I/O.
+                let count = try await coordinator.write { store, _ in
+                    try store.observationCount()
+                }
+                lock.withLock { _writeSucceededDuringPush = (count >= 0) }
+            }
+        }
+
+        let transport = SerializedCheckTransport(coordinator: service.coordinator)
+        let writeQueueBlocked = DispatchSemaphore(value: 0)
+        let releaseWriteQueue = DispatchSemaphore(value: 0)
+
+        let blocker = Task.detached {
+            service.coordinator.withBlockedWriteQueueForTesting {
+                writeQueueBlocked.signal()
+                _ = releaseWriteQueue.wait(timeout: .now() + 3.0)
+            }
+        }
+        XCTAssertEqual(writeQueueBlocked.wait(timeout: .now() + 2.0), .success)
+
+        let syncTask = Task {
+            try await service.settingsSyncRepository.runSync(using: transport)
+        }
+
+        // While writeQueue is blocked, runSync MUST wait before entering transport.pull
+        // (because pre-pull DB reads/writes must serialize on writeQueue).
+        let enteredWhileBlocked = transport.pullStarted.wait(timeout: .now() + 0.15)
+        releaseWriteQueue.signal()
+        await blocker.value
+
+        XCTAssertEqual(
+            enteredWhileBlocked,
+            .timedOut,
+            "SettingsSyncRepository.runSync must serialize pre-pull coreStore access on writeQueue"
+        )
+
+        let result = try await syncTask.value
+        XCTAssertGreaterThan(result.syncedAt, 0)
+        XCTAssertTrue(transport.writeSucceededDuringPull, "writeQueue must be released during transport.pull")
+        XCTAssertTrue(transport.writeSucceededDuringPush, "writeQueue must be released during transport.push")
+    }
 }

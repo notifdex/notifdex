@@ -432,13 +432,47 @@ public enum SyncLogicalKey {
     }
 
     public static func canonicalAppName(_ appLabel: String) -> String {
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(Observation.appLabelDirectionMarks)
-        let trimmed = appLabel.trimmingCharacters(in: trimSet)
-        let lowered = trimmed.lowercased()
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
+        let stripped = strippingInvisibleFormatScalars(appLabel).trimmingCharacters(in: trimSet)
+        let lowered = stripped.lowercased()
         if lowered == "twitter" || lowered == "x" {
             return "x"
         }
         return lowered
+    }
+
+    /// Evaluates whether an observation's `(app, title)` matches a `person_match_rules` entry
+    /// across macOS and iOS, normalizing app labels, stripping invisible Unicode directional/format
+    /// marks (such as `U+200E`), trimming whitespace, canonicalizing phone-number titles for exact
+    /// matches, and comparing case-insensitively.
+    public static func matchesPersonMatchRule(
+        obsApp: String,
+        obsTitle: String,
+        ruleApp: String,
+        ruleTitle: String,
+        matchMode: PersonMatchMode
+    ) -> Bool {
+        let canonicalObsApp = canonicalAppName(obsApp)
+        let canonicalRuleApp = canonicalAppName(ruleApp)
+        guard !canonicalObsApp.isEmpty, !canonicalRuleApp.isEmpty, canonicalObsApp == canonicalRuleApp else {
+            return false
+        }
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
+        let cleanObsTitle = strippingInvisibleFormatScalars(obsTitle).trimmingCharacters(in: trimSet)
+        let cleanRuleTitle = strippingInvisibleFormatScalars(ruleTitle).trimmingCharacters(in: trimSet)
+        guard !cleanObsTitle.isEmpty, !cleanRuleTitle.isEmpty else {
+            return false
+        }
+        switch matchMode {
+        case .exact:
+            return canonicalTitle(cleanObsTitle).lowercased() == canonicalTitle(cleanRuleTitle).lowercased()
+        case .startsWith:
+            return cleanObsTitle.lowercased().hasPrefix(cleanRuleTitle.lowercased())
+        case .endsWith:
+            return cleanObsTitle.lowercased().hasSuffix(cleanRuleTitle.lowercased())
+        case .contains:
+            return cleanObsTitle.lowercased().contains(cleanRuleTitle.lowercased())
+        }
     }
 }
 
@@ -1144,96 +1178,144 @@ public actor InMemorySyncTransport: SyncTransport {
     }
 }
 
+/// Serializes `CaptureStore` reads/writes performed by `HybridSyncCoordinator` without
+/// holding any queue across asynchronous `SyncTransport` network calls.
+public protocol SyncStoreExecutor: Sendable {
+    func performStoreWork<T: Sendable>(_ work: @escaping @Sendable (CaptureStore) throws -> T) async throws -> T
+}
+
+private struct InlineSyncStoreExecutor: SyncStoreExecutor, @unchecked Sendable {
+    let store: CaptureStore
+
+    func performStoreWork<T: Sendable>(_ work: @escaping @Sendable (CaptureStore) throws -> T) async throws -> T {
+        try work(store)
+    }
+}
+
 public struct HybridSyncCoordinator {
-    public let store: CaptureStore
+    private let storeExecutor: any SyncStoreExecutor
     public let transport: any SyncTransport
 
     public init(store: CaptureStore, transport: any SyncTransport) {
-        self.store = store
+        self.storeExecutor = InlineSyncStoreExecutor(store: store)
+        self.transport = transport
+    }
+
+    public init(storeExecutor: any SyncStoreExecutor, transport: any SyncTransport) {
+        self.storeExecutor = storeExecutor
         self.transport = transport
     }
 
     @discardableResult
     public func syncNow(localDeviceID: String, at time: Double = Date().timeIntervalSince1970) async throws -> SyncRunResult {
-        guard try store.canDeviceSync(localDeviceID) else {
-            throw StoreError(description: "Sync is not active for this device. Enable and pair sync first.")
+        // Phase 1 (DB): verify pairing, run one-time sync resync check, and read change token.
+        let token: Data? = try await storeExecutor.performStoreWork { store in
+            guard try store.canDeviceSync(localDeviceID) else {
+                throw StoreError(description: "Sync is not active for this device. Enable and pair sync first.")
+            }
+            try store.ensureV2SyncResyncIfNeeded()
+            return try store.syncChangeToken()
         }
 
-        try store.ensureV2SyncResyncIfNeeded()
-        let token = try store.syncChangeToken()
+        // Phase 2 (Network): pull remote batches without holding the DB writer queue.
         let pullResult = try await transport.pull(since: token)
 
-        var totalInserted = 0
-        var totalWorkflows = 0
-        var totalPeople = 0
-        var totalNotes = 0
-        var totalTombstones = 0
-        var totalHideRules = 0
-        var totalHiddenAlerts = 0
-        var totalWorkspaces = 0
-        var anyPreferences = false
-        var anyAutoCleanupPolicy = false
-
-        for remoteBatch in pullResult.batches where remoteBatch.senderDeviceID != localDeviceID {
-            let summary = try store.applySyncBatch(remoteBatch, localDeviceID: localDeviceID, at: time)
-            totalInserted += summary.insertedObservations
-            totalWorkflows += summary.appliedWorkflows
-            totalPeople += summary.appliedPeople
-            totalNotes += summary.appliedNotes
-            totalTombstones += summary.appliedTombstones
-            totalHideRules += summary.appliedHideRules
-            totalHiddenAlerts += summary.appliedHiddenAlerts
-            totalWorkspaces += summary.appliedWorkspaces
-            anyPreferences = anyPreferences || summary.appliedPreferences
-            anyAutoCleanupPolicy = anyAutoCleanupPolicy || summary.appliedAutoCleanupPolicy
+        struct ApplyAndExportResult: Sendable {
+            let applied: SyncApplySummary
+            let outgoing: SyncBatch
+            let digest: String
+            let shouldPush: Bool
         }
 
-        if let nextToken = pullResult.nextToken {
-            try store.saveSyncChangeToken(nextToken)
+        // Phase 3 (DB): apply pulled batches, enforce auto-cleanup, and export outgoing snapshot.
+        let phase3: ApplyAndExportResult = try await storeExecutor.performStoreWork { store in
+            var totalInserted = 0
+            var totalWorkflows = 0
+            var totalPeople = 0
+            var totalNotes = 0
+            var totalTombstones = 0
+            var totalHideRules = 0
+            var totalHiddenAlerts = 0
+            var totalWorkspaces = 0
+            var anyPreferences = false
+            var anyAutoCleanupPolicy = false
+
+            for remoteBatch in pullResult.batches where remoteBatch.senderDeviceID != localDeviceID {
+                let summary = try store.applySyncBatch(remoteBatch, localDeviceID: localDeviceID, at: time)
+                totalInserted += summary.insertedObservations
+                totalWorkflows += summary.appliedWorkflows
+                totalPeople += summary.appliedPeople
+                totalNotes += summary.appliedNotes
+                totalTombstones += summary.appliedTombstones
+                totalHideRules += summary.appliedHideRules
+                totalHiddenAlerts += summary.appliedHiddenAlerts
+                totalWorkspaces += summary.appliedWorkspaces
+                anyPreferences = anyPreferences || summary.appliedPreferences
+                anyAutoCleanupPolicy = anyAutoCleanupPolicy || summary.appliedAutoCleanupPolicy
+            }
+
+            if let nextToken = pullResult.nextToken {
+                try store.saveSyncChangeToken(nextToken)
+            }
+
+            // Enforce active synced AutoCleanupPolicy before exporting our outgoing snapshot so
+            // paired devices (macOS, iOS, watchOS) converge and overwrite their CloudKit snapshot
+            // without expired unprotected alerts.
+            _ = try store.pruneExpiredObservationsForAutoCleanup(now: time)
+
+            let outgoing = try store.exportSyncBatch(deviceID: localDeviceID, at: time)
+            let digest = outgoing.contentDigest()
+            let previousDigest = try store.lastPushedDigest()
+            let shouldPush = digest != previousDigest
+            if !shouldPush {
+                try store.markDeviceSynced(localDeviceID, at: time)
+            }
+            return ApplyAndExportResult(
+                applied: SyncApplySummary(
+                    insertedObservations: totalInserted,
+                    appliedWorkflows: totalWorkflows,
+                    appliedPeople: totalPeople,
+                    appliedNotes: totalNotes,
+                    appliedTombstones: totalTombstones,
+                    appliedHideRules: totalHideRules,
+                    appliedHiddenAlerts: totalHiddenAlerts,
+                    appliedWorkspaces: totalWorkspaces,
+                    appliedPreferences: anyPreferences,
+                    appliedAutoCleanupPolicy: anyAutoCleanupPolicy
+                ),
+                outgoing: outgoing,
+                digest: digest,
+                shouldPush: shouldPush
+            )
         }
 
-        // Enforce active synced AutoCleanupPolicy before exporting our outgoing snapshot so
-        // paired devices (macOS, iOS, watchOS) converge and overwrite their CloudKit snapshot
-        // without expired unprotected alerts.
-        _ = try store.pruneExpiredObservationsForAutoCleanup(now: time)
-
-        let outgoing = try store.exportSyncBatch(deviceID: localDeviceID, at: time)
-        let digest = outgoing.contentDigest()
-        let previousDigest = try store.lastPushedDigest()
         let pushedObs: Int
         let pushedWF: Int
         let pushedRules: Int
 
-        if digest != previousDigest {
-            try await transport.push(outgoing)
-            try store.saveLastPushedDigest(digest)
-            pushedObs = outgoing.observations.count
-            pushedWF = outgoing.workflows.count
-            pushedRules = outgoing.hideRules.count + outgoing.customHideRules.count
+        if phase3.shouldPush {
+            // Phase 4 (Network): push outgoing batch without holding the DB writer queue.
+            try await transport.push(phase3.outgoing)
+            // Phase 5 (DB): record pushed digest and sync timestamp.
+            let digestToSave = phase3.digest
+            try await storeExecutor.performStoreWork { store in
+                try store.saveLastPushedDigest(digestToSave)
+                try store.markDeviceSynced(localDeviceID, at: time)
+            }
+            pushedObs = phase3.outgoing.observations.count
+            pushedWF = phase3.outgoing.workflows.count
+            pushedRules = phase3.outgoing.hideRules.count + phase3.outgoing.customHideRules.count
         } else {
             pushedObs = 0
             pushedWF = 0
             pushedRules = 0
         }
 
-        try store.markDeviceSynced(localDeviceID, at: time)
-
         return SyncRunResult(
             pushedObservations: pushedObs,
             pushedWorkflows: pushedWF,
             pushedHideRules: pushedRules,
-            applied: SyncApplySummary(
-                insertedObservations: totalInserted,
-                appliedWorkflows: totalWorkflows,
-                appliedPeople: totalPeople,
-                appliedNotes: totalNotes,
-                appliedTombstones: totalTombstones,
-                appliedHideRules: totalHideRules,
-                appliedHiddenAlerts: totalHiddenAlerts,
-                appliedWorkspaces: totalWorkspaces,
-                appliedPreferences: anyPreferences,
-                appliedAutoCleanupPolicy: anyAutoCleanupPolicy
-            ),
+            applied: phase3.applied,
             syncedAt: time
         )
     }

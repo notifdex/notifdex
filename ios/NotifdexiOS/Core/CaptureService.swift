@@ -748,14 +748,16 @@ public final class CaptureService: @unchecked Sendable {
         person personID: String,
         platform: String,
         identifier: String,
-        createMatchRule: Bool = false
+        createMatchRule: Bool = false,
+        includeExisting: Bool = false
     ) throws {
         try ingestQueue.sync {
             try coreStore.addIdentity(
                 person: personID,
                 platform: platform,
                 identifier: identifier,
-                createMatchRule: createMatchRule
+                createMatchRule: createMatchRule,
+                includeExisting: includeExisting
             )
             notifyChanged()
         }

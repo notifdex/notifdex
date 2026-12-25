@@ -220,6 +220,7 @@ public final class PeopleStore {
     public func markNeedsReload() {
         needsReload = true
         needsRelationshipReload = true
+        profileRevision &+= 1
     }
 
     public func reloadIfNeeded() {
@@ -538,17 +539,21 @@ public final class PeopleStore {
         personID: String,
         platform: String,
         identifier: String,
-        createMatchRule: Bool = false
+        createMatchRule: Bool = false,
+        includeExisting: Bool = true
     ) async {
         let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         do {
-            try await repository.addIdentity(
-                personID: personID,
-                platform: platform,
-                identifier: trimmed,
-                createMatchRule: createMatchRule
-            )
+            try await withLocalMutation {
+                try await repository.addIdentity(
+                    personID: personID,
+                    platform: platform,
+                    identifier: trimmed,
+                    createMatchRule: createMatchRule,
+                    includeExisting: includeExisting
+                )
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription
@@ -557,7 +562,9 @@ public final class PeopleStore {
 
     public func removeIdentity(_ identityID: String, personID: String) async {
         do {
-            try await repository.removeIdentity(identityID, personID: personID)
+            try await withLocalMutation {
+                try await repository.removeIdentity(identityID, personID: personID)
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription
@@ -568,15 +575,17 @@ public final class PeopleStore {
         personID: String,
         app: String,
         title: String,
-        includeExisting: Bool = false
+        includeExisting: Bool = true
     ) async {
         do {
-            try await repository.addPersonMatchRule(
-                personID: personID,
-                app: app,
-                title: title,
-                includeExisting: includeExisting
-            )
+            try await withLocalMutation {
+                try await repository.addPersonMatchRule(
+                    personID: personID,
+                    app: app,
+                    title: title,
+                    includeExisting: includeExisting
+                )
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription
@@ -585,7 +594,9 @@ public final class PeopleStore {
 
     public func removePersonMatchRule(_ ruleID: String) async {
         do {
-            try await repository.removePersonMatchRule(ruleID)
+            try await withLocalMutation {
+                try await repository.removePersonMatchRule(ruleID)
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription

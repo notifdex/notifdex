@@ -149,6 +149,7 @@ final class AppDependencies {
         switch phase {
         case .active:
             isSceneActive = true
+            reloadActiveStoresIfNeeded()
             if isScreenshotDemo {
                 reconfigureAutoSync()
                 triggerAutoSync(.foreground)
@@ -170,6 +171,14 @@ final class AppDependencies {
         @unknown default:
             break
         }
+    }
+
+    func reloadActiveStoresIfNeeded() {
+        inboxStore.reloadIfNeeded()
+        peopleStore.reloadIfNeeded()
+        todayStore.reloadIfNeeded()
+        notesStore.reloadIfNeeded()
+        settingsStore.reloadIfNeeded()
     }
 
     func awaitSceneActivation() async {
@@ -314,9 +323,8 @@ final class AppDependencies {
                 guard let observer else { return }
                 let deps = Unmanaged<AppDependencies>.fromOpaque(observer).takeUnretainedValue()
                 Task { @MainActor in
-                    guard UIApplication.shared.applicationState == .active else { return }
-                    deps.changeBus.publish([.inbox, .people, .settings], broadcastExternally: false)
-                    deps.triggerAutoSync(.localCapture)
+                    let isForeground = UIApplication.shared.applicationState == .active
+                    deps.handleDarwinChangeNotification(isForeground: isForeground)
                 }
             },
             CaptureService.darwinChangeNotificationName as CFString,
@@ -324,6 +332,17 @@ final class AppDependencies {
             .deliverImmediately
         )
         darwinRegistered = true
+    }
+
+    func handleDarwinChangeNotification(isForeground: Bool) {
+        if isForeground {
+            changeBus.publish([.inbox, .people, .settings], broadcastExternally: false)
+            triggerAutoSync(.localCapture)
+        } else {
+            inboxStore.markNeedsReload()
+            peopleStore.markNeedsReload()
+            settingsStore.markDirty()
+        }
     }
 
     // MARK: - Unified Toast & Undo

@@ -14,15 +14,40 @@ struct NotesScreen: View {
         NavigationStack {
             Group {
                 if store.personalNotes.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Notes Yet", systemImage: "note.text")
-                    } description: {
-                        Text("Capture quick private notes on your iPhone. With opt-in CloudKit Sync enabled, notes sync with Notifdex on your Mac.")
-                    } actions: {
-                        Button("New Note") {
-                            openNewNote()
+                    switch InitialLoadEmptyState.resolve(
+                        hasCompletedInitialLoad: store.hasLoaded,
+                        errorMessage: store.errorMessage
+                    ) {
+                    case .loading:
+                        VStack(spacing: 12) {
+                            ProgressView()
+                            Text("Loading notes…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    case .error(let message):
+                        ContentUnavailableView {
+                            Label("Couldn't Load Notes", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(message)
+                        } actions: {
+                            Button("Retry") {
+                                Task { await store.reload() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    case .empty:
+                        ContentUnavailableView {
+                            Label("No Notes Yet", systemImage: "note.text")
+                        } description: {
+                            Text("Capture quick private notes on your iPhone. With opt-in CloudKit Sync enabled, notes sync with Notifdex on your Mac.")
+                        } actions: {
+                            Button("New Note") {
+                                openNewNote()
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     }
                 } else if store.filteredNotes.isEmpty {
                     ContentUnavailableView {

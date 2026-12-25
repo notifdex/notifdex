@@ -63,6 +63,7 @@ public final class SettingsSyncStore {
     public private(set) var storageResultMessage: String? = nil
 
     public private(set) var isActive: Bool = false
+    public private(set) var isLoadingCoreState: Bool = false
     public private(set) var isDiagnosticsActive: Bool = false
     public private(set) var isStorageActive: Bool = false
     public private(set) var hasLoadedCoreState: Bool = false
@@ -211,9 +212,20 @@ public final class SettingsSyncStore {
 
     public func setActive(_ active: Bool) {
         isActive = active
-        if active && (isDirty || !hasLoadedCoreState) {
+        if active && (isDirty || !hasLoadedCoreState) && !isLoadingCoreState {
             scheduleCoreReload()
         }
+    }
+
+    public func markDirty() {
+        isDirty = true
+        areLogsDirty = true
+        isStorageDirty = true
+    }
+
+    public func reloadIfNeeded() {
+        guard isActive, isDirty || !hasLoadedCoreState, !isLoadingCoreState else { return }
+        scheduleCoreReload()
     }
 
     public func setDiagnosticsActive(_ active: Bool) {
@@ -242,6 +254,12 @@ public final class SettingsSyncStore {
     private func performCoreReload() async {
         coreReloadGeneration &+= 1
         let generation = coreReloadGeneration
+        isLoadingCoreState = true
+        defer {
+            if coreReloadGeneration == generation {
+                isLoadingCoreState = false
+            }
+        }
         do {
             let snapshot = try await repository.fetchSnapshot(logLimit: 1)
             guard !Task.isCancelled, coreReloadGeneration == generation else { return }
@@ -697,6 +715,7 @@ public final class SettingsSyncStore {
 
     private func scheduleCoreReload() {
         coreReloadTask?.cancel()
+        isLoadingCoreState = true
         coreReloadTask = Task { @MainActor [weak self] in
             await self?.performCoreReload()
         }

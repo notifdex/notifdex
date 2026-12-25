@@ -199,4 +199,109 @@ final class AppDependenciesColdLaunchTests: XCTestCase {
         XCTAssertEqual(counts[.logs] ?? 0, 0)
         XCTAssertEqual(counts[.storage] ?? 0, 0)
     }
+
+    @MainActor
+    func testBackgroundDarwinNotificationMarksDirtyAndSceneActiveReloadsActiveStore() async throws {
+        let legacyStore = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: legacyStore)
+
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Maya Lin",
+            subtitle: nil,
+            body: "First alert before backgrounding",
+            receivedAt: Date(timeIntervalSince1970: 1_766_500_200)
+        ))
+
+        let dependencies = AppDependencies(service: service, isScreenshotDemo: true)
+        dependencies.inboxStore.setActive(true)
+        await dependencies.inboxStore.reloadAsync()
+        XCTAssertEqual(dependencies.inboxStore.items.count, 1)
+        XCTAssertFalse(dependencies.inboxStore.needsReload)
+
+        // Transition app to background while Inbox tab remains selected (isActive == true).
+        dependencies.handleScenePhase(.background)
+        service.coordinator.resetReadCounts()
+
+        // Simulate a Shortcuts capture arriving in another process while the app is backgrounded.
+        _ = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-shortcuts",
+            originDeviceID: "ios-test-device",
+            appLabel: "Messages",
+            title: "Alex Rivera",
+            subtitle: "",
+            body: "Captured while backgrounded",
+            capturedAt: 1_766_500_300,
+            origin: .iphone,
+            channel: .iosShortcuts,
+            dedupWindowSeconds: 0
+        )
+        dependencies.handleDarwinChangeNotification(isForeground: false)
+
+        // Affected stores must be marked dirty without executing background SQLite reads.
+        XCTAssertTrue(dependencies.inboxStore.needsReload)
+        XCTAssertTrue(dependencies.peopleStore.needsReload)
+        XCTAssertTrue(dependencies.settingsStore.isDirty)
+        XCTAssertNil(
+            service.coordinator.readCountsSnapshot()[.inbox],
+            "Background Darwin notification must mark stores dirty without triggering background SQLite reads"
+        )
+        XCTAssertEqual(dependencies.inboxStore.items.count, 1)
+
+        // Foregrounding the scene must reload the active dirty InboxStore automatically.
+        dependencies.handleScenePhase(.active)
+
+        let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline,
+              dependencies.inboxStore.items.count < 2 || dependencies.inboxStore.needsReload {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertEqual(dependencies.inboxStore.items.count, 2)
+        XCTAssertFalse(dependencies.inboxStore.needsReload)
+        XCTAssertTrue(dependencies.inboxStore.hasCompletedInitialLoad)
+    }
+
+    @MainActor
+    func testBackgroundFailedInitialLoadRecoversAutomaticallyOnSceneActive() async throws {
+        let legacyStore = try NotificationStore(databaseURL: dbURL)
+        let service = CaptureService(store: legacyStore)
+
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Samira Patel",
+            subtitle: nil,
+            body: "Should load after foreground recovery",
+            receivedAt: Date(timeIntervalSince1970: 1_766_500_400)
+        ))
+
+        // Simulate a transient SQLITE_BUSY failure during prewarmed/background launch.
+        service.coordinator.setReadErrorInjectorForTesting { domain in
+            domain == .inbox ? NSError(domain: "SQLite", code: 5, userInfo: [NSLocalizedDescriptionKey: "database is locked"]) : nil
+        }
+
+        let dependencies = AppDependencies(service: service, isScreenshotDemo: true)
+        dependencies.inboxStore.setActive(true)
+        await dependencies.inboxStore.reloadAsync()
+
+        XCTAssertTrue(dependencies.inboxStore.items.isEmpty)
+        XCTAssertFalse(dependencies.inboxStore.hasCompletedInitialLoad)
+        XCTAssertTrue(dependencies.inboxStore.needsReload)
+        XCTAssertNotNil(dependencies.inboxStore.errorMessage)
+
+        // Clear transient error and foreground the app — active store must recover automatically.
+        service.coordinator.setReadErrorInjectorForTesting(nil)
+        dependencies.handleScenePhase(.active)
+
+        let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline,
+              !dependencies.inboxStore.hasCompletedInitialLoad {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertEqual(dependencies.inboxStore.items.count, 1)
+        XCTAssertTrue(dependencies.inboxStore.hasCompletedInitialLoad)
+        XCTAssertFalse(dependencies.inboxStore.needsReload)
+        XCTAssertNil(dependencies.inboxStore.errorMessage)
+    }
 }

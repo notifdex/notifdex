@@ -274,4 +274,139 @@ final class InboxModuleTests: XCTestCase {
         )
         XCTAssertFalse(store.isLoadingMore)
     }
+
+    // MARK: - 5. Duplicate setActive(true) During In-Flight Initial Load
+
+    func testDuplicateSetActiveDuringInFlightInitialLoadDoesNotCancelAndRestart() async throws {
+        let service = try makeService()
+        try seedObservations(in: service, count: 3)
+        service.coordinator.resetReadCounts()
+
+        let store = InboxStore(
+            repository: service.inboxRepository,
+            changeBus: service.changeBus,
+            pageSize: 50,
+            defaults: nil
+        )
+
+        // Simulate RootTabView.onAppear immediately followed by InboxScreen.task calling setActive(true).
+        store.setActive(true)
+        store.setActive(true)
+
+        let loaded = await waitUntil { store.hasCompletedInitialLoad && store.items.count == 3 }
+        XCTAssertTrue(loaded)
+        // Give any cancelled duplicate task a moment to settle if it had been spawned.
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        // A single first-page fetch runs exactly 4 reads (page, hideRules, customHideRules, coreAppCounts).
+        // If duplicate setActive(true) cancelled generation 1 and restarted generation 2, > 4 reads execute.
+        let inboxReads = service.coordinator.readCountsSnapshot()[.inbox] ?? 0
+        XCTAssertEqual(
+            inboxReads,
+            4,
+            "Duplicate setActive(true) during an in-flight initial load must not cancel and restart the fetch"
+        )
+    }
+
+    // MARK: - 6. Initial Fetch Failure Preserves Error State & Recovers on Retry
+
+    func testInitialFetchFailurePreservesErrorStateAndRecoversOnRetryWithoutEmptyOnboarding() async throws {
+        let service = try makeService()
+        try seedObservations(in: service, count: 2)
+
+        let store = InboxStore(
+            repository: service.inboxRepository,
+            changeBus: service.changeBus,
+            pageSize: 50,
+            defaults: nil
+        )
+
+        // Before initial load finishes, empty-state classification must be .loading, never .empty.
+        XCTAssertEqual(
+            InitialLoadEmptyState.resolve(
+                hasCompletedInitialLoad: store.hasCompletedInitialLoad,
+                errorMessage: store.errorMessage
+            ),
+            .loading
+        )
+
+        // Simulate transient SQLITE_BUSY during initial load.
+        service.coordinator.setReadErrorInjectorForTesting { domain in
+            domain == .inbox
+                ? NSError(domain: "SQLite", code: 5, userInfo: [NSLocalizedDescriptionKey: "database is locked"])
+                : nil
+        }
+
+        store.setActive(true)
+        await store.reloadAsync()
+
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertFalse(store.hasCompletedInitialLoad)
+        XCTAssertTrue(store.needsReload)
+        XCTAssertEqual(store.errorMessage, "database is locked")
+        XCTAssertEqual(
+            InitialLoadEmptyState.resolve(
+                hasCompletedInitialLoad: store.hasCompletedInitialLoad,
+                errorMessage: store.errorMessage
+            ),
+            .error("database is locked"),
+            "Initial load failure must surface an error state rather than the fresh-install empty state"
+        )
+
+        // Clear transient error and retry.
+        service.coordinator.setReadErrorInjectorForTesting(nil)
+        await store.reloadAsync()
+
+        XCTAssertEqual(store.items.count, 2)
+        XCTAssertTrue(store.hasCompletedInitialLoad)
+        XCTAssertFalse(store.needsReload)
+        XCTAssertNil(store.errorMessage)
+    }
+
+    func testInitialLoadEmptyStateClassifiesTrueEmptyOnlyAfterCleanInitialLoad() async throws {
+        let service = try makeService()
+
+        let inboxStore = InboxStore(
+            repository: service.inboxRepository,
+            changeBus: service.changeBus,
+            pageSize: 50,
+            defaults: nil
+        )
+        let peopleStore = PeopleStore(
+            repository: service.peopleRepository,
+            changeBus: service.changeBus,
+            defaults: nil
+        )
+        let notesStore = NotesStore(
+            repository: service.notesRepository,
+            changeBus: service.changeBus
+        )
+
+        XCTAssertEqual(
+            InitialLoadEmptyState.resolve(hasCompletedInitialLoad: peopleStore.hasCompletedInitialLoad, errorMessage: peopleStore.errorMessage),
+            .loading
+        )
+        XCTAssertEqual(
+            InitialLoadEmptyState.resolve(hasCompletedInitialLoad: notesStore.hasLoaded, errorMessage: notesStore.errorMessage),
+            .loading
+        )
+
+        inboxStore.setActive(true)
+        await inboxStore.reloadAsync()
+        await peopleStore.loadDirectory()
+        await notesStore.reload()
+
+        XCTAssertEqual(
+            InitialLoadEmptyState.resolve(hasCompletedInitialLoad: inboxStore.hasCompletedInitialLoad, errorMessage: inboxStore.errorMessage),
+            .empty
+        )
+        XCTAssertEqual(
+            InitialLoadEmptyState.resolve(hasCompletedInitialLoad: peopleStore.hasCompletedInitialLoad, errorMessage: peopleStore.errorMessage),
+            .empty
+        )
+        XCTAssertEqual(
+            InitialLoadEmptyState.resolve(hasCompletedInitialLoad: notesStore.hasLoaded, errorMessage: notesStore.errorMessage),
+            .empty
+        )
+    }
 }

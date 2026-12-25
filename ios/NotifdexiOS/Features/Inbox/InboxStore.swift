@@ -25,6 +25,7 @@ final class InboxStore {
     private(set) var customHideRules: [CustomHideRule] = []
     private(set) var itemsRevision: Int = 0
     private(set) var isActive: Bool = false
+    private(set) var isLoading: Bool = false
     private(set) var needsReload: Bool = true
     private(set) var hasCompletedInitialLoad: Bool = false
     var errorMessage: String? = nil
@@ -146,16 +147,20 @@ final class InboxStore {
     // MARK: - Active Lifecycle & StoreChangeBus
 
     func setActive(_ active: Bool) {
-        guard isActive != active else {
-            if active && needsReload {
-                reload()
-            }
-            return
-        }
         isActive = active
-        if active && needsReload {
+        if active && (needsReload || !hasCompletedInitialLoad) {
+            guard !isLoading else { return }
             reload()
         }
+    }
+
+    func markNeedsReload() {
+        needsReload = true
+    }
+
+    func reloadIfNeeded() {
+        guard isActive, needsReload || !hasCompletedInitialLoad, !isLoading else { return }
+        reload()
     }
 
     private func startObservingChangeBus() {
@@ -292,6 +297,10 @@ final class InboxStore {
         loadTask?.cancel()
         loadMoreTask?.cancel()
         isLoadingMore = false
+        isLoading = true
+        if !hasCompletedInitialLoad {
+            errorMessage = nil
+        }
 
         queryGeneration &+= 1
         let generation = queryGeneration
@@ -303,6 +312,12 @@ final class InboxStore {
         let repo = repository
 
         loadTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.queryGeneration == generation {
+                    self.isLoading = false
+                    self.loadTask = nil
+                }
+            }
             if debounced {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }

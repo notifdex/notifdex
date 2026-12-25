@@ -186,18 +186,52 @@ struct PeopleDirectoryScreen: View {
             }
 
             if store.people.isEmpty {
-                PeopleDirectoryOnboardingSection(
-                    frequentUnlinkedSenders: store.frequentUnlinkedSenders,
-                    onSyncAppleContacts: { showingAppleContactsSyncSheet = true },
-                    onNewPerson: { showingNewPersonSheet = true },
-                    onQuickAddSender: { sender in
-                        Task {
-                            if let newID = await store.quickAddFrequentSender(sender) {
-                                navigationPath.append(newID)
+                switch InitialLoadEmptyState.resolve(
+                    hasCompletedInitialLoad: store.hasCompletedInitialLoad,
+                    errorMessage: store.errorMessage
+                ) {
+                case .loading:
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("Loading people…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 56)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                case .error(let message):
+                    ContentUnavailableView {
+                        Label("Couldn't Load People", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Retry") {
+                            Task { await store.loadDirectory() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                case .empty:
+                    PeopleDirectoryOnboardingSection(
+                        frequentUnlinkedSenders: store.frequentUnlinkedSenders,
+                        onSyncAppleContacts: { showingAppleContactsSyncSheet = true },
+                        onNewPerson: { showingNewPersonSheet = true },
+                        onQuickAddSender: { sender in
+                            Task {
+                                if let newID = await store.quickAddFrequentSender(sender) {
+                                    navigationPath.append(newID)
+                                }
                             }
                         }
-                    }
-                )
+                    )
+                }
             } else if sections.isEmpty {
                 filteredEmptyState
                     .frame(maxWidth: .infinity)

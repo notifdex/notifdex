@@ -312,7 +312,7 @@ final class AppDependencies {
                 let deps = Unmanaged<AppDependencies>.fromOpaque(observer).takeUnretainedValue()
                 Task { @MainActor in
                     guard UIApplication.shared.applicationState == .active else { return }
-                    deps.changeBus.publish([.inbox, .settings], broadcastExternally: false)
+                    deps.changeBus.publish([.inbox, .people, .settings], broadcastExternally: false)
                     deps.triggerAutoSync(.localCapture)
                 }
             },

@@ -278,4 +278,57 @@ final class PeopleDirectoryTests: XCTestCase {
         XCTAssertEqual(recentSection.entries.map(\.person.id), [autoMatched, manualOnly])
         XCTAssertEqual(recentSection.entries.first?.lastInteractionAt, now - 1 * day)
     }
+
+    func testPeopleDirectorySummariesExcludesHiddenNormalizesTwitterAndPreservesProfile() throws {
+        let store = try CaptureStore(path: ":memory:")
+        let now: Double = 1_766_500_000
+        let run = try store.startRun(at: now - 600)
+
+        func capture(eventID: String, app: String, title: String, body: String, at: Double) throws -> Int64 {
+            try store.record(
+                Observation(
+                    sourceID: "mac",
+                    sourceEventID: eventID,
+                    capturedAt: at,
+                    description: "\(app), \(title), \(body)",
+                    title: title,
+                    subtitle: "",
+                    body: body,
+                    explicitOrigin: .mac,
+                    explicitAppLabel: app
+                ),
+                runID: run
+            )
+            return try XCTUnwrap(store.inbox(InboxQuery(search: body)).first?.id)
+        }
+
+        let personID = try store.createPerson(name: "Taylor Brooks")
+        try store.setRelationshipProfile(
+            for: personID,
+            pinned: true,
+            manualRing: .veryFrequent,
+            category: "Client",
+            excludedFromNetwork: false
+        )
+
+        let o1 = try capture(eventID: "t1", app: "Twitter", title: "Taylor Brooks", body: "Ping 1", at: now - 300)
+        let o2 = try capture(eventID: "t2", app: "Twitter", title: "Taylor Brooks", body: "Ping 2", at: now - 200)
+        let o3 = try capture(eventID: "m1", app: "Messages", title: "Taylor Brooks", body: "Ping 3", at: now - 100)
+        let hiddenObs = try capture(eventID: "h1", app: "Messages", title: "Taylor Brooks", body: "Hidden ping", at: now - 10)
+        try store.link(o1, to: personID)
+        try store.link(o2, to: personID)
+        try store.link(o3, to: personID)
+        try store.link(hiddenObs, to: personID)
+        try store.hideAlert(hiddenObs)
+
+        let summaries = try store.peopleDirectorySummaries()
+        let summary = try XCTUnwrap(summaries[personID])
+        XCTAssertTrue(summary.pinned)
+        XCTAssertEqual(summary.manualRing, .veryFrequent)
+        XCTAssertEqual(summary.category, "Client")
+        XCTAssertFalse(summary.excludedFromNetwork)
+        XCTAssertEqual(summary.interactionCount, 3)
+        XCTAssertEqual(summary.lastInteractionAt, now - 100)
+        XCTAssertEqual(summary.topApp, "X")
+    }
 }

@@ -195,7 +195,7 @@ public final class CaptureIngestService: @unchecked Sendable {
                 detail: outcome.summaryMessage,
                 at: normalized.capturedAt
             )
-            onIngestChange(inserted ? [.inbox, .settings] : [.settings])
+            onIngestChange(inserted ? [.inbox, .people, .settings] : [.settings])
             return outcome
         } catch {
             let detail: String

@@ -285,4 +285,211 @@ final class PeopleModuleTests: XCTestCase {
         XCTAssertEqual(detail.alerts.count, 1)
         XCTAssertEqual(detail.alerts.first?.primary.title, "Devon Brooks")
     }
+
+    // MARK: - 5. Issue #419 Regressions: List-Mode Activity Metadata, Toggle Pin, and Live Capture Invalidation
+
+    func testListModeDirectoryShowsActivityMetadataWorkspacePillsAndRecentOrderWithoutMapSnapshot() async throws {
+        let service = try makeService()
+        let olderTime = Date().addingTimeInterval(-3600)
+        let newerTime = Date().addingTimeInterval(-60)
+
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Elena Vance",
+            subtitle: nil,
+            body: "Older check-in",
+            receivedAt: olderTime
+        ))
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Mail",
+            title: "Marcus Chen",
+            subtitle: nil,
+            body: "Latest update",
+            receivedAt: newerTime
+        ))
+
+        let page = try await service.inboxRepository.fetchPage(limit: 10)
+        let elenaObs = try XCTUnwrap(page.items.first(where: { $0.primary.title == "Elena Vance" })?.id)
+        let marcusObs = try XCTUnwrap(page.items.first(where: { $0.primary.title == "Marcus Chen" })?.id)
+
+        let workWS = try await service.peopleRepository.createWorkspace(name: "Work")
+        let elenaID = try await service.peopleRepository.createPerson(
+            name: "Elena Vance",
+            linking: elenaObs,
+            workspaces: [workWS]
+        )
+        let marcusID = try await service.peopleRepository.createPerson(
+            name: "Marcus Chen",
+            linking: marcusObs,
+            workspaces: [workWS]
+        )
+        try await service.peopleRepository.setRelationshipProfile(
+            for: elenaID,
+            pinned: true,
+            manualRing: .veryFrequent,
+            category: "Founder",
+            excludedFromNetwork: false
+        )
+
+        let peopleStore = PeopleStore(
+            repository: service.peopleRepository,
+            changeBus: service.changeBus,
+            defaults: nil
+        )
+        await peopleStore.activate()
+
+        // Strictly lazy Map: zero relationship snapshot queries on List load.
+        XCTAssertNil(peopleStore.relationshipSnapshot)
+        XCTAssertEqual(peopleStore.relationshipSnapshotLoadCount, 0)
+
+        // List mode immediately populates pinned, category, workspaces, lastInteractionAt, and topApp.
+        let alphaSections = peopleStore.peopleDirectorySections
+        XCTAssertEqual(alphaSections.first?.isPinnedSection, true)
+        let elenaEntry = try XCTUnwrap(alphaSections.flatMap(\.entries).first(where: { $0.person.id == elenaID }))
+        XCTAssertTrue(elenaEntry.pinned)
+        XCTAssertEqual(elenaEntry.category, "Founder")
+        XCTAssertEqual(elenaEntry.workspaceNames, ["Work"])
+        XCTAssertEqual(elenaEntry.topApp, "Messages")
+        XCTAssertNotNil(elenaEntry.lastInteractionAt)
+        XCTAssertGreaterThanOrEqual(elenaEntry.interactionCount, 1)
+
+        let marcusEntry = try XCTUnwrap(alphaSections.flatMap(\.entries).first(where: { $0.person.id == marcusID }))
+        XCTAssertEqual(marcusEntry.topApp, "Mail")
+        XCTAssertEqual(marcusEntry.workspaceNames, ["Work"])
+        XCTAssertNotNil(marcusEntry.lastInteractionAt)
+
+        // Recently Active ordering and Active filter work in List mode without Map.
+        peopleStore.directoryOrder = .recentActivity
+        peopleStore.directoryFilter = .active
+        let recentSections = peopleStore.peopleDirectorySections
+        XCTAssertEqual(recentSections.map(\.title), ["Pinned", "Recent"])
+        XCTAssertEqual(recentSections[0].entries.map(\.person.id), [elenaID])
+        XCTAssertEqual(recentSections[1].entries.map(\.person.id), [marcusID])
+        XCTAssertNil(peopleStore.relationshipSnapshot)
+    }
+
+    func testTogglePinInListModePreservesCategoryAndManualRingWithoutMapSnapshot() async throws {
+        let service = try makeService()
+        let personID = try await service.peopleRepository.createPerson(name: "Nadia Patel")
+        try await service.peopleRepository.setRelationshipProfile(
+            for: personID,
+            pinned: false,
+            manualRing: .frequent,
+            category: "Mentor",
+            excludedFromNetwork: false
+        )
+
+        let peopleStore = PeopleStore(
+            repository: service.peopleRepository,
+            changeBus: service.changeBus,
+            defaults: nil
+        )
+        await peopleStore.activate()
+        XCTAssertNil(peopleStore.relationshipSnapshot)
+
+        // Pin from List mode without opening Map.
+        await peopleStore.togglePinPerson(personID)
+        let afterPin = try await peopleStore.fetchPersonProfile(personID: personID).relationshipProfile
+        XCTAssertTrue(afterPin.pinned)
+        XCTAssertEqual(afterPin.category, "Mentor")
+        XCTAssertEqual(afterPin.manualRing, .frequent)
+
+        // Unpin from List mode without opening Map.
+        await peopleStore.togglePinPerson(personID)
+        let afterUnpin = try await peopleStore.fetchPersonProfile(personID: personID).relationshipProfile
+        XCTAssertFalse(afterUnpin.pinned)
+        XCTAssertEqual(afterUnpin.category, "Mentor")
+        XCTAssertEqual(afterUnpin.manualRing, .frequent)
+        XCTAssertNil(peopleStore.relationshipSnapshot)
+    }
+
+    func testAutoLinkedCaptureInvalidatesPeopleStoreAndBumpsProfileRevision() async throws {
+        let service = try makeService()
+        let t1 = Date().addingTimeInterval(-300)
+        let t2 = Date().addingTimeInterval(-30)
+
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Jordan Kim",
+            subtitle: nil,
+            body: "First message",
+            receivedAt: t1
+        ))
+        let page = try await service.inboxRepository.fetchPage(limit: 10)
+        let obsID = try XCTUnwrap(page.items.first?.id)
+        let personID = try await service.peopleRepository.createPerson(
+            name: "Jordan Kim",
+            linking: obsID,
+            rememberMatch: true
+        )
+
+        let peopleStore = PeopleStore(
+            repository: service.peopleRepository,
+            changeBus: service.changeBus,
+            defaults: nil
+        )
+        for _ in 0..<50 where service.changeBus.subscriberCount < 1 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        await peopleStore.activate()
+        let initialRevision = peopleStore.profileRevision
+
+        // Capture a second notification that auto-links to Jordan Kim via the saved match rule.
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Jordan Kim",
+            subtitle: nil,
+            body: "Follow-up message",
+            receivedAt: t2
+        ))
+
+        for _ in 0..<80 where peopleStore.profileRevision <= initialRevision {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertGreaterThan(peopleStore.profileRevision, initialRevision)
+        let detail = try await peopleStore.fetchPersonProfile(personID: personID)
+        XCTAssertEqual(detail.alerts.count, 2)
+        XCTAssertNil(peopleStore.relationshipSnapshot)
+    }
+
+    func testFetchPersonProfileIsolatesSubQueryFailureWithoutZeroingLinkedAlerts() async throws {
+        let service = try makeService()
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Samira Rao",
+            subtitle: nil,
+            body: "Dinner at 7?",
+            receivedAt: Date().addingTimeInterval(-90)
+        ))
+        let page = try await service.inboxRepository.fetchPage(limit: 10)
+        let obsID = try XCTUnwrap(page.items.first?.id)
+        let personID = try await service.peopleRepository.createPerson(
+            name: "Samira Rao",
+            linking: obsID
+        )
+        let linkedAlerts = try service.hybridAlerts(for: personID)
+        XCTAssertEqual(linkedAlerts.count, 1)
+
+        struct SyntheticQueryError: LocalizedError {
+            var errorDescription: String? { "simulated sub-query failure" }
+        }
+
+        let detail = PeopleRepository.buildPersonProfile(
+            personID: personID,
+            workspaces: { throw SyntheticQueryError() },
+            identities: { [] },
+            matchRules: { [] },
+            notes: { throw SyntheticQueryError() },
+            alerts: { linkedAlerts },
+            relationshipProfile: { RelationshipProfile(personID: personID, pinned: true, category: "Friend") }
+        )
+
+        XCTAssertEqual(detail.alerts.count, 1)
+        XCTAssertEqual(detail.alerts.first?.primary.title, "Samira Rao")
+        XCTAssertTrue(detail.relationshipProfile.pinned)
+        XCTAssertEqual(detail.relationshipProfile.category, "Friend")
+        XCTAssertEqual(detail.loadErrors.count, 2)
+    }
 }

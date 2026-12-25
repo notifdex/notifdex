@@ -138,6 +138,40 @@ public struct FrequentUnlinkedSender: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Lightweight per-person summary for the People contact-book directory (List mode).
+/// Captures persisted relationship settings and aggregated linked-alert activity without
+/// computing the full Relationship Map network snapshot.
+public struct PersonDirectorySummary: Equatable, Sendable {
+    public let personID: String
+    public let pinned: Bool
+    public let manualRing: RelationshipRing?
+    public let category: String
+    public let excludedFromNetwork: Bool
+    public let interactionCount: Int
+    public let lastInteractionAt: Double?
+    public let topApp: String?
+
+    public init(
+        personID: String,
+        pinned: Bool = false,
+        manualRing: RelationshipRing? = nil,
+        category: String = "",
+        excludedFromNetwork: Bool = false,
+        interactionCount: Int = 0,
+        lastInteractionAt: Double? = nil,
+        topApp: String? = nil
+    ) {
+        self.personID = personID
+        self.pinned = pinned
+        self.manualRing = manualRing
+        self.category = category
+        self.excludedFromNetwork = excludedFromNetwork
+        self.interactionCount = interactionCount
+        self.lastInteractionAt = lastInteractionAt
+        self.topApp = topApp
+    }
+}
+
 /// Pure, read-only contact-book directory projection for macOS and iOS People views.
 public enum PeopleDirectory {
     public static func alphabeticalKey(for name: String) -> String {
@@ -155,14 +189,55 @@ public enum PeopleDirectory {
         order: PeopleDirectoryOrder,
         filter: PeopleDirectoryFilter = .all
     ) -> [PeopleDirectorySection] {
+        var summaries: [String: PersonDirectorySummary] = [:]
+        summaries.reserveCapacity(nodesByPersonID.count)
+        var workspaceIDsByPerson: [String: Set<String>] = [:]
+        workspaceIDsByPerson.reserveCapacity(nodesByPersonID.count)
+        for (personID, node) in nodesByPersonID {
+            summaries[personID] = PersonDirectorySummary(
+                personID: personID,
+                pinned: node.pinned,
+                manualRing: node.manualRing,
+                category: node.category,
+                excludedFromNetwork: node.excludedFromNetwork,
+                interactionCount: node.interactionCount,
+                lastInteractionAt: node.lastInteractionAt,
+                topApp: node.topApps.first?.app
+            )
+            if !node.workspaceIDs.isEmpty {
+                workspaceIDsByPerson[personID] = Set(node.workspaceIDs)
+            }
+        }
+        return sections(
+            people: people,
+            summariesByPersonID: summaries,
+            workspaceIDsByPersonID: workspaceIDsByPerson,
+            identitiesByPersonID: identitiesByPersonID,
+            workspacesByID: workspacesByID,
+            query: query,
+            order: order,
+            filter: filter
+        )
+    }
+
+    public static func sections(
+        people: [PersonRecord],
+        summariesByPersonID: [String: PersonDirectorySummary],
+        workspaceIDsByPersonID: [String: Set<String>],
+        identitiesByPersonID: [String: [PersonIdentity]],
+        workspacesByID: [String: WorkspaceRecord],
+        query: String,
+        order: PeopleDirectoryOrder,
+        filter: PeopleDirectoryFilter = .all
+    ) -> [PeopleDirectorySection] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let entries: [PeopleDirectoryEntry] = people.compactMap { person in
-            let node = nodesByPersonID[person.id]
+            let summary = summariesByPersonID[person.id]
             let identities = identitiesByPersonID[person.id] ?? []
-            let interactionCount = node?.interactionCount ?? 0
-            let lastInteractionAt = node?.lastInteractionAt
-            let isPinned = node?.pinned ?? false
+            let interactionCount = summary?.interactionCount ?? 0
+            let lastInteractionAt = summary?.lastInteractionAt
+            let isPinned = summary?.pinned ?? false
 
             switch filter {
             case .all:
@@ -176,10 +251,10 @@ public enum PeopleDirectory {
                     return nil
                 }
             }
-            let workspaceNames: [String] = (node?.workspaceIDs ?? [])
+            let workspaceNames: [String] = (workspaceIDsByPersonID[person.id] ?? [])
                 .compactMap { workspacesByID[$0]?.name }
                 .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-            let category = node?.category.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let category = summary?.category.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
             if !needle.isEmpty {
                 let matchesName = person.name.lowercased().contains(needle)
@@ -197,12 +272,12 @@ public enum PeopleDirectory {
             return PeopleDirectoryEntry(
                 person: person,
                 initials: ContactSuggestions.initials(for: person.name),
-                pinned: node?.pinned ?? false,
+                pinned: isPinned,
                 category: category,
                 workspaceNames: workspaceNames,
-                interactionCount: node?.interactionCount ?? 0,
-                lastInteractionAt: node?.lastInteractionAt,
-                topApp: node?.topApps.first?.app,
+                interactionCount: interactionCount,
+                lastInteractionAt: lastInteractionAt,
+                topApp: summary?.topApp,
                 handlesCount: identities.count,
                 primaryHandle: identities.first?.identifier
             )

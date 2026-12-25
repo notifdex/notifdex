@@ -12,6 +12,7 @@ import enum NotifdexCore.PeopleDirectory
 import enum NotifdexCore.PeopleDirectoryFilter
 import enum NotifdexCore.PeopleDirectoryOrder
 import struct NotifdexCore.PeopleDirectorySection
+import struct NotifdexCore.PersonDirectorySummary
 import struct NotifdexCore.PersonIdentity
 import enum NotifdexCore.PersonMatchMode
 import struct NotifdexCore.PersonRecord
@@ -37,6 +38,7 @@ public final class PeopleStore {
     public var workspaces: [WorkspaceRecord] = []
     public var identitiesByPerson: [String: [PersonIdentity]] = [:]
     public var workspaceIDsByPerson: [String: Set<String>] = [:]
+    public var directorySummariesByPerson: [String: PersonDirectorySummary] = [:]
     public var frequentUnlinkedSenders: [FrequentUnlinkedSender] = []
     public var appleContactsSyncStatus: AppleContactsSyncStatus = AppleContactsSyncStatus()
 
@@ -284,6 +286,7 @@ public final class PeopleStore {
         workspaces = snapshot.workspaces
         identitiesByPerson = snapshot.identitiesByPerson
         workspaceIDsByPerson = snapshot.workspaceIDsByPerson
+        directorySummariesByPerson = snapshot.directorySummariesByPerson
         frequentUnlinkedSenders = snapshot.frequentUnlinkedSenders
         appleContactsSyncStatus = snapshot.appleContactsSyncStatus
         if let selected = selectedWorkspaceID,
@@ -322,15 +325,13 @@ public final class PeopleStore {
         } else {
             workspaceScoped = people
         }
-        let nodesByID = Dictionary(
-            uniqueKeysWithValues: (relationshipSnapshot?.nodes ?? []).map { ($0.personID, $0) }
-        )
         let workspacesByID = Dictionary(
             uniqueKeysWithValues: workspaces.map { ($0.id, $0) }
         )
         return PeopleDirectory.sections(
             people: workspaceScoped,
-            nodesByPersonID: nodesByID,
+            summariesByPersonID: directorySummariesByPerson,
+            workspaceIDsByPersonID: workspaceIDsByPerson,
             identitiesByPersonID: identitiesByPerson,
             workspacesByID: workspacesByID,
             query: searchText,
@@ -583,14 +584,18 @@ public final class PeopleStore {
     }
 
     public func togglePinPerson(_ personID: String) async {
-        let existing = relationshipNode(for: personID)
-        let nextPinned = !(existing?.pinned ?? false)
+        let summary = directorySummariesByPerson[personID]
+        let node = relationshipNode(for: personID)
+        let currentPinned = summary?.pinned ?? node?.pinned ?? false
+        let currentManualRing = summary?.manualRing ?? node?.manualRing
+        let currentCategory = summary?.category ?? node?.category ?? ""
+        let currentExcluded = summary?.excludedFromNetwork ?? node?.excludedFromNetwork ?? false
         await setRelationshipProfile(
             for: personID,
-            pinned: nextPinned,
-            manualRing: existing?.manualRing,
-            category: existing?.category ?? "",
-            excludedFromNetwork: existing?.excludedFromNetwork ?? false
+            pinned: !currentPinned,
+            manualRing: currentManualRing,
+            category: currentCategory,
+            excludedFromNetwork: currentExcluded
         )
     }
 

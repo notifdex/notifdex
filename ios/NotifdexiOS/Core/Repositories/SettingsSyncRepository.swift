@@ -284,9 +284,24 @@ public final class SettingsSyncRepository: @unchecked Sendable {
         changeBus.publish([.sync])
     }
 
+    private struct CoordinatorSyncStoreExecutor: SyncStoreExecutor {
+        let coordinator: DatabaseCoordinator
+
+        func performStoreWork<T: Sendable>(
+            _ work: @escaping @Sendable (CaptureStore) throws -> T
+        ) async throws -> T {
+            try await coordinator.write { store, _ in
+                try work(store)
+            }
+        }
+    }
+
     public func runSync(using transport: any SyncTransport) async throws -> SyncRunResult {
         let deviceID = try await fetchSettings().deviceID
-        let syncCoordinator = HybridSyncCoordinator(store: coordinator.coreStore, transport: transport)
+        let syncCoordinator = HybridSyncCoordinator(
+            storeExecutor: CoordinatorSyncStoreExecutor(coordinator: coordinator),
+            transport: transport
+        )
         let result = try await syncCoordinator.syncNow(localDeviceID: deviceID)
         changeBus.publish(.all)
         return result

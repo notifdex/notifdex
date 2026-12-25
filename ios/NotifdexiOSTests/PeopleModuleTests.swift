@@ -492,4 +492,123 @@ final class PeopleModuleTests: XCTestCase {
         XCTAssertEqual(detail.relationshipProfile.category, "Friend")
         XCTAssertEqual(detail.loadErrors.count, 2)
     }
+
+    // MARK: - 6. Issue #428 Regressions: Profile Foreground Refresh & Handle Auto-Link Backfill
+
+    func testBackgroundShortcutsCaptureBumpsProfileRevisionAndReloadsActivePeopleStoreOnForeground() async throws {
+        let service = try makeService()
+        let t1 = Date(timeIntervalSince1970: 1_766_600_000)
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "Jordan Kim",
+            subtitle: nil,
+            body: "Initial message",
+            receivedAt: t1
+        ))
+        let firstPage = try await service.inboxRepository.fetchPage(limit: 10)
+        let obsID = try XCTUnwrap(firstPage.items.first?.id)
+        let personID = try await service.peopleRepository.createPerson(
+            name: "Jordan Kim",
+            linking: obsID,
+            rememberMatch: true
+        )
+
+        let dependencies = AppDependencies(service: service, isScreenshotDemo: true)
+        await dependencies.peopleStore.activate()
+        XCTAssertEqual(dependencies.peopleStore.directorySummariesByPerson[personID]?.interactionCount, 1)
+        let revisionBeforeBackground = dependencies.peopleStore.profileRevision
+
+        // App goes to background while PersonProfileView is open (People tab stays active).
+        dependencies.handleScenePhase(.background)
+
+        // Shortcuts captures a second alert in another process while backgrounded.
+        _ = try service.coreStore.recordDirectObservation(
+            sourceID: "ios-shortcuts",
+            originDeviceID: "ios-test-device",
+            appLabel: "Messages",
+            title: "Jordan Kim",
+            subtitle: "",
+            body: "Captured in background",
+            capturedAt: t1.timeIntervalSince1970 + 60,
+            origin: .iphone,
+            channel: .iosShortcuts,
+            dedupWindowSeconds: 0
+        )
+        dependencies.handleDarwinChangeNotification(isForeground: false)
+
+        // markNeedsReload() must bump profileRevision so open PersonProfileView invalidates immediately.
+        XCTAssertTrue(dependencies.peopleStore.needsReload)
+        XCTAssertGreaterThan(
+            dependencies.peopleStore.profileRevision,
+            revisionBeforeBackground,
+            "markNeedsReload() must increment profileRevision so open PersonProfileView refreshes"
+        )
+
+        // Foregrounding reloads the active PeopleStore automatically.
+        dependencies.handleScenePhase(.active)
+        let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline,
+              dependencies.peopleStore.needsReload || (dependencies.peopleStore.directorySummariesByPerson[personID]?.interactionCount ?? 0) < 2 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertFalse(dependencies.peopleStore.needsReload)
+        XCTAssertEqual(dependencies.peopleStore.directorySummariesByPerson[personID]?.interactionCount, 2)
+        let detail = try await dependencies.peopleStore.fetchPersonProfile(personID: personID)
+        XCTAssertEqual(detail.alerts.count, 2)
+    }
+
+    func testEnablingHandleAutoLinkBackfillsExistingMatchingAlerts() async throws {
+        let service = try makeService()
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "Messages",
+            title: "+1 (415) 555-0192",
+            subtitle: nil,
+            body: "Existing message before handle auto-link",
+            receivedAt: Date(timeIntervalSince1970: 1_766_601_000)
+        ))
+
+        let peopleStore = PeopleStore(
+            repository: service.peopleRepository,
+            changeBus: service.changeBus,
+            defaults: nil
+        )
+        await peopleStore.activate()
+
+        let created = await peopleStore.createPerson(name: "Maya Lin")
+        let personID = try XCTUnwrap(created)
+        let initialProfile = try await peopleStore.fetchPersonProfile(personID: personID)
+        XCTAssertTrue(initialProfile.alerts.isEmpty)
+
+        // Enabling Auto-Link on a handle with default iOS backfill links existing matching alerts immediately.
+        await peopleStore.addPersonMatchRule(
+            personID: personID,
+            app: "Messages",
+            title: "+14155550192"
+        )
+
+        let detail = try await peopleStore.fetchPersonProfile(personID: personID)
+        XCTAssertEqual(detail.alerts.count, 1)
+        XCTAssertEqual(detail.alerts.first?.primary.body, "Existing message before handle auto-link")
+        XCTAssertEqual(peopleStore.directorySummariesByPerson[personID]?.interactionCount, 1)
+
+        // Adding a handle with createMatchRule: true also backfills existing alerts by default on iOS.
+        _ = try await service.settingsSyncRepository.enableOrAddApp(named: "WhatsApp")
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "WhatsApp",
+            title: "\u{200E}Maya Lin\u{200E}",
+            subtitle: nil,
+            body: "Existing WhatsApp message",
+            receivedAt: Date(timeIntervalSince1970: 1_766_601_100)
+        ))
+        await peopleStore.addIdentity(
+            personID: personID,
+            platform: "WhatsApp",
+            identifier: "Maya Lin",
+            createMatchRule: true
+        )
+        let detailAfterHandle = try await peopleStore.fetchPersonProfile(personID: personID)
+        XCTAssertEqual(detailAfterHandle.alerts.count, 2)
+        XCTAssertEqual(peopleStore.directorySummariesByPerson[personID]?.interactionCount, 2)
+    }
 }

@@ -157,9 +157,6 @@ struct PeopleDirectoryScreen: View {
             .task {
                 await store.activate()
             }
-            .onDisappear {
-                store.deactivate()
-            }
         }
     }
 

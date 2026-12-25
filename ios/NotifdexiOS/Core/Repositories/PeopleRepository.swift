@@ -245,14 +245,16 @@ public final class PeopleRepository: @unchecked Sendable {
         personID: String,
         platform: String,
         identifier: String,
-        createMatchRule: Bool = false
+        createMatchRule: Bool = false,
+        includeExisting: Bool = true
     ) async throws {
         try await coordinator.write { store, _ in
             try store.addIdentity(
                 person: personID,
                 platform: platform,
                 identifier: identifier,
-                createMatchRule: createMatchRule
+                createMatchRule: createMatchRule,
+                includeExisting: includeExisting
             )
         }
         changeBus.publish([.people, .inbox])
@@ -269,7 +271,7 @@ public final class PeopleRepository: @unchecked Sendable {
         personID: String,
         app: String,
         title: String,
-        includeExisting: Bool = false
+        includeExisting: Bool = true
     ) async throws {
         try await coordinator.write { store, _ in
             try store.addPersonMatchRule(

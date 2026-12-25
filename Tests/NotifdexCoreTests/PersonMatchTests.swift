@@ -332,4 +332,56 @@ final class PersonMatchTests: XCTestCase {
         let roundTripped = try JSONDecoder().decode(SyncedPersonMatchRuleRecord.self, from: data)
         XCTAssertEqual(roundTripped, modern)
     }
+
+    func testNormalizedPersonMatchRulesHandleWhitespaceDirectionMarksCaseAndPhoneFormatting() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let dbPath = folder.appendingPathComponent("capture.db").path
+        let store = try CaptureStore(path: dbPath)
+        let run = try store.startRun(at: 1)
+
+        func capture(_ tag: String, app: String, title: String) throws -> Int64 {
+            try store.record(
+                Observation(
+                    sourceID: "ios-shortcuts",
+                    sourceEventID: tag,
+                    capturedAt: 10,
+                    description: "\(app), \(title), \(tag)",
+                    title: title,
+                    body: tag
+                ),
+                runID: run
+            )
+            return try XCTUnwrap(store.inbox(InboxQuery(search: tag)).first?.id)
+        }
+
+        let alex = try store.createPerson(name: "Alex Rivera")
+        let maya = try store.createPerson(name: "Maya Lin")
+
+        let whatsappAlert = try capture("wa-bidi", app: "\u{200E}WhatsApp\u{200E}", title: " \u{200E}Alex Rivera\u{200E} ")
+        let phoneFormatted = try capture("msg-fmt", app: "Messages", title: "+1 (415) 555-0192")
+        let phoneCompact = try capture("msg-compact", app: "Messages", title: "\u{200E}415-555-0192\u{200E}")
+        let xCaseDiff = try capture("x-case", app: "X", title: "@AlexRivera")
+        let slackSub = try capture("slack-sub", app: "Slack", title: "\u{200E}Maya Lin\u{200E} in #design")
+
+        try store.addPersonMatchRule(person: alex, app: "WhatsApp", title: "Alex Rivera", matchMode: .exact, includeExisting: true)
+        try store.addPersonMatchRule(person: alex, app: "Messages", title: "+14155550192", matchMode: .exact, includeExisting: true)
+        try store.addPersonMatchRule(person: alex, app: "X", title: "@alexrivera", matchMode: .exact, includeExisting: true)
+        try store.addPersonMatchRule(person: maya, app: "Slack", title: "maya lin", matchMode: .startsWith, includeExisting: true)
+
+        let alexLinked = Set(try store.inbox(InboxQuery(scope: .person(alex))).map(\.id))
+        XCTAssertEqual(alexLinked, Set([whatsappAlert, phoneFormatted, phoneCompact, xCaseDiff]))
+
+        let mayaLinked = Set(try store.inbox(InboxQuery(scope: .person(maya))).map(\.id))
+        XCTAssertEqual(mayaLinked, Set([slackSub]))
+
+        // Verify read-only WAL connection registers the exact same SQLite matcher function.
+        let readOnlyStore = try CaptureStore(readOnlyPath: dbPath)
+        let roAlexLinked = Set(try readOnlyStore.inbox(InboxQuery(scope: .person(alex))).map(\.id))
+        XCTAssertEqual(roAlexLinked, Set([whatsappAlert, phoneFormatted, phoneCompact, xCaseDiff]))
+        let summaries = try readOnlyStore.peopleDirectorySummaries()
+        XCTAssertEqual(summaries[alex]?.interactionCount, 4)
+        XCTAssertEqual(summaries[maya]?.interactionCount, 1)
+    }
 }

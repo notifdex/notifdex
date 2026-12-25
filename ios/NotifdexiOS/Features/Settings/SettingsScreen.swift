@@ -7,6 +7,7 @@ struct SettingsScreen<CommunitySection: View>: View {
     var onShowWelcome: (() -> Void)? = nil
     var onOpenPrivacy: (() -> Void)? = nil
     let onSyncNow: () -> Void
+    var onFullResync: (() -> Void)? = nil
     let onLoadSamples: () -> Void
     let onRequestEnableSync: () -> Void
     let onRequestSetAutoSync: (Bool) -> Void
@@ -127,6 +128,13 @@ struct SettingsScreen<CommunitySection: View>: View {
                     }
                 }
                 .disabled(store.isSyncing)
+
+                if let onFullResync {
+                    Button(action: onFullResync) {
+                        Label("Full Resync from iCloud", systemImage: "icloud.and.arrow.down")
+                    }
+                    .disabled(store.isSyncing)
+                }
 
                 Button(role: .destructive) {
                     let deviceID = store.settings.deviceID

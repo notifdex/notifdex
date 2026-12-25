@@ -104,7 +104,14 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
         hasUbiquityIdentityToken: Bool
     ) -> Bool {
         if let ascii = mobileProvisionASCII {
-            return ascii.contains(containerIdentifier)
+            if ascii.contains(containerIdentifier) {
+                return true
+            }
+            if ascii.contains("com.apple.developer.icloud-container-identifiers")
+                && ascii.contains("<string>*</string>") {
+                return true
+            }
+            return false
         }
         if !isSimulator {
             // App Store re-signing strips embedded.mobileprovision from iOS/watchOS bundles.
@@ -190,7 +197,25 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
         record["schemaVersion"] = NSNumber(value: batch.schemaVersion)
         record["senderDeviceID"] = batch.senderDeviceID as CKRecordValue
         record["exportedAt"] = NSNumber(value: batch.exportedAt)
-        record["payloadJSON"] = payloadData as CKRecordValue
+
+        var temporaryAssetURL: URL?
+        defer {
+            if let temporaryAssetURL {
+                try? FileManager.default.removeItem(at: temporaryAssetURL)
+            }
+        }
+
+        if Self.shouldStorePayloadAsAsset(payloadData) {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("notifdex-sync-\(UUID().uuidString).bin")
+            try payloadData.write(to: url, options: .atomic)
+            temporaryAssetURL = url
+            record["payloadAsset"] = CKAsset(fileURL: url)
+            record["payloadJSON"] = nil
+        } else {
+            record["payloadJSON"] = payloadData as CKRecordValue
+            record["payloadAsset"] = nil
+        }
 
         let result = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
         if case .failure(let saveError) = result.saveResults[recordID] {
@@ -199,10 +224,17 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     private static let compressedMagic = Data("NFZ1".utf8)
+    internal static let compressionThresholdBytes = 256_000
+    internal static let assetStorageThresholdBytes = 700_000
+
+    internal static func shouldStorePayloadAsAsset(_ payloadData: Data) -> Bool {
+        payloadData.count >= assetStorageThresholdBytes
+    }
 
     internal static func encodePayloadForCloudKit(_ rawJSON: Data) -> Data {
-        // Compress snapshots approaching CloudKit's 1 MB CKRecord limit while keeping smaller batches plain JSON.
-        guard rawJSON.count >= 850_000,
+        // Compress snapshots once they exceed 256 KB so inline records stay well under CloudKit's 1 MB limit
+        // and CKAsset uploads stay compact over cellular/Wi-Fi.
+        guard rawJSON.count >= compressionThresholdBytes,
               let compressed = try? (rawJSON as NSData).compressed(using: .zlib) as Data,
               compressed.count + compressedMagic.count < rawJSON.count else {
             return rawJSON
@@ -211,6 +243,16 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
         out.append(compressedMagic)
         out.append(compressed)
         return out
+    }
+
+    internal static func extractRecordPayloadData(from record: CKRecord) throws -> Data? {
+        if let asset = record["payloadAsset"] as? CKAsset, let fileURL = asset.fileURL {
+            return try Data(contentsOf: fileURL)
+        }
+        if let inlineData = record["payloadJSON"] as? Data {
+            return inlineData
+        }
+        return nil
     }
 
     internal static func decodePayloadFromCloudKit(_ data: Data) throws -> Data {
@@ -251,20 +293,25 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
         var batches: [SyncBatch] = []
         let decoder = JSONDecoder()
         var cursor = previousToken
+        var recordError: Error?
         var decodeError: Error?
 
         while true {
             let changes = try await database.recordZoneChanges(inZoneWith: zoneID, since: cursor)
             for modification in changes.modificationResultsByID.values {
-                if case .success(let entry) = modification,
-                   let rawData = entry.record["payloadJSON"] as? Data {
+                switch modification {
+                case .success(let entry):
                     do {
-                        let jsonData = try Self.decodePayloadFromCloudKit(rawData)
-                        let decoded = try decoder.decode(SyncBatch.self, from: jsonData)
-                        batches.append(decoded)
+                        if let rawData = try Self.extractRecordPayloadData(from: entry.record) {
+                            let jsonData = try Self.decodePayloadFromCloudKit(rawData)
+                            let decoded = try decoder.decode(SyncBatch.self, from: jsonData)
+                            batches.append(decoded)
+                        }
                     } catch {
                         decodeError = error
                     }
+                case .failure(let error):
+                    recordError = error
                 }
             }
             cursor = changes.changeToken
@@ -273,10 +320,18 @@ public final class CloudKitSyncTransport: SyncTransport, @unchecked Sendable {
             }
         }
 
-        if batches.isEmpty, let decodeError {
+        // Never advance sync_change_token past a failed or undecodable snapshot — even when
+        // another device's snapshot (e.g., this device's own record) decoded cleanly.
+        if let decodeError {
             throw StoreError(
                 description: "Failed to decode remote sync snapshot (\(SafeErrorFormatter.format(decodeError)))",
                 operation: "cloudkit_decode_batch"
+            )
+        }
+        if let recordError {
+            throw StoreError(
+                description: "Failed to fetch a remote sync snapshot (\(SafeErrorFormatter.format(recordError)))",
+                operation: "cloudkit_fetch_record"
             )
         }
 

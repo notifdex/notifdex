@@ -611,4 +611,33 @@ final class PeopleModuleTests: XCTestCase {
         XCTAssertEqual(detailAfterHandle.alerts.count, 2)
         XCTAssertEqual(peopleStore.directorySummariesByPerson[personID]?.interactionCount, 2)
     }
+
+    func testCancelledViewTaskDuringLoadDirectoryDoesNotLeavePeopleStoreEmpty() async throws {
+        let service = try makeService()
+        let personID = try await service.peopleRepository.createPerson(name: "Elena Vance")
+
+        let peopleStore = PeopleStore(
+            repository: service.peopleRepository,
+            changeBus: service.changeBus,
+            defaults: nil
+        )
+
+        // Simulate a SwiftUI sheet/view .task calling loadDirectory() and being cancelled mid-flight.
+        let cancelledViewTask = Task { @MainActor in
+            await peopleStore.loadDirectory()
+        }
+        cancelledViewTask.cancel()
+        await cancelledViewTask.value
+
+        // Switching to the People tab afterward must still populate the directory reliably.
+        peopleStore.setActive(true)
+        let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while DispatchTime.now().uptimeNanoseconds < deadline,
+              !peopleStore.hasCompletedInitialLoad || peopleStore.people.isEmpty {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertTrue(peopleStore.hasCompletedInitialLoad)
+        XCTAssertEqual(peopleStore.people.map(\.id), [personID])
+    }
 }

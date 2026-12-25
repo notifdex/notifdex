@@ -237,29 +237,12 @@ public final class PeopleStore {
         await loadDirectory()
     }
 
-    /// Loads directory metadata asynchronously without computing the Relationship Map graph.
+    /// Loads directory metadata via a store-owned task so SwiftUI view/sheet `.task` cancellations
+    /// never abort or discard an in-flight reload.
     public func loadDirectory() async {
-        directoryGeneration &+= 1
-        let generation = directoryGeneration
-        isLoadingDirectory = true
-        if !hasCompletedInitialLoad {
-            errorMessage = nil
-        }
-        defer {
-            if generation == directoryGeneration {
-                isLoadingDirectory = false
-            }
-        }
-        do {
-            let snapshot = try await repository.fetchDirectory()
-            guard !Task.isCancelled, generation == directoryGeneration else { return }
-            applyDirectorySnapshot(snapshot)
-            needsReload = false
-            hasCompletedInitialLoad = true
-            errorMessage = nil
-        } catch {
-            guard !Task.isCancelled, generation == directoryGeneration else { return }
-            errorMessage = error.localizedDescription
+        scheduleDirectoryReload()
+        if let task = directoryReloadTask {
+            await task.value
         }
     }
 
@@ -299,9 +282,30 @@ public final class PeopleStore {
 
     private func scheduleDirectoryReload() {
         directoryReloadTask?.cancel()
+        directoryGeneration &+= 1
+        let generation = directoryGeneration
         isLoadingDirectory = true
+        if !hasCompletedInitialLoad {
+            errorMessage = nil
+        }
         directoryReloadTask = Task { @MainActor [weak self] in
-            await self?.loadDirectory()
+            guard let self else { return }
+            defer {
+                if generation == self.directoryGeneration {
+                    self.isLoadingDirectory = false
+                }
+            }
+            do {
+                let snapshot = try await self.repository.fetchDirectory()
+                guard !Task.isCancelled, generation == self.directoryGeneration else { return }
+                self.applyDirectorySnapshot(snapshot)
+                self.needsReload = false
+                self.hasCompletedInitialLoad = true
+                self.errorMessage = nil
+            } catch {
+                guard !Task.isCancelled, generation == self.directoryGeneration else { return }
+                self.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -495,7 +499,9 @@ public final class PeopleStore {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         do {
-            try await repository.renamePerson(id, to: trimmed)
+            try await withLocalMutation {
+                try await repository.renamePerson(id, to: trimmed)
+            }
             await finishMutation(toast: "Renamed to \(trimmed)")
         } catch {
             errorMessage = error.localizedDescription
@@ -504,7 +510,9 @@ public final class PeopleStore {
 
     public func deletePerson(_ person: PersonRecord) async {
         do {
-            try await repository.deletePerson(person.id)
+            try await withLocalMutation {
+                try await repository.deletePerson(person.id)
+            }
             avatarCacheRevision &+= 1
             await finishMutation(toast: "Deleted \(person.name)")
         } catch {
@@ -517,7 +525,9 @@ public final class PeopleStore {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         do {
-            let id = try await repository.createWorkspace(name: trimmed)
+            let id = try await withLocalMutation {
+                try await repository.createWorkspace(name: trimmed)
+            }
             await finishMutation(toast: "Created workspace \(trimmed)")
             return id
         } catch {
@@ -528,7 +538,9 @@ public final class PeopleStore {
 
     public func setWorkspaceMembership(personID: String, workspaceID: String, isMember: Bool) async {
         do {
-            try await repository.setWorkspaceMembership(personID: personID, workspaceID: workspaceID, isMember: isMember)
+            try await withLocalMutation {
+                try await repository.setWorkspaceMembership(personID: personID, workspaceID: workspaceID, isMember: isMember)
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription
@@ -646,7 +658,9 @@ public final class PeopleStore {
         let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedBody.isEmpty else { return }
         do {
-            try await repository.addPersonNote(personID: personID, title: title, body: trimmedBody)
+            try await withLocalMutation {
+                try await repository.addPersonNote(personID: personID, title: title, body: trimmedBody)
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription
@@ -655,7 +669,9 @@ public final class PeopleStore {
 
     public func deletePersonNote(_ id: String, personID: String) async {
         do {
-            try await repository.deletePersonNote(id, personID: personID)
+            try await withLocalMutation {
+                try await repository.deletePersonNote(id, personID: personID)
+            }
             await finishMutation()
         } catch {
             errorMessage = error.localizedDescription

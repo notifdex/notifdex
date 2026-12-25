@@ -90,6 +90,9 @@ public final class CaptureStore {
     internal var hasPeopleSourceColumns: Bool = false
     private let customHideRuleCache = CustomHideRuleCache()
     private var lastCustomRulesDataVersion: Int = -1
+    private let personMatchRuleCache = PersonMatchRuleCache()
+    private var lastPersonRulesDataVersion: Int = -1
+    private var lastPersonRulesTotalChanges: Int = -1
 
     /// Opens an existing Notifdex database strictly read-only for external headless readers
     /// (e.g., CLI or MCP servers). Never creates files, modifies journal mode, or runs migrations.
@@ -312,6 +315,151 @@ public final class CaptureStore {
             nil,
             nil
         )
+        let userData = Unmanaged.passRetained(personMatchRuleCache).toOpaque()
+        sqlite3_create_function_v2(
+            database,
+            "notifdex_resolve_person_rule",
+            3,
+            SQLITE_UTF8,
+            userData,
+            sqliteResolvePersonRule,
+            nil,
+            nil,
+            sqlitePersonMatchRuleCacheDestroy
+        )
+    }
+
+    internal func reloadPersonMatchRulesCache() throws {
+        struct RawRule {
+            let id: String
+            let app: String
+            let title: String
+            let matchMode: PersonMatchMode
+            let personID: String
+            let afterObservationID: Int64
+        }
+
+        let rawRules: [RawRule]
+        if hasMatchModeColumn {
+            rawRules = try readRows("""
+                SELECT id, app, title, match_mode, person_id, after_observation_id
+                FROM person_match_rules
+                ORDER BY id
+                """) { row in
+                RawRule(
+                    id: columnString(row, 0),
+                    app: columnString(row, 1),
+                    title: columnString(row, 2),
+                    matchMode: PersonMatchMode(rawValue: columnString(row, 3)) ?? .exact,
+                    personID: columnString(row, 4),
+                    afterObservationID: sqlite3_column_int64(row, 5)
+                )
+            }
+        } else {
+            rawRules = try readRows("""
+                SELECT id, app, title, person_id, after_observation_id
+                FROM person_match_rules
+                ORDER BY id
+                """) { row in
+                RawRule(
+                    id: columnString(row, 0),
+                    app: columnString(row, 1),
+                    title: columnString(row, 2),
+                    matchMode: .exact,
+                    personID: columnString(row, 3),
+                    afterObservationID: sqlite3_column_int64(row, 4)
+                )
+            }
+        }
+
+        var buckets: [String: PersonMatchRuleCache.AppBucket] = [:]
+        if !rawRules.isEmpty {
+            struct ManualLink {
+                let cleanTitleLower: String
+                let canonicalExactKey: String
+                let personID: String
+            }
+            var manualLinksByApp: [String: [ManualLink]] = [:]
+            let linkedRows = try readRows("""
+                SELECT DISTINCT \(Self.appCategory), o.title, l.person_id
+                FROM person_observations l
+                JOIN observations o ON o.id = l.observation_id
+                """) { row in
+                (app: columnString(row, 0), title: columnString(row, 1), personID: columnString(row, 2))
+            }
+            for row in linkedRows {
+                let cApp = SyncLogicalKey.canonicalAppName(row.app)
+                guard !cApp.isEmpty else { continue }
+                let clean = SyncLogicalKey.cleanMatchTitle(row.title)
+                guard !clean.isEmpty else { continue }
+                manualLinksByApp[cApp, default: []].append(ManualLink(
+                    cleanTitleLower: clean.lowercased(),
+                    canonicalExactKey: SyncLogicalKey.canonicalTitle(clean).lowercased(),
+                    personID: row.personID
+                ))
+            }
+
+            for rule in rawRules {
+                let cApp = SyncLogicalKey.canonicalAppName(rule.app)
+                guard !cApp.isEmpty else { continue }
+                let cleanRule = SyncLogicalKey.cleanMatchTitle(rule.title)
+                guard !cleanRule.isEmpty else { continue }
+                let cleanRuleLower = cleanRule.lowercased()
+                let canonicalExactKey = SyncLogicalKey.canonicalTitle(cleanRule).lowercased()
+
+                let hasConflict: Bool = {
+                    guard let links = manualLinksByApp[cApp] else { return false }
+                    return links.contains { link in
+                        guard link.personID != rule.personID else { return false }
+                        switch rule.matchMode {
+                        case .exact:
+                            return link.canonicalExactKey == canonicalExactKey
+                        case .startsWith:
+                            return link.cleanTitleLower.hasPrefix(cleanRuleLower)
+                        case .endsWith:
+                            return link.cleanTitleLower.hasSuffix(cleanRuleLower)
+                        case .contains:
+                            return link.cleanTitleLower.contains(cleanRuleLower)
+                        }
+                    }
+                }()
+                guard !hasConflict else { continue }
+
+                let compiled = PersonMatchRuleCache.CompiledRule(
+                    id: rule.id,
+                    personID: rule.personID,
+                    afterObservationID: rule.afterObservationID,
+                    matchMode: rule.matchMode,
+                    cleanTitleLower: cleanRuleLower,
+                    canonicalExactKey: canonicalExactKey
+                )
+                if rule.matchMode == .exact {
+                    buckets[cApp, default: PersonMatchRuleCache.AppBucket()]
+                        .exactByKey[canonicalExactKey, default: []]
+                        .append(compiled)
+                } else {
+                    buckets[cApp, default: PersonMatchRuleCache.AppBucket()]
+                        .substringRules
+                        .append(compiled)
+                }
+            }
+        }
+
+        personMatchRuleCache.update(buckets)
+        if let dv = try? scalar("PRAGMA data_version") {
+            lastPersonRulesDataVersion = dv
+        }
+        if let database {
+            lastPersonRulesTotalChanges = Int(sqlite3_total_changes(database))
+        }
+    }
+
+    internal func refreshPersonMatchRulesCacheIfNeeded() {
+        let currentChanges = database.map { Int(sqlite3_total_changes($0)) } ?? -1
+        let currentVersion = (try? scalar("PRAGMA data_version")) ?? -1
+        if currentChanges != lastPersonRulesTotalChanges || currentVersion != lastPersonRulesDataVersion {
+            try? reloadPersonMatchRulesCache()
+        }
     }
 
     internal func reloadCustomHideRulesCache() throws {
@@ -859,45 +1007,25 @@ public extension CaptureStore {
 
     /// Shared SQL `LEFT JOIN` clause resolving active, non-excluded, non-conflicting
     /// `person_match_rules` for observations without a manual `person_observations` link,
-    /// enforcing exact-over-substring precedence and rejecting ambiguous cross-person matches.
+    /// enforcing exact-over-substring precedence and rejecting ambiguous cross-person matches
+    /// via the cached $O(1)$ `notifdex_resolve_person_rule` SQLite scalar function.
     internal func personMatchRuleJoinSQL(
         obsAlias: String = "o",
         manualLinkAlias: String = "l",
         ruleAlias: String = "m"
     ) -> String {
-        if hasMatchModeColumn {
-            let exactWhere = """
-                m1.match_mode = 'exact' AND \(Self.personRuleMatchSQL(obsAlias: obsAlias, ruleAlias: "m1", hasMatchMode: true))
-                AND \(obsAlias).id > m1.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m1", hasMatchMode: true)))
-                """
-            let subWhere = """
-                m2.match_mode <> 'exact' AND \(Self.personRuleMatchSQL(obsAlias: obsAlias, ruleAlias: "m2", hasMatchMode: true))
-                AND \(obsAlias).id > m2.after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: "m2", hasMatchMode: true)))
-                """
-            return """
-                LEFT JOIN person_match_rules \(ruleAlias) ON \(ruleAlias).id = (
-                    CASE
-                        WHEN \(manualLinkAlias).person_id IS NOT NULL
-                          OR EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = \(obsAlias).id)
-                        THEN NULL
-                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) = 1
-                        THEN (SELECT m1.id FROM person_match_rules m1 WHERE \(exactWhere) ORDER BY m1.id LIMIT 1)
-                        WHEN (SELECT count(DISTINCT m1.person_id) FROM person_match_rules m1 WHERE \(exactWhere)) > 1
-                        THEN NULL
-                        WHEN (SELECT count(DISTINCT m2.person_id) FROM person_match_rules m2 WHERE \(subWhere)) = 1
-                        THEN (SELECT m2.id FROM person_match_rules m2 WHERE \(subWhere) ORDER BY m2.id LIMIT 1)
-                        ELSE NULL
-                    END
-                )
-                """
-        } else {
-            return """
-                LEFT JOIN person_match_rules \(ruleAlias)
-                  ON \(manualLinkAlias).person_id IS NULL AND \(Self.personRuleMatchSQL(obsAlias: obsAlias, ruleAlias: ruleAlias, hasMatchMode: false))
-                  AND \(obsAlias).id > \(ruleAlias).after_observation_id AND NOT (\(Self.matchConflictSQL(ruleAlias: ruleAlias, hasMatchMode: false)))
-                  AND NOT EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = \(obsAlias).id)
-                """
-        }
+        refreshPersonMatchRulesCacheIfNeeded()
+        let app = Self.appCategoryFor(obsAlias)
+        return """
+            LEFT JOIN person_match_rules \(ruleAlias) ON \(ruleAlias).id = (
+                CASE
+                    WHEN \(manualLinkAlias).person_id IS NOT NULL
+                      OR EXISTS (SELECT 1 FROM person_match_exclusions e WHERE e.observation_id = \(obsAlias).id)
+                    THEN NULL
+                    ELSE notifdex_resolve_person_rule(\(obsAlias).id, \(app), \(obsAlias).title)
+                END
+            )
+            """
     }
 
     func personNotes(for person: String) throws -> [PersonNote] {
@@ -1306,6 +1434,8 @@ public extension CaptureStore {
             order = "o.captured_at \(direction), o.id \(direction)"
         case .followUps:
             order = query.order == .newestFirst ? "w.due_at DESC, o.id ASC" : "w.due_at ASC, o.id DESC"
+        case .person:
+            order = "o.captured_at DESC, o.id DESC"
         default: order = "o.id DESC"
         }
         let ruleJoin = personMatchRuleJoinSQL(obsAlias: "o", manualLinkAlias: "l", ruleAlias: "m")
@@ -2688,4 +2818,115 @@ private func sqlitePersonRuleMatch(
         matchMode: mode
     )
     sqlite3_result_int(context, matched ? 1 : 0)
+}
+
+internal final class PersonMatchRuleCache {
+    struct CompiledRule {
+        let id: String
+        let personID: String
+        let afterObservationID: Int64
+        let matchMode: PersonMatchMode
+        let cleanTitleLower: String
+        let canonicalExactKey: String
+    }
+
+    struct AppBucket {
+        var exactByKey: [String: [CompiledRule]] = [:]
+        var substringRules: [CompiledRule] = []
+    }
+
+    private let lock = NSLock()
+    private var bucketsByApp: [String: AppBucket] = [:]
+
+    func update(_ buckets: [String: AppBucket]) {
+        lock.withLock {
+            bucketsByApp = buckets
+        }
+    }
+
+    func resolveRuleID(observationID: Int64, obsApp: String, obsTitle: String) -> String? {
+        let canonicalApp = SyncLogicalKey.canonicalAppName(obsApp)
+        guard !canonicalApp.isEmpty else { return nil }
+        let bucket: AppBucket? = lock.withLock { bucketsByApp[canonicalApp] }
+        guard let bucket else { return nil }
+
+        let cleanObs = SyncLogicalKey.cleanMatchTitle(obsTitle)
+        guard !cleanObs.isEmpty else { return nil }
+
+        if !bucket.exactByKey.isEmpty {
+            let exactKey = SyncLogicalKey.canonicalTitle(cleanObs).lowercased()
+            if let candidates = bucket.exactByKey[exactKey] {
+                var winnerID: String?
+                var winnerPerson: String?
+                for rule in candidates where observationID > rule.afterObservationID {
+                    if let existingPerson = winnerPerson {
+                        if existingPerson != rule.personID {
+                            return nil
+                        }
+                    } else {
+                        winnerPerson = rule.personID
+                        winnerID = rule.id
+                    }
+                }
+                if let winnerID {
+                    return winnerID
+                }
+            }
+        }
+
+        guard !bucket.substringRules.isEmpty else { return nil }
+        let obsLower = cleanObs.lowercased()
+        var winnerID: String?
+        var winnerPerson: String?
+        for rule in bucket.substringRules where observationID > rule.afterObservationID {
+            let matched: Bool
+            switch rule.matchMode {
+            case .exact:
+                matched = false
+            case .startsWith:
+                matched = obsLower.hasPrefix(rule.cleanTitleLower)
+            case .endsWith:
+                matched = obsLower.hasSuffix(rule.cleanTitleLower)
+            case .contains:
+                matched = obsLower.contains(rule.cleanTitleLower)
+            }
+            guard matched else { continue }
+            if let existingPerson = winnerPerson {
+                if existingPerson != rule.personID {
+                    return nil
+                }
+            } else {
+                winnerPerson = rule.personID
+                winnerID = rule.id
+            }
+        }
+        return winnerID
+    }
+}
+
+private func sqliteResolvePersonRule(
+    _ context: OpaquePointer?,
+    _ argc: Int32,
+    _ argv: UnsafeMutablePointer<OpaquePointer?>?
+) {
+    guard let context, argc == 3, let argv,
+          let userData = sqlite3_user_data(context) else {
+        if let context { sqlite3_result_null(context) }
+        return
+    }
+    let cache = Unmanaged<PersonMatchRuleCache>.fromOpaque(userData).takeUnretainedValue()
+    let obsID = argv[0].map { sqlite3_value_int64($0) } ?? 0
+    let obsApp = argv[1].flatMap { sqlite3_value_text($0) }.map { String(cString: $0) } ?? ""
+    let obsTitle = argv[2].flatMap { sqlite3_value_text($0) }.map { String(cString: $0) } ?? ""
+    if let ruleID = cache.resolveRuleID(observationID: obsID, obsApp: obsApp, obsTitle: obsTitle) {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_result_text(context, ruleID, -1, transient)
+    } else {
+        sqlite3_result_null(context)
+    }
+}
+
+private func sqlitePersonMatchRuleCacheDestroy(_ userData: UnsafeMutableRawPointer?) {
+    guard let userData else { return }
+    Unmanaged<PersonMatchRuleCache>.fromOpaque(userData).release()
 }

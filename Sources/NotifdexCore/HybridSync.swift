@@ -267,6 +267,9 @@ public enum SyncLogicalKey {
         return set
     }()
 
+    private static let trimAndInvisibleScalars: CharacterSet =
+        CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
+
     /// Prefix length for canonical notification bodies. iOS APNs truncates long
     /// notification bodies around ~250–256 characters (with or without `...`) while
     /// native macOS desktop apps send 500–700+ characters. Using 160 normalized
@@ -361,8 +364,7 @@ public enum SyncLogicalKey {
     /// `(555) 555-0192`, and Unicode bidi/NBSP-wrapped variants) while leaving
     /// non-phone display names and short codes unchanged.
     public static func canonicalTitle(_ rawTitle: String) -> String {
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
-        let trimmed = rawTitle.trimmingCharacters(in: trimSet)
+        let trimmed = rawTitle.trimmingCharacters(in: trimAndInvisibleScalars)
         guard !trimmed.isEmpty else { return "" }
 
         let strippedScalars = trimmed.unicodeScalars.filter { !invisibleFormatScalars.contains($0) }
@@ -406,8 +408,7 @@ public enum SyncLogicalKey {
     }
 
     public static func make(appLabel: String, title: String, subtitle: String, body: String) -> String {
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
-        let rawApp = appLabel.trimmingCharacters(in: trimSet).lowercased()
+        let rawApp = appLabel.trimmingCharacters(in: trimAndInvisibleScalars).lowercased()
         let app = rawApp == "twitter" ? "x" : rawApp
 
         let resolvedTitle = app == "discord"
@@ -432,13 +433,17 @@ public enum SyncLogicalKey {
     }
 
     public static func canonicalAppName(_ appLabel: String) -> String {
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
-        let stripped = strippingInvisibleFormatScalars(appLabel).trimmingCharacters(in: trimSet)
+        let stripped = strippingInvisibleFormatScalars(appLabel).trimmingCharacters(in: trimAndInvisibleScalars)
         let lowered = stripped.lowercased()
         if lowered == "twitter" || lowered == "x" {
             return "x"
         }
         return lowered
+    }
+
+    /// Strips invisible Unicode directional/format marks and trims surrounding whitespace.
+    public static func cleanMatchTitle(_ rawTitle: String) -> String {
+        strippingInvisibleFormatScalars(rawTitle).trimmingCharacters(in: trimAndInvisibleScalars)
     }
 
     /// Evaluates whether an observation's `(app, title)` matches a `person_match_rules` entry
@@ -457,9 +462,8 @@ public enum SyncLogicalKey {
         guard !canonicalObsApp.isEmpty, !canonicalRuleApp.isEmpty, canonicalObsApp == canonicalRuleApp else {
             return false
         }
-        let trimSet = CharacterSet.whitespacesAndNewlines.union(invisibleFormatScalars)
-        let cleanObsTitle = strippingInvisibleFormatScalars(obsTitle).trimmingCharacters(in: trimSet)
-        let cleanRuleTitle = strippingInvisibleFormatScalars(ruleTitle).trimmingCharacters(in: trimSet)
+        let cleanObsTitle = cleanMatchTitle(obsTitle)
+        let cleanRuleTitle = cleanMatchTitle(ruleTitle)
         guard !cleanObsTitle.isEmpty, !cleanRuleTitle.isEmpty else {
             return false
         }

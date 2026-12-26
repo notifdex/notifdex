@@ -2,8 +2,11 @@ import NotifdexCore
 import SwiftUI
 
 struct CaptureSetupScreen: View {
+    private static let topAnchorID = "capture-setup-top-anchor"
+
     let store: SettingsSyncStore
     var embedded: Bool = false
+    var scrollToTopToken: Int = 0
     let onInstallShortcut: (Bool) -> Void
     let onWatchWalkthrough: (Bool) -> Void
     let onOpenShortcuts: () -> Void
@@ -29,16 +32,23 @@ struct CaptureSetupScreen: View {
     }
 
     private var contentList: some View {
-        List {
-            shortcutsHeaderSection
-            skippedSuggestionsSection
-            configuredAppsSection
+        ScrollViewReader { proxy in
+            List {
+                shortcutsHeaderSection
+                skippedSuggestionsSection
+                configuredAppsSection
 
-            if let error = store.errorMessage {
-                Section {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(NotifdexTheme.vermilion)
+                if let error = store.errorMessage {
+                    Section {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(NotifdexTheme.vermilion)
+                    }
+                }
+            }
+            .onChange(of: scrollToTopToken) { _, _ in
+                withAnimation(.snappy(duration: 0.24)) {
+                    proxy.scrollTo(Self.topAnchorID, anchor: .top)
                 }
             }
         }
@@ -139,7 +149,7 @@ struct CaptureSetupScreen: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This device only: restores Mail and Messages enabled, removes other apps, and clears dismissed skipped-app suggestions. No captured notifications will be deleted.")
+            Text("This device only: restores Mail, Messages, and Phone enabled, removes other apps, and clears dismissed skipped-app suggestions. No captured notifications will be deleted.")
         }
     }
 
@@ -182,6 +192,7 @@ struct CaptureSetupScreen: View {
                 .padding(.top, 4)
             }
             .padding(.vertical, 6)
+            .id(Self.topAnchorID)
         }
     }
 

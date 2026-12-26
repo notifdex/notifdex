@@ -187,7 +187,7 @@ struct ShortcutsGuideSheet: View {
                     DisclosureGroup("Manual Setup (Fallback)", isExpanded: $showManualSetup) {
                         stepRow(1, "Open Apple Shortcuts and tap the Automation tab.")
                         stepRow(2, "Tap + → choose Notification.")
-                        stepRow(3, "Select all apps you want to track (e.g. Mail, Messages, Gmail, Slack, X), leave text filters empty, and choose Run Immediately.")
+                        stepRow(3, "Select all apps you want to track (e.g. Mail, Messages, Phone, Gmail, Slack, X), leave text filters empty, and choose Run Immediately.")
                         stepRow(4, "Tap Next → New Blank Automation → search for Notifdex → Capture Notification.")
                         stepRow(5, "Map the Notification variable into the 4 fields on that single action: App → App, Title → Title, Subtitle → Subtitle, Body → Body.")
                         stepRow(6, "Tap Done. Send a test alert — the app row in Notifdex will switch to Active via Shortcuts.")

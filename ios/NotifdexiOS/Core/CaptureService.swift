@@ -1027,7 +1027,7 @@ public final class CaptureService: @unchecked Sendable {
         }
     }
 
-    /// Restores the Capture app list to fresh-install defaults (Mail & Messages enabled,
+    /// Restores the Capture app list to fresh-install defaults (Mail, Messages, and Phone enabled,
     /// other apps removed, dismissed skipped-app suggestions cleared)
     /// without deleting any captured notifications.
     @discardableResult

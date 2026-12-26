@@ -45,6 +45,8 @@ enum NotifdexTheme {
             return Color(red: 0.12, green: 0.68, blue: 0.32)
         case "messages":
             return Color.green
+        case "phone":
+            return Color.green
         case "whatsapp":
             return celadon
         case "slack":
@@ -72,6 +74,8 @@ enum NotifdexTheme {
             return "message.fill"
         case "messages":
             return "bubble.left.fill"
+        case "phone":
+            return "phone.fill"
         case "whatsapp":
             return "phone.bubble.fill"
         case "slack":

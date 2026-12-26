@@ -278,7 +278,8 @@ public struct CaptureSettingsState: Codable, Equatable, Sendable {
 
     public static let defaultApps: [CaptureAppConfig] = [
         CaptureAppConfig(id: "mail", name: "Mail", labels: ["Mail"], enabled: true, isBuiltIn: true),
-        CaptureAppConfig(id: "messages", name: "Messages", labels: ["Messages"], enabled: true, isBuiltIn: true)
+        CaptureAppConfig(id: "messages", name: "Messages", labels: ["Messages"], enabled: true, isBuiltIn: true),
+        CaptureAppConfig(id: "phone", name: "Phone", labels: ["Phone"], enabled: true, isBuiltIn: true)
     ]
 
     public func appConfig(for appLabel: String) -> CaptureAppConfig? {

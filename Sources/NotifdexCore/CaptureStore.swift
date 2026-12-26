@@ -40,6 +40,25 @@ public struct StoreError: Error, LocalizedError, CustomStringConvertible, Equata
         return "\(description) [\(context.joined(separator: ", "))]"
     }
 
+    /// Returns `true` when this error represents transient SQLite lock contention
+    /// (`SQLITE_BUSY` / `SQLITE_LOCKED`, including extended busy/locked codes).
+    public var isBusy: Bool {
+        if let code = sqliteCode, code == SQLITE_BUSY || code == SQLITE_LOCKED {
+            return true
+        }
+        if let extended = sqliteExtendedCode {
+            let primary = extended & 0xFF
+            if primary == SQLITE_BUSY || primary == SQLITE_LOCKED {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func isBusyError(_ error: Error) -> Bool {
+        (error as? StoreError)?.isBusy ?? false
+    }
+
     public func withOperation(_ parent: String) -> StoreError {
         guard !parent.isEmpty else { return self }
         let combined: String
@@ -77,11 +96,69 @@ public struct AppCaptureSummary {
     public let lastCapturedAt: Double
 }
 
+/// Bounded retry policy for transient `SQLITE_BUSY` / `SQLITE_LOCKED` contention
+/// on top-level write transaction acquisition (`BEGIN IMMEDIATE`).
+public struct BusyRetryPolicy: Equatable, Sendable {
+    public let maxAttempts: Int
+    public let baseDelayMs: Int
+    public let maxDelayMs: Int
+    public let maxElapsedMs: Int
+    public let jitterFraction: Double
+
+    public static let `default` = BusyRetryPolicy(
+        maxAttempts: 4,
+        baseDelayMs: 50,
+        maxDelayMs: 400,
+        maxElapsedMs: 8000,
+        jitterFraction: 0.25
+    )
+
+    public static let none = BusyRetryPolicy(
+        maxAttempts: 1,
+        baseDelayMs: 0,
+        maxDelayMs: 0,
+        maxElapsedMs: 0,
+        jitterFraction: 0
+    )
+
+    public init(
+        maxAttempts: Int = 4,
+        baseDelayMs: Int = 50,
+        maxDelayMs: Int = 400,
+        maxElapsedMs: Int = 8000,
+        jitterFraction: Double = 0.25
+    ) {
+        self.maxAttempts = max(1, maxAttempts)
+        self.baseDelayMs = max(0, baseDelayMs)
+        self.maxDelayMs = max(self.baseDelayMs, maxDelayMs)
+        self.maxElapsedMs = max(0, maxElapsedMs)
+        self.jitterFraction = min(max(0, jitterFraction), 1.0)
+    }
+
+    internal func retryDelaySeconds(attempt: Int) -> TimeInterval {
+        guard baseDelayMs > 0, attempt > 0 else { return 0 }
+        let shift = min(attempt - 1, 10)
+        let exponentialMs = Double(min(baseDelayMs * (1 << shift), maxDelayMs))
+        let jitteredMs: Double
+        if jitterFraction > 0 {
+            let low = 1.0 - jitterFraction
+            let high = 1.0 + jitterFraction
+            jitteredMs = exponentialMs * Double.random(in: low...high)
+        } else {
+            jitteredMs = exponentialMs
+        }
+        return max(0, jitteredMs / 1000.0)
+    }
+}
+
 /// Use one collector owner per database. SQLite transactions protect all durable writes.
 public final class CaptureStore {
+    public static let defaultBusyTimeoutMs: Int32 = 5000
+
     internal var database: OpaquePointer?
     private let connectionLock = NSRecursiveLock()
     private var transactionDepth: Int = 0
+    private let busyRetryPolicy: BusyRetryPolicy
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     public let isReadOnly: Bool
     internal var hasMatchModeColumn: Bool = false
@@ -96,8 +173,9 @@ public final class CaptureStore {
 
     /// Opens an existing Notifdex database strictly read-only for external headless readers
     /// (e.g., CLI or MCP servers). Never creates files, modifies journal mode, or runs migrations.
-    public init(readOnlyPath path: String, busyTimeoutMs: Int32 = 5000) throws {
+    public init(readOnlyPath path: String, busyTimeoutMs: Int32 = CaptureStore.defaultBusyTimeoutMs) throws {
         self.isReadOnly = true
+        self.busyRetryPolicy = .none
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
         let openStatus = sqlite3_open_v2(path, &database, flags, nil)
         guard openStatus == SQLITE_OK else {
@@ -139,8 +217,13 @@ public final class CaptureStore {
         }
     }
 
-    public init(path: String) throws {
+    public init(
+        path: String,
+        busyTimeoutMs: Int32 = CaptureStore.defaultBusyTimeoutMs,
+        busyRetryPolicy: BusyRetryPolicy = .default
+    ) throws {
         self.isReadOnly = false
+        self.busyRetryPolicy = busyRetryPolicy
         #if os(iOS) || os(watchOS)
         Self.applyBackgroundFriendlyProtection(toDatabaseAtPath: path)
         #endif
@@ -165,7 +248,7 @@ public final class CaptureStore {
             #elseif os(macOS)
             Self.hardenDatabasePermissions(atPath: path)
             #endif
-            sqlite3_busy_timeout(database, 3000)
+            sqlite3_busy_timeout(database, max(0, busyTimeoutMs))
             try execute("PRAGMA foreign_keys = ON")
             try execute("PRAGMA journal_mode = WAL")
             #if os(iOS) || os(watchOS)
@@ -636,6 +719,32 @@ public final class CaptureStore {
         close()
     }
 
+    /// Non-blocking passive WAL checkpoint (`SQLITE_CHECKPOINT_PASSIVE`) safe to invoke
+    /// before iOS/watchOS background suspension so uncommitted WAL frames are flushed
+    /// without blocking active readers or closing the connection.
+    /// Returns `nil` when the store is read-only or already closed.
+    @discardableResult
+    public func checkpointWALPassive() -> WALCheckpointStatus? {
+        withConnectionLock {
+            guard !isReadOnly, let db = database else { return nil }
+            var logFrames: Int32 = 0
+            var checkpointedFrames: Int32 = 0
+            let status = sqlite3_wal_checkpoint_v2(
+                db,
+                nil,
+                SQLITE_CHECKPOINT_PASSIVE,
+                &logFrames,
+                &checkpointedFrames
+            )
+            guard status == SQLITE_OK || status == SQLITE_BUSY else { return nil }
+            return WALCheckpointStatus(
+                busy: status == SQLITE_BUSY,
+                logFrames: Int(logFrames),
+                checkpointedFrames: Int(checkpointedFrames)
+            )
+        }
+    }
+
     /// Passively checkpoints WAL and closes the SQLite connection so no file locks remain
     /// held across background suspension (prevents `RUNNINGBOARD 0xdead10cc` on watchOS/iOS).
     public func close() {
@@ -860,7 +969,13 @@ public final class CaptureStore {
     #endif
 
     internal func transaction<T>(operation: String? = nil, _ body: () throws -> T) throws -> T {
-        try withConnectionLock {
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        let maxAttempts = max(1, busyRetryPolicy.maxAttempts)
+        var attempt = 0
+
+        while true {
+            attempt += 1
+            connectionLock.lock()
             let isNested = transactionDepth > 0
             let savepointName = "notifdex_sp_\(transactionDepth)"
             do {
@@ -870,8 +985,22 @@ public final class CaptureStore {
                     try execute("BEGIN IMMEDIATE")
                 }
             } catch let error as StoreError {
+                connectionLock.unlock()
+                let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
+                if !isNested && error.isBusy && attempt < maxAttempts && elapsedMs < busyRetryPolicy.maxElapsedMs {
+                    let delaySeconds = busyRetryPolicy.retryDelaySeconds(attempt: attempt)
+                    if delaySeconds > 0 {
+                        Thread.sleep(forTimeInterval: delaySeconds)
+                    }
+                    continue
+                }
                 throw error.withOperation(operation.map { "\($0):begin_transaction" } ?? "begin_transaction")
+            } catch {
+                connectionLock.unlock()
+                throw error
             }
+
+            defer { connectionLock.unlock() }
             transactionDepth += 1
             defer { transactionDepth -= 1 }
             do {
@@ -893,6 +1022,39 @@ public final class CaptureStore {
                 } else {
                     try? execute("ROLLBACK")
                 }
+                if let storeError = error as? StoreError, let operation {
+                    throw storeError.withOperation(operation)
+                }
+                throw error
+            }
+        }
+    }
+
+    /// Executes a consistent point-in-time read snapshot (`BEGIN DEFERRED`) without acquiring
+    /// a SQLite write lock, allowing concurrent writers (e.g. iOS Shortcuts capture) to commit
+    /// in WAL mode without `SQLITE_BUSY` contention.
+    internal func readTransaction<T>(operation: String? = nil, _ body: () throws -> T) throws -> T {
+        try withConnectionLock {
+            if transactionDepth > 0 {
+                return try body()
+            }
+            do {
+                try execute("BEGIN DEFERRED")
+            } catch let error as StoreError {
+                throw error.withOperation(operation.map { "\($0):begin_read_transaction" } ?? "begin_read_transaction")
+            }
+            transactionDepth += 1
+            defer { transactionDepth -= 1 }
+            do {
+                let result = try body()
+                do {
+                    try execute("COMMIT")
+                } catch let error as StoreError {
+                    throw error.withOperation(operation.map { "\($0):commit_read_transaction" } ?? "commit_read_transaction")
+                }
+                return result
+            } catch {
+                try? execute("ROLLBACK")
                 if let storeError = error as? StoreError, let operation {
                     throw storeError.withOperation(operation)
                 }

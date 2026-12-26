@@ -1362,6 +1362,9 @@ public extension CaptureStore {
     func checkpointWAL(mode: String = "TRUNCATE") -> WALCheckpointStatus? {
         let allowedModes: Set<String> = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"]
         let safeMode = allowedModes.contains(mode.uppercased()) ? mode.uppercased() : "TRUNCATE"
+        if safeMode == "PASSIVE" {
+            return checkpointWALPassive()
+        }
         return (try? readRows("PRAGMA wal_checkpoint(\(safeMode))") { row in
             WALCheckpointStatus(
                 busy: sqlite3_column_int(row, 0) != 0,

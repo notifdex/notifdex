@@ -34,13 +34,14 @@ class IOSCaptureContractTests(unittest.TestCase):
         ev_empty = "evEmpty"
 
         # State tuple:
-        # (selected, configured, verified, paused, in_flight, stored, acknowledged, last_result, last_threw_error)
+        # (selected, configured, verified, paused, in_flight, stored, spooled, acknowledged, last_result, last_threw_error)
         init = (
             frozenset(("x",)),
             frozenset(),
             frozenset(),
             False,
             no_event,
+            frozenset(),
             frozenset(),
             frozenset(),
             "none",
@@ -52,40 +53,40 @@ class IOSCaptureContractTests(unittest.TestCase):
         transitions_checked = 0
 
         def next_states(state):
-            selected, configured, verified, paused, in_flight, stored, ack, last_result, last_threw = state
+            selected, configured, verified, paused, in_flight, stored, spooled, ack, last_result, last_threw = state
             out = []
 
             # ToggleSelectedApp(a)
             for a in apps:
                 new_sel = selected - {a} if a in selected else selected | {a}
-                out.append((new_sel, configured, verified, paused, in_flight, stored, ack, last_result, last_threw))
+                out.append((new_sel, configured, verified, paused, in_flight, stored, spooled, ack, last_result, last_threw))
 
             # SetPaused(b)
-            out.append((selected, configured, verified, not paused, in_flight, stored, ack, last_result, last_threw))
+            out.append((selected, configured, verified, not paused, in_flight, stored, spooled, ack, last_result, last_threw))
 
             # ConfigureAutomation(a)
             for a in apps:
                 if a not in configured:
-                    out.append((selected, configured | {a}, verified, paused, in_flight, stored, ack, last_result, last_threw))
+                    out.append((selected, configured | {a}, verified, paused, in_flight, stored, spooled, ack, last_result, last_threw))
 
             # DisableAutomation(a)
             for a in apps:
                 if a in configured:
-                    out.append((selected, configured - {a}, verified, paused, in_flight, stored, ack, last_result, last_threw))
+                    out.append((selected, configured - {a}, verified, paused, in_flight, stored, spooled, ack, last_result, last_threw))
 
             # ShortcutInvoke(e)
             if in_flight is no_event:
                 for e in events:
                     if app_of[e] in configured:
                         out.append((
-                            selected, configured, verified | {app_of[e]}, paused, e, stored, ack, last_result, last_threw
+                            selected, configured, verified | {app_of[e]}, paused, e, stored, spooled, ack, last_result, last_threw
                         ))
                 # ShortcutInvokeEmpty
-                out.append((selected, configured, verified, paused, ev_empty, stored, ack, last_result, last_threw))
+                out.append((selected, configured, verified, paused, ev_empty, stored, spooled, ack, last_result, last_threw))
 
             # IntentSkip
             if in_flight is not no_event and (in_flight == ev_empty or paused or app_of[in_flight] not in selected):
-                out.append((selected, configured, verified, paused, no_event, stored, ack, "skipped", False))
+                out.append((selected, configured, verified, paused, no_event, stored, spooled, ack, "skipped", False))
 
             # IntentCommitNew
             if (
@@ -97,7 +98,7 @@ class IOSCaptureContractTests(unittest.TestCase):
             ):
                 out.append((
                     selected, configured, verified, paused, no_event,
-                    stored | {in_flight}, ack | {in_flight}, "captured", False
+                    stored | {in_flight}, spooled - {in_flight}, ack | {in_flight}, "captured", False
                 ))
 
             # IntentCommitDuplicate
@@ -110,7 +111,27 @@ class IOSCaptureContractTests(unittest.TestCase):
             ):
                 out.append((
                     selected, configured, verified, paused, no_event,
-                    stored, ack | {in_flight}, "duplicate", False
+                    stored, spooled, ack | {in_flight}, "duplicate", False
+                ))
+
+            # IntentSpoolOnBusy
+            if (
+                in_flight is not no_event
+                and in_flight != ev_empty
+                and not paused
+                and app_of[in_flight] in selected
+                and in_flight not in stored
+            ):
+                out.append((
+                    selected, configured, verified, paused, no_event,
+                    stored, spooled | {in_flight}, ack | {in_flight}, "spooled", False
+                ))
+
+            # DrainSpool(e)
+            for e in spooled:
+                out.append((
+                    selected, configured, verified, paused, in_flight,
+                    stored | {e}, spooled - {e}, ack, last_result, last_threw
                 ))
 
             # IntentCommitFail
@@ -121,18 +142,19 @@ class IOSCaptureContractTests(unittest.TestCase):
                 and app_of[in_flight] in selected
                 and in_flight not in stored
             ):
-                out.append((selected, configured, verified, paused, no_event, stored, ack, "failed", True))
+                out.append((selected, configured, verified, paused, no_event, stored, spooled, ack, "failed", True))
 
             return out
 
         while queue:
             s = queue.popleft()
-            selected, configured, verified, paused, in_flight, stored, ack, last_result, last_threw = s
+            selected, configured, verified, paused, in_flight, stored, spooled, ack, last_result, last_threw = s
+            durable = stored | spooled
 
             # Invariant: AcknowledgedIsDurable
-            self.assertTrue(ack.issubset(stored), f"AcknowledgedIsDurable violated: {s}")
+            self.assertTrue(ack.issubset(durable), f"AcknowledgedIsDurable violated: {s}")
             # Invariant: StoredImpliesVerifiedApp
-            for e in stored:
+            for e in durable:
                 self.assertNotEqual(e, ev_empty, f"StoredImpliesVerifiedApp violated (empty): {s}")
                 self.assertIn(app_of[e], verified, f"StoredImpliesVerifiedApp violated: {s}")
             # Invariant: OnlyStorageFailureThrows
@@ -140,19 +162,22 @@ class IOSCaptureContractTests(unittest.TestCase):
 
             for ns in next_states(s):
                 transitions_checked += 1
-                n_sel, _, n_ver, _, n_inf, n_sto, n_ack, n_res, n_threw = ns
+                n_sel, _, n_ver, _, n_inf, n_sto, n_spo, n_ack, n_res, n_threw = ns
 
                 # Action property: DurableNeverDisappears
-                self.assertTrue(stored.issubset(n_sto), f"DurableNeverDisappears violated: {s} -> {ns}")
+                self.assertTrue(durable.issubset(n_sto | n_spo), f"DurableNeverDisappears violated: {s} -> {ns}")
+                self.assertTrue(stored.issubset(n_sto), f"DurableNeverDisappears (stored) violated: {s} -> {ns}")
 
                 # Action property: SkipAndFailNeverWrite
                 if in_flight is not no_event and n_inf is no_event and n_res in ("skipped", "failed"):
                     self.assertEqual(n_sto, stored)
+                    self.assertEqual(n_spo, spooled)
                     self.assertEqual(n_ack, ack)
                 if in_flight is not no_event and n_inf is no_event and (
                     in_flight == ev_empty or paused or app_of[in_flight] not in selected
                 ):
                     self.assertEqual(n_sto, stored)
+                    self.assertEqual(n_spo, spooled)
                     self.assertEqual(n_res, "skipped")
                     self.assertFalse(n_threw)
 
@@ -160,6 +185,7 @@ class IOSCaptureContractTests(unittest.TestCase):
                 if n_sel != selected:
                     self.assertEqual(n_ver, verified)
                     self.assertEqual(n_sto, stored)
+                    self.assertEqual(n_spo, spooled)
 
                 if ns not in visited:
                     visited.add(ns)

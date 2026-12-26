@@ -1224,15 +1224,14 @@ public struct HybridSyncCoordinator {
         // Phase 2 (Network): pull remote batches without holding the DB writer queue.
         let pullResult = try await transport.pull(since: token)
 
-        struct ApplyAndExportResult: Sendable {
-            let applied: SyncApplySummary
+        struct ExportSnapshotResult: Sendable {
             let outgoing: SyncBatch
-            let digest: String
-            let shouldPush: Bool
+            let previousDigest: String?
         }
 
-        // Phase 3 (DB): apply pulled batches, enforce auto-cleanup, and export outgoing snapshot.
-        let phase3: ApplyAndExportResult = try await storeExecutor.performStoreWork { store in
+        // Phase 3a (DB): apply pulled batches, persist change token, and enforce auto-cleanup
+        // in bounded write transactions so the DB writer queue yields before snapshot export.
+        let applied: SyncApplySummary = try await storeExecutor.performStoreWork { store in
             var totalInserted = 0
             var totalWorkflows = 0
             var totalPeople = 0
@@ -1267,49 +1266,50 @@ public struct HybridSyncCoordinator {
             // without expired unprotected alerts.
             _ = try store.pruneExpiredObservationsForAutoCleanup(now: time)
 
-            let outgoing = try store.exportSyncBatch(deviceID: localDeviceID, at: time)
-            let digest = outgoing.contentDigest()
-            let previousDigest = try store.lastPushedDigest()
-            let shouldPush = digest != previousDigest
-            if !shouldPush {
-                try store.markDeviceSynced(localDeviceID, at: time)
-            }
-            return ApplyAndExportResult(
-                applied: SyncApplySummary(
-                    insertedObservations: totalInserted,
-                    appliedWorkflows: totalWorkflows,
-                    appliedPeople: totalPeople,
-                    appliedNotes: totalNotes,
-                    appliedTombstones: totalTombstones,
-                    appliedHideRules: totalHideRules,
-                    appliedHiddenAlerts: totalHiddenAlerts,
-                    appliedWorkspaces: totalWorkspaces,
-                    appliedPreferences: anyPreferences,
-                    appliedAutoCleanupPolicy: anyAutoCleanupPolicy
-                ),
-                outgoing: outgoing,
-                digest: digest,
-                shouldPush: shouldPush
+            return SyncApplySummary(
+                insertedObservations: totalInserted,
+                appliedWorkflows: totalWorkflows,
+                appliedPeople: totalPeople,
+                appliedNotes: totalNotes,
+                appliedTombstones: totalTombstones,
+                appliedHideRules: totalHideRules,
+                appliedHiddenAlerts: totalHiddenAlerts,
+                appliedWorkspaces: totalWorkspaces,
+                appliedPreferences: anyPreferences,
+                appliedAutoCleanupPolicy: anyAutoCleanupPolicy
             )
         }
+
+        // Phase 3b (DB read snapshot): export outgoing snapshot without holding a SQLite write lock
+        // on the normal path, then compute the SHA-256 content digest off the DB writer queue.
+        let snapshot: ExportSnapshotResult = try await storeExecutor.performStoreWork { store in
+            let outgoing = try store.exportSyncBatch(deviceID: localDeviceID, at: time)
+            let previousDigest = try store.lastPushedDigest()
+            return ExportSnapshotResult(outgoing: outgoing, previousDigest: previousDigest)
+        }
+
+        let digest = snapshot.outgoing.contentDigest()
+        let shouldPush = digest != snapshot.previousDigest
 
         let pushedObs: Int
         let pushedWF: Int
         let pushedRules: Int
 
-        if phase3.shouldPush {
+        if shouldPush {
             // Phase 4 (Network): push outgoing batch without holding the DB writer queue.
-            try await transport.push(phase3.outgoing)
+            try await transport.push(snapshot.outgoing)
             // Phase 5 (DB): record pushed digest and sync timestamp.
-            let digestToSave = phase3.digest
             try await storeExecutor.performStoreWork { store in
-                try store.saveLastPushedDigest(digestToSave)
+                try store.saveLastPushedDigest(digest)
                 try store.markDeviceSynced(localDeviceID, at: time)
             }
-            pushedObs = phase3.outgoing.observations.count
-            pushedWF = phase3.outgoing.workflows.count
-            pushedRules = phase3.outgoing.hideRules.count + phase3.outgoing.customHideRules.count
+            pushedObs = snapshot.outgoing.observations.count
+            pushedWF = snapshot.outgoing.workflows.count
+            pushedRules = snapshot.outgoing.hideRules.count + snapshot.outgoing.customHideRules.count
         } else {
+            try await storeExecutor.performStoreWork { store in
+                try store.markDeviceSynced(localDeviceID, at: time)
+            }
             pushedObs = 0
             pushedWF = 0
             pushedRules = 0
@@ -1319,7 +1319,7 @@ public struct HybridSyncCoordinator {
             pushedObservations: pushedObs,
             pushedWorkflows: pushedWF,
             pushedHideRules: pushedRules,
-            applied: phase3.applied,
+            applied: applied,
             syncedAt: time
         )
     }

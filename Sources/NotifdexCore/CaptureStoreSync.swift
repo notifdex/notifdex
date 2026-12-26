@@ -616,7 +616,13 @@ public extension CaptureStore {
             throw StoreError(description: "Device \(deviceID) is not paired for sync.")
         }
 
-        return try transaction(operation: "sync_push_batch") {
+        // Only acquire a short write transaction if legacy rows actually require sync-link backfill.
+        // Normal exports (where all observations already have sync_observation_links and no pre-v13
+        // hidden rows remain unversioned) run purely inside a read-only deferred snapshot so
+        // concurrent writers (e.g. iOS Shortcuts capture) never hit SQLITE_BUSY.
+        try backfillMissingSyncLinksIfNeeded(deviceID: deviceID, at: time)
+
+        return try readTransaction(operation: "sync_push_batch") {
             refreshCustomHideRulesCacheIfNeeded()
             let app = Self.appCategory
             let hiddenClause = """
@@ -702,13 +708,8 @@ public extension CaptureStore {
                 let logicalKey = row.logicalKey.isEmpty ? SyncLogicalKey.make(
                     appLabel: row.appLabel, title: row.title, subtitle: row.subtitle, body: row.body
                 ) : row.logicalKey
-                let syncUUID = row.syncUUID.isEmpty ? try ensureSyncLinkInTransaction(
-                    observationID: row.id,
-                    channel: row.channel,
-                    originDeviceID: row.originDeviceID,
-                    logicalKey: logicalKey,
-                    at: row.capturedAt
-                ) : row.syncUUID
+                guard !row.syncUUID.isEmpty else { continue }
+                let syncUUID = row.syncUUID
 
                 if tombstonedObs.contains(syncUUID) { continue }
 
@@ -743,31 +744,6 @@ public extension CaptureStore {
                         updatedAt: row.updatedAt
                     ))
                 }
-            }
-
-            // Export opaque individual hide/restore state markers (zero notification content).
-            // Includes both post-v13 versioned hide/restore transitions AND pre-v13 hidden_observations
-            // rows so dual-captured alerts hidden before v13 still propagate without leaking alert text.
-            let preV13HiddenIDs = try readRows("""
-                SELECT h.observation_id
-                FROM hidden_observations h
-                LEFT JOIN sync_observation_links l ON l.observation_id = h.observation_id
-                WHERE l.observation_id IS NULL OR l.hidden_version = 0
-                """) { sqlite3_column_int64($0, 0) }
-            for obsID in preV13HiddenIDs {
-                _ = try ensureSyncLinkInTransaction(
-                    observationID: obsID,
-                    channel: .macosAX,
-                    originDeviceID: deviceID,
-                    logicalKey: nil,
-                    at: time
-                )
-                try execute("""
-                    UPDATE sync_observation_links
-                    SET hidden_version = max(hidden_version, 1),
-                        hidden_updated_at = CASE WHEN hidden_updated_at > 0 THEN hidden_updated_at ELSE updated_at END
-                    WHERE observation_id = ?
-                    """, strings: [String(obsID)])
             }
 
             let hiddenAlerts = try readRows("""
@@ -975,6 +951,65 @@ public extension CaptureStore {
                 preferences: preferences,
                 autoCleanupPolicy: exportedAutoPolicy
             )
+        }
+    }
+
+    private func backfillMissingSyncLinksIfNeeded(deviceID: String, at time: Double) throws {
+        let missingLinks = try readRows("""
+            SELECT o.id, coalesce(o.app_label, ''), o.title, o.subtitle, o.body, o.captured_at
+            FROM observations o
+            LEFT JOIN sync_observation_links l ON l.observation_id = o.id
+            WHERE l.observation_id IS NULL
+            """) { row in
+            (
+                id: sqlite3_column_int64(row, 0),
+                appLabel: columnString(row, 1),
+                title: columnString(row, 2),
+                subtitle: columnString(row, 3),
+                body: columnString(row, 4),
+                capturedAt: sqlite3_column_double(row, 5)
+            )
+        }
+        let preV13HiddenIDs = try readRows("""
+            SELECT h.observation_id
+            FROM hidden_observations h
+            LEFT JOIN sync_observation_links l ON l.observation_id = h.observation_id
+            WHERE l.observation_id IS NULL OR l.hidden_version = 0
+            """) { sqlite3_column_int64($0, 0) }
+
+        guard !missingLinks.isEmpty || !preV13HiddenIDs.isEmpty else { return }
+
+        try transaction(operation: "sync_push_backfill") {
+            for row in missingLinks {
+                let logicalKey = SyncLogicalKey.make(
+                    appLabel: row.appLabel,
+                    title: row.title,
+                    subtitle: row.subtitle,
+                    body: row.body
+                )
+                _ = try ensureSyncLinkInTransaction(
+                    observationID: row.id,
+                    channel: .macosAX,
+                    originDeviceID: deviceID,
+                    logicalKey: logicalKey,
+                    at: row.capturedAt
+                )
+            }
+            for obsID in preV13HiddenIDs {
+                _ = try ensureSyncLinkInTransaction(
+                    observationID: obsID,
+                    channel: .macosAX,
+                    originDeviceID: deviceID,
+                    logicalKey: nil,
+                    at: time
+                )
+                try execute("""
+                    UPDATE sync_observation_links
+                    SET hidden_version = max(hidden_version, 1),
+                        hidden_updated_at = CASE WHEN hidden_updated_at > 0 THEN hidden_updated_at ELSE updated_at END
+                    WHERE observation_id = ?
+                    """, strings: [String(obsID)])
+            }
         }
     }
 

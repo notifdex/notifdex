@@ -127,7 +127,7 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
         changeBus: StoreChangeBus,
         nativeProviders: [String: any NativeReplyConnector] = [:],
         handoffProviders: [String: any HandoffReplyProvider] = [:],
-        draftEngine: ReplyDraftEngine = ReplyDraftEngine()
+        draftEngine: ReplyDraftEngine = ReplyDraftEngine.makeOnDeviceGroundedEngine()
     ) {
         self.storeFactory = {
             let parent = databaseURL.deletingLastPathComponent()
@@ -145,7 +145,7 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
         changeBus: StoreChangeBus,
         nativeProviders: [String: any NativeReplyConnector] = [:],
         handoffProviders: [String: any HandoffReplyProvider] = [:],
-        draftEngine: ReplyDraftEngine = ReplyDraftEngine()
+        draftEngine: ReplyDraftEngine = ReplyDraftEngine.makeOnDeviceGroundedEngine()
     ) {
         self.storeFactory = storeFactory
         self.changeBus = changeBus
@@ -381,42 +381,88 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
         }.value
     }
 
-    /// Loads saved global and optional person writing-style overrides and runs on-device draft synthesis.
+    /// Assembles bounded archive thread history, saved writing-style profiles, and
+    /// `<<<UNTRUSTED_ARCHIVE_CONTENT>>>`-isolated prompt framing via `DraftContextAssembler`,
+    /// then runs on-device draft synthesis off-main-actor with zero cloud egress.
+    public func generateGroundedReplyDrafts(
+        request: DraftAssemblyRequest,
+        engine: ReplyDraftEngine? = nil
+    ) async throws -> ReplyDraftResult {
+        let assembled = try await performStoreRead { store in
+            try DraftContextAssembler(store: store).assemble(request: request)
+        }
+        return try await generateReplyDrafts(context: assembled, engine: engine)
+    }
+
+    /// Loads saved global and optional person writing-style overrides, grounds in bounded archive
+    /// history with `<<<UNTRUSTED_ARCHIVE_CONTENT>>>` framing via `DraftContextAssembler`, and runs
+    /// on-device draft synthesis.
     public func generateStyledReplyDrafts(
         baseContext: ReplyDraftContext,
+        conversationID: String? = nil,
+        observationID: Int64? = nil,
         personID: String? = nil,
         engine: ReplyDraftEngine? = nil
     ) async throws -> ReplyDraftResult {
-        let globalNotes: String?
-        if let existing = baseContext.globalStyleNotes, !existing.isEmpty {
-            globalNotes = existing
-        } else {
-            globalNotes = (try? await writingStyleProfile(scopeKey: WritingStyleProfile.globalScopeKey))?.styleNotes
-        }
-        let personNotes: String?
-        if let existing = baseContext.personStyleNotes, !existing.isEmpty {
-            personNotes = existing
-        } else if let personID, !personID.isEmpty {
-            personNotes = (try? await writingStyleProfile(
-                scopeKey: WritingStyleProfile.personScopeKey(personID: personID)
-            ))?.styleNotes
-        } else {
-            personNotes = nil
-        }
-        let enriched = ReplyDraftContext(
+        let request = DraftAssemblyRequest(
             appID: baseContext.appID,
+            conversationID: conversationID,
+            observationID: observationID,
+            personID: personID,
             conversationSubject: baseContext.conversationSubject,
-            recentMessages: baseContext.recentMessages,
             notificationTitle: baseContext.notificationTitle,
             notificationBody: baseContext.notificationBody,
             senderDisplayName: baseContext.senderDisplayName,
             senderHandle: baseContext.senderHandle,
-            personNotes: baseContext.personNotes,
-            globalStyleNotes: globalNotes,
-            personStyleNotes: personNotes,
-            promptEnvelope: baseContext.promptEnvelope
+            personNotes: baseContext.personNotes
         )
-        return try await generateReplyDrafts(context: enriched, engine: engine)
+
+        let assembled: ReplyDraftContext = try await performStoreRead { store in
+            let storedGlobal = try store.writingStyleProfile(scopeKey: WritingStyleProfile.globalScopeKey)?.styleNotes
+            let storedPerson: String?
+            if let personID, !personID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                storedPerson = try store.writingStyleProfile(
+                    scopeKey: WritingStyleProfile.personScopeKey(personID: personID)
+                )?.styleNotes
+            } else {
+                storedPerson = nil
+            }
+
+            let resolvedGlobal = (baseContext.globalStyleNotes?.isEmpty == false)
+                ? baseContext.globalStyleNotes
+                : storedGlobal
+            let resolvedPerson = (baseContext.personStyleNotes?.isEmpty == false)
+                ? baseContext.personStyleNotes
+                : storedPerson
+
+            if conversationID != nil || observationID != nil {
+                let grounded = try DraftContextAssembler(store: store).assemble(request: request)
+                let mergedMessages = grounded.recentMessages.isEmpty
+                    ? baseContext.recentMessages
+                    : grounded.recentMessages
+                if grounded.globalStyleNotes == resolvedGlobal
+                    && grounded.personStyleNotes == resolvedPerson
+                    && grounded.recentMessages == mergedMessages {
+                    return grounded
+                }
+                return DraftContextAssembler.assemble(
+                    request: request,
+                    conversationSubject: grounded.conversationSubject ?? baseContext.conversationSubject,
+                    recentMessages: mergedMessages,
+                    globalStyleNotes: resolvedGlobal,
+                    personStyleNotes: resolvedPerson
+                )
+            }
+
+            return DraftContextAssembler.assemble(
+                request: request,
+                conversationSubject: baseContext.conversationSubject,
+                recentMessages: baseContext.recentMessages,
+                globalStyleNotes: resolvedGlobal,
+                personStyleNotes: resolvedPerson
+            )
+        }
+        return try await generateReplyDrafts(context: assembled, engine: engine)
     }
 
     // MARK: - Writing Style Profiles & Outbox Queries

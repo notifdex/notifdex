@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import NotifdexArchive
+import NotifdexConnectors
 import SwiftUI
 import NotifdexCore
 import NotifdexMac
@@ -305,6 +306,14 @@ extension WorkflowView {
                     guard let appModel else { return nil }
                     return try await appModel.loadArchiveThread(forObservationID: observationID)
                 }
+            )
+            MacAlertReplySection(
+                alert: alert,
+                personHandles: alert.personID.map { personID in
+                    let ids = model.cardID == personID ? model.identities : (model.allIdentities[personID] ?? [])
+                    return ids.map { ContactChannelHandle(platform: $0.platform, identifier: $0.identifier) }
+                } ?? [],
+                appModel: appModel
             )
             if model.mode == .hidden {
                 Divider()

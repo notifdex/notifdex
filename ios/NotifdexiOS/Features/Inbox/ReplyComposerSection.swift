@@ -11,6 +11,7 @@ import UIKit
 /// plus 1-tap on-device "Draft Reply" chips and optional quick-call buttons.
 struct ReplyComposerSection: View {
     private let taskKey: String
+    private let observationID: Int64?
     private let appID: String
     private let conversation: ArchiveConversation?
     private let personID: String?
@@ -52,6 +53,7 @@ struct ReplyComposerSection: View {
         onToast: ((String) -> Void)? = nil
     ) {
         self.taskKey = "\(observationID)::\(conversation?.conversationID ?? appID)"
+        self.observationID = observationID
         self.appID = appID; self.conversation = conversation; self.personID = personID
         self.personHandles = personHandles; self.threadWebURL = threadWebURL
         self.senderHandle = senderHandle; self.draftContext = draftContext
@@ -76,6 +78,7 @@ struct ReplyComposerSection: View {
         onToast: ((String) -> Void)? = nil
     ) {
         self.taskKey = conversation?.conversationID ?? appID
+        self.observationID = nil
         self.appID = appID; self.conversation = conversation; self.personID = nil
         self.personHandles = []; self.threadWebURL = nil; self.senderHandle = "self"
         self.draftContext = draftContext; self.replyCoordinator = nil
@@ -329,9 +332,14 @@ struct ReplyComposerSection: View {
             if let onGenerateDrafts {
                 result = try await onGenerateDrafts(draftContext)
             } else if let replyCoordinator {
-                result = try await replyCoordinator.generateStyledReplyDrafts(baseContext: draftContext, personID: personID)
+                result = try await replyCoordinator.generateStyledReplyDrafts(
+                    baseContext: draftContext,
+                    conversationID: conversation?.conversationID,
+                    observationID: observationID,
+                    personID: personID
+                )
             } else {
-                let engine = ReplyDraftEngine(); let ctx = draftContext
+                let engine = ReplyDraftEngine.makeOnDeviceGroundedEngine(); let ctx = draftContext
                 result = try await Task.detached(priority: .userInitiated) { try await engine.generateDrafts(context: ctx) }.value
             }
             if !Task.isCancelled {

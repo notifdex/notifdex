@@ -1,3 +1,4 @@
+import NotifdexArchive
 import NotifdexCore
 import SwiftUI
 import UIKit
@@ -34,6 +35,8 @@ struct PersonProfileView: View {
     let store: PeopleStore
     let alertActions: PersonProfileAlertActions
     let archiveRepository: ArchiveRepository?
+    let replyCoordinator: ArchiveReplyCoordinator?
+    let onToast: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     @State private var showingAddNote = false
@@ -62,12 +65,16 @@ struct PersonProfileView: View {
         person: PersonRecord,
         store: PeopleStore,
         alertActions: PersonProfileAlertActions,
-        archiveRepository: ArchiveRepository? = nil
+        archiveRepository: ArchiveRepository? = nil,
+        replyCoordinator: ArchiveReplyCoordinator? = nil,
+        onToast: ((String) -> Void)? = nil
     ) {
         self.person = person
         self.store = store
         self.alertActions = alertActions
         self.archiveRepository = archiveRepository
+        self.replyCoordinator = replyCoordinator
+        self.onToast = onToast
         let memberIDs = store.workspaceIDsByPerson[person.id] ?? []
         _workspaces = State(initialValue: store.workspaces.filter { memberIDs.contains($0.id) })
         _identities = State(initialValue: store.identitiesByPerson[person.id] ?? [])
@@ -99,6 +106,10 @@ struct PersonProfileView: View {
     var body: some View {
         List {
             profileHeroSection
+            PersonQuickActionsBar(
+                channelGroups: channelGroups,
+                onToast: onToast
+            )
             if let loadErrorMessage {
                 Section {
                     HStack(spacing: 10) {
@@ -143,6 +154,14 @@ struct PersonProfileView: View {
                     Task { await store.deletePersonNote(noteID, personID: livePerson.id) }
                 }
             )
+            if let replyCoordinator {
+                WritingStyleSection(
+                    scopeKey: WritingStyleProfile.personScopeKey(personID: livePerson.id),
+                    personDisplayName: livePerson.name,
+                    replyCoordinator: replyCoordinator,
+                    onToast: onToast
+                )
+            }
             workspacesSection
             PersonProfileRelationshipSection(
                 profile: relationshipProfile ?? RelationshipProfile(personID: livePerson.id),

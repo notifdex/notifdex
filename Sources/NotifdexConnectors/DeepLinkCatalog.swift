@@ -256,7 +256,7 @@ public enum DeepLinkCatalog {
     ) -> (primary: URL, fallback: URL?) {
         let messagingURL = URL(string: "https://www.linkedin.com/messaging/")!
         if let safeWeb = sanitizeWebURL(threadWebURL),
-           safeWeb.host?.lowercased().contains("linkedin.com") == true {
+           hostMatchesDomain(safeWeb.host, domain: "linkedin.com") {
             return (safeWeb, messagingURL)
         }
         if let handle, let sanitized = sanitizeHandle(handle, providerPrefix: "linkedin"),
@@ -277,7 +277,7 @@ public enum DeepLinkCatalog {
             return (appURL, webURL)
         }
         if let safeWeb = sanitizeWebURL(threadWebURL),
-           safeWeb.host?.lowercased().contains("instagram.com") == true {
+           hostMatchesDomain(safeWeb.host, domain: "instagram.com") {
             return (safeWeb, inboxWeb)
         }
         return (URL(string: "instagram://direct-inbox")!, inboxWeb)
@@ -295,8 +295,7 @@ public enum DeepLinkCatalog {
             return (appURL, webURL)
         }
         if let safeWeb = sanitizeWebURL(threadWebURL),
-           let host = safeWeb.host?.lowercased(),
-           (host == "x.com" || host.hasSuffix(".x.com") || host == "twitter.com" || host.hasSuffix(".twitter.com")) {
+           hostMatchesDomain(safeWeb.host, domain: "x.com") || hostMatchesDomain(safeWeb.host, domain: "twitter.com") {
             return (safeWeb, notificationsWeb)
         }
         return (notificationsWeb, nil)
@@ -317,7 +316,7 @@ public enum DeepLinkCatalog {
     ) -> (primary: URL, fallback: URL?) {
         let notificationsWeb = URL(string: "https://github.com/notifications")!
         if let safeWeb = sanitizeWebURL(threadWebURL),
-           safeWeb.host?.lowercased().contains("github.com") == true {
+           hostMatchesDomain(safeWeb.host, domain: "github.com") {
             return (safeWeb, notificationsWeb)
         }
         if let providerThreadID,
@@ -675,6 +674,14 @@ public enum DeepLinkCatalog {
         case .openThread:
             return 30
         }
+    }
+
+    private static func hostMatchesDomain(_ host: String?, domain: String) -> Bool {
+        guard let normalized = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return false
+        }
+        return normalized == domain || normalized.hasSuffix(".\(domain)")
     }
 
     private static func normalizeToken(_ value: String) -> String {

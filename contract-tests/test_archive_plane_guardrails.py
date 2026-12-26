@@ -17,7 +17,7 @@ def strip_line_comments(text: str) -> list[tuple[int, str]]:
 
 
 class ArchivePlaneGuardrailsContractTests(unittest.TestCase):
-    """Structural security & isolation guardrails for Epic #432 (Zero-Ban Archive Plane)."""
+    """Structural security & isolation guardrails for Epic #432 (Archive Plane + Phase 2 Unified Reply Plane)."""
 
     def test_cloudkit_and_capture_sync_never_reference_archive_plane(self):
         protected_files = [
@@ -95,6 +95,7 @@ class ArchivePlaneGuardrailsContractTests(unittest.TestCase):
     def test_mcp_protocol_and_server_expose_zero_archive_write_or_mutation_tools(self):
         mcp_proto = (ROOT / "Sources" / "NotifdexCore" / "AgentMCPProtocol.swift").read_text(encoding="utf-8")
         mcp_main = (ROOT / "Sources" / "NotifdexMCP" / "main.swift").read_text(encoding="utf-8")
+        package_swift = (ROOT / "Package.swift").read_text(encoding="utf-8")
 
         # Verify expected read-only archive tools are present.
         self.assertIn('"list_conversations"', mcp_proto)
@@ -109,6 +110,7 @@ class ArchivePlaneGuardrailsContractTests(unittest.TestCase):
         forbidden_verbs = (
             "send",
             "reply",
+            "draft",
             "write",
             "post",
             "delete",
@@ -127,13 +129,41 @@ class ArchivePlaneGuardrailsContractTests(unittest.TestCase):
                 violations.append(f"Forbidden write/mutation MCP tool declared: '{tool}'")
         self.assertEqual(violations, [], "\n".join(violations))
 
-        # Ensure notifdex-mcp never opens a writable ArchiveStore.
-        self.assertNotIn("readOnly: false", mcp_main)
-        self.assertNotIn("upsertAccount", mcp_main)
-        self.assertNotIn("upsertMessages", mcp_main)
-        self.assertNotIn("deleteAccount", mcp_main)
+        # Ensure Package.swift's NotifdexMCP target NEVER depends on NotifdexConnectors.
+        mcp_target_match = re.search(
+            r'\.executableTarget\s*\(\s*name:\s*"NotifdexMCP"\s*,\s*dependencies:\s*\[([^\]]*)\]',
+            package_swift,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(mcp_target_match, "Expected NotifdexMCP executableTarget in Package.swift")
+        self.assertNotIn("NotifdexConnectors", mcp_target_match.group(1))
 
-    def test_connectors_keychain_only_and_github_provider_strictly_get_only(self):
+        # Ensure Sources/NotifdexMCP/ and AgentMCPProtocol.swift NEVER reference connectors or write paths.
+        mcp_forbidden_refs = (
+            "NotifdexConnectors",
+            "GitHubReplyConnector",
+            "NativeReplyConnector",
+            "ReplyRouter",
+            "readOnly: false",
+            "upsertAccount",
+            "upsertMessages",
+            "deleteAccount",
+            "insertOptimisticReply",
+            "recordHandoffReply",
+        )
+        mcp_ref_violations: list[str] = []
+        mcp_files = sorted((ROOT / "Sources" / "NotifdexMCP").rglob("*.swift")) + [
+            ROOT / "Sources" / "NotifdexCore" / "AgentMCPProtocol.swift"
+        ]
+        for swift_file in mcp_files:
+            rel = swift_file.relative_to(ROOT)
+            for lineno, line in strip_line_comments(swift_file.read_text(encoding="utf-8")):
+                for token in mcp_forbidden_refs:
+                    if token in line:
+                        mcp_ref_violations.append(f"{rel}:{lineno}: forbidden MCP reference '{token}' -> {line.strip()}")
+        self.assertEqual(mcp_ref_violations, [], "\n".join(mcp_ref_violations))
+
+    def test_connectors_keychain_only_and_github_write_boundary(self):
         connectors_dir = ROOT / "Sources" / "NotifdexConnectors"
         self.assertTrue(connectors_dir.is_dir(), "Missing Sources/NotifdexConnectors")
 
@@ -157,20 +187,61 @@ class ArchivePlaneGuardrailsContractTests(unittest.TestCase):
                     connector_violations.append(f"{rel}:{lineno}: direct SQLite access is forbidden in connectors -> {line.strip()}")
         self.assertEqual(connector_violations, [], "\n".join(connector_violations))
 
-        # GitHub read-only provider MUST issue zero POST/PATCH/PUT/DELETE HTTP calls.
+        # GitHub read-only files (all files EXCEPT GitHubReplyConnector.swift) MUST remain strictly GET-only.
         github_dir = connectors_dir / "Providers" / "GitHub"
         self.assertTrue(github_dir.is_dir(), "Missing Sources/NotifdexConnectors/Providers/GitHub")
         github_files = sorted(github_dir.rglob("*.swift"))
         self.assertTrue(github_files, "Expected Swift files in Providers/GitHub")
 
-        forbidden_method_re = re.compile(r'"\s*(POST|PATCH|PUT|DELETE)\s*"')
+        forbidden_any_write_re = re.compile(r'"\s*(POST|PATCH|PUT|DELETE)\s*"')
+        forbidden_reply_write_re = re.compile(r'"\s*(PATCH|PUT|DELETE)\s*"')
         http_violations: list[str] = []
+        saw_reply_connector = False
         for swift_file in github_files:
             rel = swift_file.relative_to(ROOT)
-            for lineno, line in strip_line_comments(swift_file.read_text(encoding="utf-8")):
-                if forbidden_method_re.search(line):
-                    http_violations.append(f"{rel}:{lineno}: non-GET HTTP method forbidden in GitHub provider -> {line.strip()}")
+            src = swift_file.read_text(encoding="utf-8")
+            if swift_file.name == "GitHubReplyConnector.swift":
+                saw_reply_connector = True
+                # GitHubReplyConnector allows ONLY POST for /issues/ comments; zero PATCH/PUT/DELETE.
+                self.assertIn("/issues/", src, "GitHubReplyConnector must target /issues/ comment creation")
+                self.assertIn("/comments", src, "GitHubReplyConnector must target /comments endpoint")
+                for lineno, line in strip_line_comments(src):
+                    if forbidden_reply_write_re.search(line):
+                        http_violations.append(
+                            f"{rel}:{lineno}: PATCH/PUT/DELETE forbidden in GitHubReplyConnector -> {line.strip()}"
+                        )
+            else:
+                for lineno, line in strip_line_comments(src):
+                    if forbidden_any_write_re.search(line):
+                        http_violations.append(
+                            f"{rel}:{lineno}: non-GET HTTP method forbidden in read-only GitHub file -> {line.strip()}"
+                        )
+        self.assertTrue(saw_reply_connector, "Expected GitHubReplyConnector.swift in Providers/GitHub")
         self.assertEqual(http_violations, [], "\n".join(http_violations))
+
+    def test_reply_drafting_is_strictly_on_device_with_zero_network_calls(self):
+        drafting_targets = [
+            ROOT / "Sources" / "NotifdexConnectors" / "ReplyDraftEngine.swift",
+            *sorted((ROOT / "Sources" / "NotifdexConnectors" / "Drafting").rglob("*.swift")),
+        ]
+        self.assertGreaterEqual(len(drafting_targets), 2, "Expected ReplyDraftEngine.swift and Drafting/*.swift")
+
+        forbidden_network_patterns = [
+            (re.compile(r"\bURLSession\b"), "URLSession is forbidden in on-device drafting"),
+            (re.compile(r"\bURLRequest\b"), "URLRequest is forbidden in on-device drafting"),
+            (re.compile(r"\bNSURLConnection\b"), "NSURLConnection is forbidden in on-device drafting"),
+            (re.compile(r"\bNWConnection\b"), "NWConnection is forbidden in on-device drafting"),
+            (re.compile(r"\bCFHTTPMessage\b"), "CFHTTPMessage is forbidden in on-device drafting"),
+        ]
+        violations: list[str] = []
+        for swift_file in drafting_targets:
+            self.assertTrue(swift_file.is_file(), f"Missing drafting source: {swift_file}")
+            rel = swift_file.relative_to(ROOT)
+            for lineno, line in strip_line_comments(swift_file.read_text(encoding="utf-8")):
+                for regex, reason in forbidden_network_patterns:
+                    if regex.search(line):
+                        violations.append(f"{rel}:{lineno}: {reason} -> {line.strip()}")
+        self.assertEqual(violations, [], "\n".join(violations))
 
     def test_archive_and_connectors_follow_zero_pii_logging_guardrails(self):
         banned_patterns = [

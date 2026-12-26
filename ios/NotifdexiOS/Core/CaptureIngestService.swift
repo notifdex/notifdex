@@ -53,23 +53,36 @@ public final class CaptureIngestService: @unchecked Sendable {
     public let store: NotificationStore
     public let coreStore: CaptureStore
     public let coreDatabaseURL: URL
+    public let spool: PendingCaptureSpool
 
     /// Dedicated high-priority serial queue for Shortcuts notification ingestion so live captures
     /// never wait behind heavy UI snapshot queries or database maintenance.
     private let captureQueue = DispatchQueue(label: "com.notifdex.ios.capture", qos: .userInitiated)
     private let onIngestChange: @Sendable (StoreChangeDomain) -> Void
+    private var busyErrorInjector: (@Sendable () -> Error?)?
 
     public init(
         store: NotificationStore,
         coreStore: CaptureStore,
         coreDatabaseURL: URL,
+        spool: PendingCaptureSpool? = nil,
         onIngestChange: (@Sendable (StoreChangeDomain) -> Void)? = nil
     ) {
         self.store = store
         self.coreStore = coreStore
         self.coreDatabaseURL = coreDatabaseURL
+        self.spool = spool ?? PendingCaptureSpool(
+            fileURL: PendingCaptureSpool.defaultSpoolURL(alongside: coreDatabaseURL)
+        )
         self.onIngestChange = onIngestChange ?? { _ in
             CaptureIngestService.postSystemChangeNotifications()
+        }
+    }
+
+    /// Test hook to deterministically inject transient `SQLITE_BUSY` errors during ingest.
+    internal func setBusyErrorInjectorForTesting(_ injector: (@Sendable () -> Error?)?) {
+        captureQueue.sync {
+            busyErrorInjector = injector
         }
     }
 
@@ -102,8 +115,64 @@ public final class CaptureIngestService: @unchecked Sendable {
         }
     }
 
+    /// Drains any payloads previously queued in `PendingCaptureSpool` when SQLite was busy.
+    /// Strictly a zero-SQLite no-op when no spool file exists or the file is empty.
+    @discardableResult
+    public func drainSpoolIfNeeded() -> PendingCaptureSpool.DrainSummary {
+        guard spool.hasPendingItems() else { return .empty }
+        return captureQueue.sync {
+            drainSpoolLocked()
+        }
+    }
+
+    /// Async off-main-thread variant of `drainSpoolIfNeeded()`.
+    /// Strictly a zero-SQLite no-op when no spool file exists or the file is empty.
+    @discardableResult
+    public func drainSpoolIfNeededAsync() async -> PendingCaptureSpool.DrainSummary {
+        guard spool.hasPendingItems() else { return .empty }
+        return await withCheckedContinuation { continuation in
+            captureQueue.async { [self] in
+                continuation.resume(returning: self.drainSpoolLocked())
+            }
+        }
+    }
+
+    /// Must be called on `captureQueue`.
+    private func drainSpoolLocked() -> PendingCaptureSpool.DrainSummary {
+        guard spool.hasPendingItems() else { return .empty }
+        let summary = spool.drain { queuedPayload in
+            try self.ingestDirectLocked(queuedPayload)
+        }
+        return summary
+    }
+
     /// Must be called on `captureQueue`.
     private func ingestLocked(_ payload: IncomingNotificationPayload) throws -> CaptureOutcome {
+        do {
+            let outcome = try ingestDirectLocked(payload)
+            if spool.hasPendingItems() {
+                _ = drainSpoolLocked()
+            }
+            return outcome
+        } catch {
+            if SQLiteBusyClassifier.isBusy(error),
+               let normalized = CaptureNormalizer.normalize(payload) {
+                do {
+                    try spool.append(payload)
+                    return .queued(appLabel: normalized.appLabel)
+                } catch {
+                    // Fall through and surface the original SQLite busy error if spooling also fails.
+                }
+            }
+            throw error
+        }
+    }
+
+    /// Performs a direct SQLite ingest without spool fallback. Must be called on `captureQueue`.
+    private func ingestDirectLocked(_ payload: IncomingNotificationPayload) throws -> CaptureOutcome {
+        if let injected = busyErrorInjector?() {
+            throw injected
+        }
         let now = payload.receivedAt.timeIntervalSince1970
         guard let normalized = CaptureNormalizer.normalize(payload) else {
             let cleanedApp = CaptureNormalizer.normalizeAppLabel(payload.app)
@@ -198,19 +267,21 @@ public final class CaptureIngestService: @unchecked Sendable {
             onIngestChange(inserted ? [.inbox, .people, .settings] : [.settings])
             return outcome
         } catch {
-            let detail: String
-            if let captureError = error as? CaptureStoreError {
-                detail = captureError.description
-            } else {
-                detail = SafeErrorFormatter.format(error)
+            if !SQLiteBusyClassifier.isBusy(error) {
+                let detail: String
+                if let captureError = error as? CaptureStoreError {
+                    detail = captureError.description
+                } else {
+                    detail = SafeErrorFormatter.format(error)
+                }
+                try? store.recordExecutionLog(
+                    appLabel: normalized.appLabel,
+                    outcome: "failed",
+                    detail: detail,
+                    at: normalized.capturedAt
+                )
+                onIngestChange([.settings])
             }
-            try? store.recordExecutionLog(
-                appLabel: normalized.appLabel,
-                outcome: "failed",
-                detail: detail,
-                at: normalized.capturedAt
-            )
-            onIngestChange([.settings])
             throw error
         }
     }

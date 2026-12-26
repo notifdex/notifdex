@@ -27,15 +27,25 @@ final class NotifdexiOSAppDelegate: NSObject, UIApplicationDelegate {
         }
         Task.detached(priority: .utility) {
             do {
-                let service = try CaptureService.resolveShared()
-                let paired = try service.isSyncPaired()
-                let autoEnabled = try service.isAutoSyncEnabled()
-                guard paired && autoEnabled else {
-                    await MainActor.run { completionHandler(.noData) }
-                    return
+                let outcome: UIBackgroundFetchResult = try await UIApplicationBackgroundTaskRunner.shared.withBackgroundTask(
+                    name: "com.notifdex.ios.remote-sync"
+                ) {
+                    let service = try CaptureService.resolveShared()
+                    do {
+                        let paired = try service.isSyncPaired()
+                        let autoEnabled = try service.isAutoSyncEnabled()
+                        guard paired && autoEnabled else {
+                            await service.coordinator.prepareForBackgroundSuspension()
+                            return .noData
+                        }
+                        let result = try await service.runSync(using: CloudKitSyncTransport())
+                        await service.coordinator.prepareForBackgroundSuspension()
+                        return result.applied.hasChanges ? .newData : .noData
+                    } catch {
+                        await service.coordinator.prepareForBackgroundSuspension()
+                        throw error
+                    }
                 }
-                let result = try await service.runSync(using: CloudKitSyncTransport())
-                let outcome: UIBackgroundFetchResult = result.applied.hasChanges ? .newData : .noData
                 await MainActor.run { completionHandler(outcome) }
             } catch {
                 await MainActor.run { completionHandler(.failed) }

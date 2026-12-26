@@ -174,6 +174,7 @@ public enum CaptureOutcome: Equatable, Sendable {
     case captured(CapturedNotification)
     case duplicate(CapturedNotification)
     case skipped(CaptureSkipReason)
+    case queued(appLabel: String)
 
     public var summaryMessage: String {
         switch self {
@@ -183,6 +184,10 @@ public enum CaptureOutcome: Equatable, Sendable {
             "Already captured this \(item.appLabel) notification."
         case .skipped(let reason):
             reason.message
+        case .queued(let appLabel):
+            appLabel.isEmpty
+                ? "Queued notification for delivery."
+                : "Queued \(appLabel) notification for delivery."
         }
     }
 }
@@ -449,6 +454,8 @@ extension CaptureOutcome: CustomStringConvertible, CustomDebugStringConvertible 
             return "CaptureOutcome.duplicate(id: \(record.id))"
         case .skipped:
             return "CaptureOutcome.skipped(reason: <redacted>)"
+        case .queued:
+            return "CaptureOutcome.queued(app: <redacted>)"
         }
     }
     public var debugDescription: String { description }

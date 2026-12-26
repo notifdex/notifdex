@@ -13,6 +13,8 @@
 		A10000040000000000000001 /* CaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* CaptureService.swift */; };
 		A10000940000000000000001 /* StoreChangeDomain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000940000000000000001 /* StoreChangeDomain.swift */; };
 		A10000950000000000000001 /* CaptureIngestService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000950000000000000001 /* CaptureIngestService.swift */; };
+		A10000990000000000000001 /* PendingCaptureSpool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000990000000000000001 /* PendingCaptureSpool.swift */; };
+		A100009A0000000000000001 /* BackgroundTaskRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200009A0000000000000001 /* BackgroundTaskRunner.swift */; };
 		A10000960000000000000001 /* DatabaseCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000960000000000000001 /* DatabaseCoordinator.swift */; };
 		A10000970000000000000001 /* AppUIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000970000000000000001 /* AppUIModels.swift */; };
 		A10000980000000000000001 /* AppDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000980000000000000001 /* AppDependencies.swift */; };
@@ -97,6 +99,8 @@
 		A20000040000000000000001 /* CaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureService.swift; sourceTree = "<group>"; };
 		A20000940000000000000001 /* StoreChangeDomain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreChangeDomain.swift; sourceTree = "<group>"; };
 		A20000950000000000000001 /* CaptureIngestService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureIngestService.swift; sourceTree = "<group>"; };
+		A20000990000000000000001 /* PendingCaptureSpool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingCaptureSpool.swift; sourceTree = "<group>"; };
+		A200009A0000000000000001 /* BackgroundTaskRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundTaskRunner.swift; sourceTree = "<group>"; };
 		A20000960000000000000001 /* DatabaseCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseCoordinator.swift; sourceTree = "<group>"; };
 		A20000970000000000000001 /* AppUIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUIModels.swift; sourceTree = "<group>"; };
 		A20000980000000000000001 /* AppDependencies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDependencies.swift; sourceTree = "<group>"; };
@@ -215,6 +219,8 @@
 				A20000040000000000000001 /* CaptureService.swift */,
 				A20000940000000000000001 /* StoreChangeDomain.swift */,
 				A20000950000000000000001 /* CaptureIngestService.swift */,
+				A20000990000000000000001 /* PendingCaptureSpool.swift */,
+				A200009A0000000000000001 /* BackgroundTaskRunner.swift */,
 				A20000960000000000000001 /* DatabaseCoordinator.swift */,
 				A20000970000000000000001 /* AppUIModels.swift */,
 				A20000980000000000000001 /* AppDependencies.swift */,
@@ -459,6 +465,8 @@
 				A10000040000000000000001 /* CaptureService.swift in Sources */,
 				A10000940000000000000001 /* StoreChangeDomain.swift in Sources */,
 				A10000950000000000000001 /* CaptureIngestService.swift in Sources */,
+				A10000990000000000000001 /* PendingCaptureSpool.swift in Sources */,
+				A100009A0000000000000001 /* BackgroundTaskRunner.swift in Sources */,
 				A10000960000000000000001 /* DatabaseCoordinator.swift in Sources */,
 				A10000970000000000000001 /* AppUIModels.swift in Sources */,
 				A10000980000000000000001 /* AppDependencies.swift in Sources */,

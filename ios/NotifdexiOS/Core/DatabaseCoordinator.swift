@@ -167,6 +167,28 @@ public final class DatabaseCoordinator: @unchecked Sendable {
         }
     }
 
+    /// Releases idle pooled read-only WAL connections and passively checkpoints both
+    /// `CaptureStore` and `NotificationStore` before iOS suspends the app.
+    public func prepareForBackgroundSuspension() async {
+        invalidateReaders()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            writeQueue.async { [self] in
+                _ = self.coreStore.checkpointWAL(mode: "PASSIVE")
+                self.legacyStore.checkpointWALPassive()
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Synchronous variant of `prepareForBackgroundSuspension()` for deterministic tests.
+    public func prepareForBackgroundSuspensionSync() {
+        invalidateReaders()
+        writeQueue.sync {
+            _ = coreStore.checkpointWAL(mode: "PASSIVE")
+            legacyStore.checkpointWALPassive()
+        }
+    }
+
     /// Test helper: blocks the writer/maintenance queue to prove `CaptureIngestService` never waits on it.
     public func withBlockedWriteQueueForTesting(_ work: () -> Void) {
         writeQueue.sync(execute: work)
@@ -216,7 +238,7 @@ public final class DatabaseCoordinator: @unchecked Sendable {
         if let cached {
             return (cached, generation)
         }
-        if let opened = try? CaptureStore(readOnlyPath: coreDatabaseURL.path, busyTimeoutMs: 3000) {
+        if let opened = try? CaptureStore(readOnlyPath: coreDatabaseURL.path, busyTimeoutMs: 5000) {
             return (opened, generation)
         }
         return (nil, generation)

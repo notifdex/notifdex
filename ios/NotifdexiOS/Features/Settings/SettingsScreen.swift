@@ -3,8 +3,11 @@ import NotifdexCore
 import SwiftUI
 
 struct SettingsScreen<CommunitySection: View>: View {
+    private static var topAnchorID: String { "settings-sync-top-anchor" }
+
     let store: SettingsSyncStore
     var embedded: Bool = false
+    var scrollToTopToken: Int = 0
     var archiveRepository: ArchiveRepository? = nil
     var replyCoordinator: ArchiveReplyCoordinator? = nil
     var onToast: ((String) -> Void)? = nil
@@ -39,57 +42,66 @@ struct SettingsScreen<CommunitySection: View>: View {
     }
 
     private var contentList: some View {
-        List {
-            Section("Privacy") {
-                if let onOpenPrivacy {
-                    Button(action: onOpenPrivacy) {
-                        SettingsPrivacyEntryRow(
-                            drift: store.privacyDriftReport,
-                            isSyncPaired: store.isSyncPaired,
-                            showChevron: true
-                        )
+        ScrollViewReader { proxy in
+            List {
+                Section("Privacy") {
+                    if let onOpenPrivacy {
+                        Button(action: onOpenPrivacy) {
+                            SettingsPrivacyEntryRow(
+                                drift: store.privacyDriftReport,
+                                isSyncPaired: store.isSyncPaired,
+                                showChevron: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .id(Self.topAnchorID)
+                    } else {
+                        NavigationLink {
+                            PrivacyControlScreen(store: store, onSyncNow: onSyncNow)
+                        } label: {
+                            SettingsPrivacyEntryRow(
+                                drift: store.privacyDriftReport,
+                                isSyncPaired: store.isSyncPaired,
+                                showChevron: false
+                            )
+                        }
+                        .id(Self.topAnchorID)
                     }
-                    .buttonStyle(.plain)
-                } else {
+                }
+
+                Section("Storage & Data Management") {
                     NavigationLink {
-                        PrivacyControlScreen(store: store, onSyncNow: onSyncNow)
+                        StorageManagementScreen(store: store)
                     } label: {
-                        SettingsPrivacyEntryRow(
-                            drift: store.privacyDriftReport,
-                            isSyncPaired: store.isSyncPaired,
-                            showChevron: false
-                        )
+                        SettingsStorageEntryRow(sizeDescription: store.databaseFileSizeDescription)
                     }
                 }
-            }
 
-            Section("Storage & Data Management") {
-                NavigationLink {
-                    StorageManagementScreen(store: store)
-                } label: {
-                    SettingsStorageEntryRow(sizeDescription: store.databaseFileSizeDescription)
+                syncSection
+                if let archiveRepository {
+                    ConnectedAccountsSection(
+                        archiveRepository: archiveRepository,
+                        onToast: onToast
+                    )
+                }
+                if let replyCoordinator {
+                    WritingStyleSection(
+                        scopeKey: WritingStyleProfile.globalScopeKey,
+                        replyCoordinator: replyCoordinator,
+                        onToast: onToast
+                    )
+                }
+                captureStatusSection
+                deviceInfoSection
+                communitySection()
+                diagnosticsSection
+                recentExecutionsSection
+            }
+            .onChange(of: scrollToTopToken) { _, _ in
+                withAnimation(.snappy(duration: 0.24)) {
+                    proxy.scrollTo(Self.topAnchorID, anchor: .top)
                 }
             }
-
-            syncSection
-            if let archiveRepository {
-                ConnectedAccountsSection(
-                    archiveRepository: archiveRepository,
-                    onToast: onToast
-                )
-            }
-            if let replyCoordinator {
-                WritingStyleSection(
-                    scopeKey: WritingStyleProfile.globalScopeKey,
-                    replyCoordinator: replyCoordinator,
-                    onToast: onToast
-                )
-            }
-            captureStatusSection
-            deviceInfoSection
-            communitySection()
-            diagnosticsSection
-            recentExecutionsSection
         }
         .confirmationDialog(
             "Clear Shortcuts execution log?",

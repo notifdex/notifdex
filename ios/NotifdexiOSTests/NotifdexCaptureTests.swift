@@ -800,6 +800,37 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(coordinator.todayScrollToTopToken, 2)
     }
 
+    func testTabSelectionCoordinatorTriggersSetupScrollToTopOnlyOnRetap() {
+        var coordinator = TabSelectionCoordinator()
+        XCTAssertEqual(coordinator.selectedTab, .inbox)
+        XCTAssertEqual(coordinator.setupScrollToTopToken, 0)
+
+        // Switching to Setup with a single tap preserves scroll position.
+        coordinator.select(.setup)
+        XCTAssertEqual(coordinator.selectedTab, .setup)
+        XCTAssertEqual(coordinator.setupScrollToTopToken, 0)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
+
+        // Re-tapping Setup while already on Setup requests scroll-to-top.
+        coordinator.select(.setup)
+        XCTAssertEqual(coordinator.selectedTab, .setup)
+        XCTAssertEqual(coordinator.setupScrollToTopToken, 1)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
+
+        // Switching away and re-tapping another tab does not trigger Setup scroll-to-top.
+        coordinator.select(.people)
+        coordinator.select(.people)
+        XCTAssertEqual(coordinator.setupScrollToTopToken, 1)
+
+        // Returning to Setup preserves scroll position; a second tap scrolls to top.
+        coordinator.select(.setup)
+        XCTAssertEqual(coordinator.selectedTab, .setup)
+        XCTAssertEqual(coordinator.setupScrollToTopToken, 1)
+
+        coordinator.select(.setup)
+        XCTAssertEqual(coordinator.setupScrollToTopToken, 2)
+    }
+
     func testTodayScrollToTopTargetResolutionForFollowUpsAndCalendar() {
         XCTAssertEqual(
             TodayScreen.followUpsTopScrollTarget(showsHeaderControls: true, firstItemID: nil),
@@ -1314,19 +1345,32 @@ final class NotifdexCaptureTests: XCTestCase {
 
     // MARK: - Refs #178 / #179: Fresh-Install Defaults & Skipped-App Prompt in Capture
 
-    func testFreshInstallDefaultsEnableMessagesAndMailOnly() throws {
+    func testFreshInstallDefaultsEnableMailMessagesAndPhoneOnly() throws {
         let store = try NotificationStore(databaseURL: dbURL)
         let service = CaptureService(store: store)
         let settings = try service.settings()
 
         XCTAssertEqual(
             settings.apps.map(\.id),
-            ["mail", "messages"],
-            "Fresh-install defaults should include only Mail and Messages (#188)"
+            ["mail", "messages", "phone"],
+            "Fresh-install defaults should include only Mail, Messages, and Phone (#188, #439)"
         )
         XCTAssertTrue(settings.apps.allSatisfy { $0.enabled && $0.isBuiltIn })
         XCTAssertTrue(settings.isAppEnabled("Mail"))
         XCTAssertTrue(settings.isAppEnabled("Messages"))
+        XCTAssertTrue(settings.isAppEnabled("Phone"))
+        XCTAssertEqual(NotifdexTheme.symbol(for: "Phone"), "phone.fill")
+
+        let phoneResult = try CaptureNotificationIntent.execute(
+            app: "Phone",
+            title: "Missed Call",
+            subtitle: nil,
+            body: "Missed call from Mom",
+            receivedAt: Date(timeIntervalSince1970: 1_765_500_000),
+            service: service
+        )
+        XCTAssertTrue(phoneResult.contains("Captured Phone"))
+        XCTAssertEqual(try service.coreStore.observationCount(), 1)
 
         for omittedApp in ["Discord", "Gmail", "LinkedIn", "Slack", "WhatsApp", "WeChat", "X"] {
             XCTAssertNil(settings.appConfig(for: omittedApp), "Third-party app \(omittedApp) must not be pre-populated on fresh installs (#188)")
@@ -1453,7 +1497,7 @@ final class NotifdexCaptureTests: XCTestCase {
     func testVerifiedShortcutInstallURLPointsToICloudShortcut() {
         XCTAssertEqual(
             AppDependencies.shortcutInstallURL.absoluteString,
-            "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666"
+            "https://www.icloud.com/shortcuts/d7652e3b1e164775aeb7bff32e3413de"
         )
     }
 
@@ -1517,6 +1561,7 @@ final class NotifdexCaptureTests: XCTestCase {
 
         // Built-in apps cannot be removed via removeCustomApp.
         XCTAssertThrowsError(try service.removeCustomApp(id: "mail"))
+        XCTAssertThrowsError(try service.removeCustomApp(id: "phone"))
 
         // Removing custom app removes it from settings without deleting captured alerts.
         let afterRemove = try service.removeCustomApp(id: telegram.id)
@@ -1528,8 +1573,8 @@ final class NotifdexCaptureTests: XCTestCase {
         _ = try service.addCustomApp(name: "Signal")
         _ = try service.dismissSkippedAppSuggestion(appLabel: "Slack")
         let reset = try service.resetCaptureAppsToDefaults()
-        XCTAssertEqual(reset.apps.map(\.id), ["mail", "messages"])
-        XCTAssertEqual(reset.apps.filter(\.enabled).map(\.name), ["Mail", "Messages"])
+        XCTAssertEqual(reset.apps.map(\.id), ["mail", "messages", "phone"])
+        XCTAssertEqual(reset.apps.filter(\.enabled).map(\.name), ["Mail", "Messages", "Phone"])
         XCTAssertTrue(reset.apps.allSatisfy { $0.enabled && $0.isBuiltIn })
         XCTAssertNil(reset.appConfig(for: "Gmail"))
         XCTAssertNil(reset.appConfig(for: "Signal"))

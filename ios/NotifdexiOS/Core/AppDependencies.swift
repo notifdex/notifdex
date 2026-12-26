@@ -18,7 +18,7 @@ import struct NotifdexCore.SyncRunResult
 @MainActor
 @Observable
 final class AppDependencies {
-    static let shortcutInstallURL = URL(string: "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666")!
+    static let shortcutInstallURL = URL(string: "https://www.icloud.com/shortcuts/d7652e3b1e164775aeb7bff32e3413de")!
     static let setupWalkthroughURL = URL(string: "https://notifdex.com/ios-setup")!
 
     @ObservationIgnored let service: CaptureService
@@ -32,6 +32,7 @@ final class AppDependencies {
     @ObservationIgnored let archiveRepository: ArchiveRepository
     @ObservationIgnored let replyCoordinator: ArchiveReplyCoordinator
     @ObservationIgnored let contactAvatarCache: ContactAvatarCache
+    @ObservationIgnored let backgroundTaskRunner: any BackgroundTaskRunning
     @ObservationIgnored let isScreenshotDemo: Bool
 
     let inboxStore: InboxStore
@@ -47,6 +48,8 @@ final class AppDependencies {
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var autoSyncEngine: AutoSyncEngine?
     @ObservationIgnored private var sceneActivationTask: Task<Void, Never>?
+    @ObservationIgnored private var spoolDrainTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundSuspensionTask: Task<Void, Never>?
     @ObservationIgnored private var archiveSyncTask: Task<Void, Never>?
     @ObservationIgnored private var lastArchiveSyncAttemptAt: Date?
     @ObservationIgnored private let archiveDatabaseURL: URL
@@ -58,7 +61,8 @@ final class AppDependencies {
     init(
         service: CaptureService = .shared,
         isScreenshotDemo: Bool = false,
-        defaults: UserDefaults? = nil
+        defaults: UserDefaults? = nil,
+        backgroundTaskRunner: any BackgroundTaskRunning = UIApplicationBackgroundTaskRunner.shared
     ) {
         self.service = service
         self.coordinator = service.coordinator
@@ -69,6 +73,7 @@ final class AppDependencies {
         self.notesRepository = service.notesRepository
         self.settingsSyncRepository = service.settingsSyncRepository
         self.contactAvatarCache = service.peopleRepository.avatarCache
+        self.backgroundTaskRunner = backgroundTaskRunner
         self.isScreenshotDemo = isScreenshotDemo
 
         let resolvedDefaults = defaults ?? (isScreenshotDemo ? nil : .standard)
@@ -197,6 +202,8 @@ final class AppDependencies {
     deinit {
         toastDismissTask?.cancel()
         sceneActivationTask?.cancel()
+        spoolDrainTask?.cancel()
+        backgroundSuspensionTask?.cancel()
         archiveSyncTask?.cancel()
         archiveRepository.closeStore()
         replyCoordinator.closeStore()
@@ -219,7 +226,18 @@ final class AppDependencies {
         switch phase {
         case .active:
             isSceneActive = true
+            backgroundSuspensionTask?.cancel()
+            backgroundSuspensionTask = nil
             reloadActiveStoresIfNeeded()
+            if service.pendingSpool.hasPendingItems() {
+                spoolDrainTask?.cancel()
+                let captureService = self.service
+                spoolDrainTask = Task { @MainActor [weak self] in
+                    let summary = await captureService.drainPendingSpoolIfNeeded()
+                    guard !Task.isCancelled, summary.captured > 0 else { return }
+                    self?.reloadActiveStoresIfNeeded()
+                }
+            }
             if isScreenshotDemo {
                 reconfigureAutoSync()
                 triggerAutoSync(.foreground)
@@ -229,7 +247,7 @@ final class AppDependencies {
                     await self?.hydrateSyncFlagsAndActivateAutoSync()
                 }
             }
-        case .inactive, .background:
+        case .inactive:
             isSceneActive = false
             sceneActivationTask?.cancel()
             sceneActivationTask = nil
@@ -240,9 +258,40 @@ final class AppDependencies {
                     await engine.configure(paired: settingsStore.isSyncPaired, autoEnabled: false)
                 }
             }
+        case .background:
+            isSceneActive = false
+            sceneActivationTask?.cancel()
+            sceneActivationTask = nil
+            spoolDrainTask?.cancel()
+            spoolDrainTask = nil
+            archiveSyncTask?.cancel()
+            archiveSyncTask = nil
+            let paired = settingsStore.isSyncPaired
+            let engine = autoSyncEngine
+            let coordinator = self.coordinator
+            let archiveRepo = self.archiveRepository
+            let runner = self.backgroundTaskRunner
+            backgroundSuspensionTask?.cancel()
+            backgroundSuspensionTask = Task {
+                try? await runner.withBackgroundTask(name: "com.notifdex.ios.suspend-checkpoint") {
+                    if let engine {
+                        await engine.configure(paired: paired, autoEnabled: false)
+                    }
+                    await coordinator.prepareForBackgroundSuspension()
+                    archiveRepo.closeStore()
+                }
+            }
         @unknown default:
             break
         }
+    }
+
+    func awaitBackgroundSuspension() async {
+        await backgroundSuspensionTask?.value
+    }
+
+    func awaitSpoolDrain() async {
+        await spoolDrainTask?.value
     }
 
     func reloadActiveStoresIfNeeded() {
@@ -359,8 +408,11 @@ final class AppDependencies {
                 if fullResync {
                     try await settingsSyncRepository.resetLocalSyncCursors()
                 }
-                let transport = CloudKitSyncTransport()
-                let result = try await settingsSyncRepository.runSync(using: transport)
+                let repo = settingsSyncRepository
+                let result = try await backgroundTaskRunner.withBackgroundTask(name: "com.notifdex.ios.cloudkit-sync") {
+                    let transport = CloudKitSyncTransport()
+                    return try await repo.runSync(using: transport)
+                }
                 let summary = Self.formatSyncSummary(result)
                 settingsStore.recordSyncResult(
                     syncedAt: Date(timeIntervalSince1970: result.syncedAt),
@@ -412,6 +464,7 @@ final class AppDependencies {
     private func setupAutoSyncEngine() {
         #if canImport(CloudKit)
         let repo = self.settingsSyncRepository
+        let runner = self.backgroundTaskRunner
         autoSyncEngine = AutoSyncEngine(
             debounceSeconds: 2.5,
             baseBackoffSeconds: 15.0,
@@ -419,8 +472,10 @@ final class AppDependencies {
             maxFailureStreak: 5,
             periodicIntervalSeconds: 45.0,
             syncAction: {
-                let transport = CloudKitSyncTransport()
-                return try await repo.runSync(using: transport)
+                try await runner.withBackgroundTask(name: "com.notifdex.ios.cloudkit-sync") {
+                    let transport = CloudKitSyncTransport()
+                    return try await repo.runSync(using: transport)
+                }
             },
             onSyncCompleted: { [weak self] result in
                 Task { @MainActor in

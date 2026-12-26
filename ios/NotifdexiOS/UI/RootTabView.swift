@@ -7,6 +7,7 @@ struct TabSelectionCoordinator: Equatable {
     var selectedTab: RootTabView.Tab = .inbox
     var inboxScrollToTopToken: Int = 0
     var todayScrollToTopToken: Int = 0
+    var setupScrollToTopToken: Int = 0
 
     mutating func select(_ tab: RootTabView.Tab) {
         if tab == selectedTab {
@@ -15,7 +16,9 @@ struct TabSelectionCoordinator: Equatable {
                 inboxScrollToTopToken += 1
             case .today:
                 todayScrollToTopToken += 1
-            case .people, .notes, .setup:
+            case .setup:
+                setupScrollToTopToken += 1
+            case .people, .notes:
                 break
             }
         }
@@ -123,6 +126,7 @@ struct RootTabView: View {
             SetupHubView(
                 dependencies: dependencies,
                 initialSection: initialSetupSection,
+                scrollToTopToken: tabCoordinator.setupScrollToTopToken,
                 onShowWelcome: { showingWelcome = true }
             )
             .tabItem {
@@ -254,15 +258,18 @@ struct RootTabView: View {
 
 private struct SetupHubView: View {
     let dependencies: AppDependencies
+    let scrollToTopToken: Int
     let onShowWelcome: () -> Void
     @State private var section: SetupHubSection
 
     init(
         dependencies: AppDependencies,
         initialSection: SetupHubSection = .capture,
+        scrollToTopToken: Int = 0,
         onShowWelcome: @escaping () -> Void
     ) {
         self.dependencies = dependencies
+        self.scrollToTopToken = scrollToTopToken
         self.onShowWelcome = onShowWelcome
         _section = State(initialValue: initialSection)
     }
@@ -284,6 +291,7 @@ private struct SetupHubView: View {
                     CaptureSetupScreen(
                         store: dependencies.settingsStore,
                         embedded: true,
+                        scrollToTopToken: scrollToTopToken,
                         onInstallShortcut: { dependencies.openShortcutInstallLink(afterSheetDismissal: $0) },
                         onWatchWalkthrough: { dependencies.openSetupWalkthrough(afterSheetDismissal: $0) },
                         onOpenShortcuts: { dependencies.openShortcutsAutomations() }
@@ -292,6 +300,7 @@ private struct SetupHubView: View {
                     PrivacyControlScreen(
                         store: dependencies.settingsStore,
                         embedded: true,
+                        scrollToTopToken: scrollToTopToken,
                         onOpenCapture: { section = .capture },
                         onOpenSync: { section = .sync },
                         onSyncNow: { dependencies.syncNowWithCloudKit() }
@@ -300,6 +309,7 @@ private struct SetupHubView: View {
                     SettingsScreen(
                         store: dependencies.settingsStore,
                         embedded: true,
+                        scrollToTopToken: scrollToTopToken,
                         archiveRepository: dependencies.archiveRepository,
                         replyCoordinator: dependencies.replyCoordinator,
                         onToast: { dependencies.showToast($0) },

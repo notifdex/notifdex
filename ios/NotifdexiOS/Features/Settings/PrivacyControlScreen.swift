@@ -4,8 +4,11 @@ import SwiftUI
 // MARK: - Layer 1: Calm Privacy Main View (Apple Settings InsetGrouped + Drill-Downs)
 
 struct PrivacyControlScreen: View {
+    private static let topAnchorID = "privacy-control-top-anchor"
+
     let store: SettingsSyncStore
     var embedded: Bool = false
+    var scrollToTopToken: Int = 0
     var onOpenCapture: (() -> Void)? = nil
     var onOpenSync: (() -> Void)? = nil
     var onSyncNow: () -> Void = {}
@@ -87,29 +90,31 @@ struct PrivacyControlScreen: View {
     }
 
     private var contentList: some View {
-        List {
-            // 1. Calm Header Cell
-            Section {
-                HStack(alignment: .center, spacing: 14) {
-                    Image(systemName: "lock.shield.fill")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(shieldTint)
-                        .frame(width: 36, alignment: .center)
+        ScrollViewReader { proxy in
+            List {
+                // 1. Calm Header Cell
+                Section {
+                    HStack(alignment: .center, spacing: 14) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(shieldTint)
+                            .frame(width: 36, alignment: .center)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(postureHeadline)
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(postureSubtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(postureHeadline)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(postureSubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    .padding(.vertical, 6)
+                    .accessibilityElement(children: .combine)
+                    .id(Self.topAnchorID)
                 }
-                .padding(.vertical, 6)
-                .accessibilityElement(children: .combine)
-            }
 
             // 2. Conditional Drift Section (hidden when healthy)
             if !driftReport.items.isEmpty {
@@ -260,8 +265,14 @@ struct PrivacyControlScreen: View {
             } footer: {
                 Text(IOSPrivacyCopy.nonLegalAdviceDisclaimer)
             }
+            }
+            .listStyle(.insetGrouped)
+            .onChange(of: scrollToTopToken) { _, _ in
+                withAnimation(.snappy(duration: 0.24)) {
+                    proxy.scrollTo(Self.topAnchorID, anchor: .top)
+                }
+            }
         }
-        .listStyle(.insetGrouped)
     }
 
     private func settingsDrillDownRow(

@@ -61,6 +61,8 @@ class ArchivePlaneGuardrailsContractTests(unittest.TestCase):
                 "archive_participants",
                 "connector_cursors",
                 "observation_archive_links",
+                "writing_style_profiles",
+                "reply_outbox",
             ])
             self.assertEqual(tables, expected_tables)
 

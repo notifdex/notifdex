@@ -665,6 +665,554 @@ public final class ArchiveStore: @unchecked Sendable {
         }
     }
 
+    // MARK: - Writing Style Profiles (#351)
+
+    /// Returns the persisted writing style profile for `scopeKey` (`"global"` or `"person:<id>"`), if any.
+    public func writingStyleProfile(scopeKey: String) throws -> WritingStyleProfile? {
+        let trimmed = scopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return try database.read { db in
+            let sql = """
+            SELECT scope_key, style_notes, updated_at
+            FROM writing_style_profiles
+            WHERE scope_key = ?
+            LIMIT 1
+            """
+            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "get_writing_style_profile")
+            defer { sqlite3_finalize(stmt) }
+            ArchiveDatabase.bindText(stmt, index: 1, value: trimmed)
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                return Self.decodeWritingStyleProfileRow(stmt)
+            } else if rc == SQLITE_DONE {
+                return nil
+            } else {
+                throw ArchiveDatabaseError.stepFailed(
+                    operation: "get_writing_style_profile",
+                    sqliteCode: sqlite3_errcode(db),
+                    extendedCode: sqlite3_extended_errcode(db)
+                )
+            }
+        }
+    }
+
+    /// Lists all saved writing style profiles sorted by `scopeKey ASC`.
+    public func listWritingStyleProfiles() throws -> [WritingStyleProfile] {
+        try database.read { db in
+            let sql = """
+            SELECT scope_key, style_notes, updated_at
+            FROM writing_style_profiles
+            ORDER BY scope_key ASC
+            """
+            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "list_writing_style_profiles")
+            defer { sqlite3_finalize(stmt) }
+            var profiles: [WritingStyleProfile] = []
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_ROW {
+                    profiles.append(Self.decodeWritingStyleProfileRow(stmt))
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw ArchiveDatabaseError.stepFailed(
+                        operation: "list_writing_style_profiles",
+                        sqliteCode: sqlite3_errcode(db),
+                        extendedCode: sqlite3_extended_errcode(db)
+                    )
+                }
+            }
+            return profiles
+        }
+    }
+
+    /// Inserts or updates a writing style profile keyed by `profile.scopeKey`.
+    public func upsertWritingStyleProfile(_ profile: WritingStyleProfile) throws {
+        let trimmedScope = profile.scopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedScope.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "scope_key")
+        }
+        try database.write(operation: "upsert_writing_style_profile") { db in
+            let sql = """
+            INSERT INTO writing_style_profiles (scope_key, style_notes, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(scope_key) DO UPDATE SET
+                style_notes = excluded.style_notes,
+                updated_at = excluded.updated_at
+            """
+            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "upsert_writing_style_profile")
+            defer { sqlite3_finalize(stmt) }
+            ArchiveDatabase.bindText(stmt, index: 1, value: trimmedScope)
+            ArchiveDatabase.bindText(stmt, index: 2, value: profile.styleNotes)
+            sqlite3_bind_double(stmt, 3, profile.updatedAt.timeIntervalSince1970)
+            try ArchiveDatabase.stepDone(db, statement: stmt, operation: "upsert_writing_style_profile")
+        }
+    }
+
+    /// Deletes a writing style profile by `scopeKey`.
+    public func deleteWritingStyleProfile(scopeKey: String) throws {
+        let trimmedScope = scopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedScope.isEmpty else { return }
+        try database.write(operation: "delete_writing_style_profile") { db in
+            let sql = "DELETE FROM writing_style_profiles WHERE scope_key = ?"
+            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "delete_writing_style_profile")
+            defer { sqlite3_finalize(stmt) }
+            ArchiveDatabase.bindText(stmt, index: 1, value: trimmedScope)
+            try ArchiveDatabase.stepDone(db, statement: stmt, operation: "delete_writing_style_profile")
+        }
+    }
+
+    // MARK: - Reply Outbox & Optimistic Native Replies (#347)
+
+    /// Inserts an optimistic outbound message (`sendState == .sending`, `direction == .outbound`,
+    /// `sourceTier == .officialAPI`) and its corresponding `reply_outbox` row atomically.
+    ///
+    /// Strictly idempotent on `clientIdempotencyKey`:
+    /// - If an active outbox row already exists for `clientIdempotencyKey`, returns the existing
+    ///   `OptimisticReplyRecord` without duplicating.
+    /// - If a previously confirmed message with deterministic ID `outbox::<clientIdempotencyKey>`
+    ///   already exists, returns it without inserting a duplicate.
+    ///
+    /// Outbox lifecycle:
+    /// 1. `insertOptimisticReply` -> creates `archive_messages` (`.sending`) + `reply_outbox` row.
+    /// 2. On failure: `markReplyFailed` -> marks message `.failed`, increments `retry_count`, stores non-PII `last_error_code`.
+    /// 3. On retry: `prepareReplyRetry` -> transitions message back to `.sending`, preserving `clientIdempotencyKey` and `messageID`.
+    /// 4. On confirmation: `confirmSentReply` -> updates `providerMessageID`/`sentAt`, marks `.synced`, and removes the completed `reply_outbox` row.
+    public func insertOptimisticReply(
+        conversationID: String,
+        accountID: String?,
+        providerID: String,
+        senderHandle: String,
+        bodyPlain: String,
+        clientIdempotencyKey: String,
+        sentAt: Date = Date()
+    ) throws -> OptimisticReplyRecord {
+        let trimmedConvID = conversationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProviderID = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = clientIdempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAccountID = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveAccountID = (trimmedAccountID?.isEmpty == false) ? trimmedAccountID : nil
+
+        guard !trimmedConvID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "conversation_id")
+        }
+        guard !trimmedProviderID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "provider_id")
+        }
+        guard !trimmedKey.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+        }
+        guard !bodyPlain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "body_plain")
+        }
+
+        let deterministicMessageID = Self.optimisticMessageID(forClientIdempotencyKey: trimmedKey)
+        let pendingProviderMessageID = "pending::\(trimmedKey)"
+
+        return try database.write(operation: "insert_optimistic_reply") { db in
+            if let existingOutbox = try Self.loadOutboxEntry(db: db, clientIdempotencyKey: trimmedKey),
+               let existingMessage = try Self.loadMessage(db: db, messageID: existingOutbox.messageID) {
+                return OptimisticReplyRecord(message: existingMessage, outboxEntry: existingOutbox)
+            }
+
+            if let alreadyConfirmed = try Self.loadMessage(db: db, messageID: deterministicMessageID) {
+                let settledEntry = ReplyOutboxEntry(
+                    clientIdempotencyKey: trimmedKey,
+                    messageID: alreadyConfirmed.messageID,
+                    conversationID: alreadyConfirmed.conversationID,
+                    accountID: effectiveAccountID,
+                    providerID: trimmedProviderID,
+                    retryCount: 0,
+                    lastErrorCode: nil,
+                    createdAt: alreadyConfirmed.sentAt,
+                    updatedAt: alreadyConfirmed.sentAt
+                )
+                return OptimisticReplyRecord(message: alreadyConfirmed, outboxEntry: settledEntry)
+            }
+
+            let message = ArchiveMessage(
+                messageID: deterministicMessageID,
+                conversationID: trimmedConvID,
+                providerMessageID: pendingProviderMessageID,
+                sourceTier: .officialAPI,
+                direction: .outbound,
+                senderHandle: senderHandle,
+                bodyPlain: bodyPlain,
+                bodyHTMLRef: nil,
+                sentAt: sentAt,
+                sendState: .sending
+            )
+            try Self.upsertMessagesInTx(db: db, messages: [message])
+
+            let outboxSQL = """
+            INSERT INTO reply_outbox (
+                client_idempotency_key, message_id, conversation_id, account_id,
+                provider_id, retry_count, last_error_code, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?)
+            """
+            let outboxStmt = try ArchiveDatabase.prepare(db, sql: outboxSQL, operation: "insert_reply_outbox")
+            defer { sqlite3_finalize(outboxStmt) }
+            let epoch = sentAt.timeIntervalSince1970
+            ArchiveDatabase.bindText(outboxStmt, index: 1, value: trimmedKey)
+            ArchiveDatabase.bindText(outboxStmt, index: 2, value: deterministicMessageID)
+            ArchiveDatabase.bindText(outboxStmt, index: 3, value: trimmedConvID)
+            ArchiveDatabase.bindText(outboxStmt, index: 4, value: effectiveAccountID)
+            ArchiveDatabase.bindText(outboxStmt, index: 5, value: trimmedProviderID)
+            sqlite3_bind_double(outboxStmt, 6, epoch)
+            sqlite3_bind_double(outboxStmt, 7, epoch)
+            try ArchiveDatabase.stepDone(db, statement: outboxStmt, operation: "insert_reply_outbox")
+
+            let entry = ReplyOutboxEntry(
+                clientIdempotencyKey: trimmedKey,
+                messageID: deterministicMessageID,
+                conversationID: trimmedConvID,
+                accountID: effectiveAccountID,
+                providerID: trimmedProviderID,
+                retryCount: 0,
+                lastErrorCode: nil,
+                createdAt: sentAt,
+                updatedAt: sentAt
+            )
+            return OptimisticReplyRecord(message: message, outboxEntry: entry)
+        }
+    }
+
+    /// Marks an optimistic reply as `.synced`, replaces its temporary `providerMessageID` with the
+    /// server-acknowledged `providerMessageID`, updates `sentAt` and `last_message_at`, and deletes
+    /// the completed `reply_outbox` row so `reply_outbox` contains only active/unconfirmed replies.
+    ///
+    /// If a concurrent history sync already persisted the same `(conversation_id, provider_message_id)`,
+    /// deduplicates cleanly by removing the temporary optimistic row and returning the synced row.
+    public func confirmSentReply(
+        clientIdempotencyKey: String,
+        providerMessageID: String,
+        sentAt: Date = Date()
+    ) throws -> ArchiveMessage {
+        let trimmedKey = clientIdempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProviderMessageID = providerMessageID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+        }
+        guard !trimmedProviderMessageID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "provider_message_id")
+        }
+
+        let deterministicMessageID = Self.optimisticMessageID(forClientIdempotencyKey: trimmedKey)
+
+        return try database.write(operation: "confirm_sent_reply") { db in
+            guard let outboxEntry = try Self.loadOutboxEntry(db: db, clientIdempotencyKey: trimmedKey) else {
+                if let alreadySynced = try Self.loadMessage(db: db, messageID: deterministicMessageID),
+                   alreadySynced.sendState == .synced {
+                    return alreadySynced
+                }
+                throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+            }
+
+            let sentEpoch = sentAt.timeIntervalSince1970
+
+            // Handle sync race: if history sync already stored the canonical provider_message_id in this conversation.
+            if let existingCanonical = try Self.loadMessage(
+                db: db,
+                conversationID: outboxEntry.conversationID,
+                providerMessageID: trimmedProviderMessageID
+            ), existingCanonical.messageID != outboxEntry.messageID {
+                let deleteMsgSQL = "DELETE FROM archive_messages WHERE message_id = ?"
+                let deleteMsgStmt = try ArchiveDatabase.prepare(db, sql: deleteMsgSQL, operation: "dedup_optimistic_reply")
+                defer { sqlite3_finalize(deleteMsgStmt) }
+                ArchiveDatabase.bindText(deleteMsgStmt, index: 1, value: outboxEntry.messageID)
+                try ArchiveDatabase.stepDone(db, statement: deleteMsgStmt, operation: "dedup_optimistic_reply")
+
+                let deleteOutboxSQL = "DELETE FROM reply_outbox WHERE client_idempotency_key = ?"
+                let deleteOutboxStmt = try ArchiveDatabase.prepare(db, sql: deleteOutboxSQL, operation: "delete_confirmed_outbox")
+                defer { sqlite3_finalize(deleteOutboxStmt) }
+                ArchiveDatabase.bindText(deleteOutboxStmt, index: 1, value: trimmedKey)
+                try ArchiveDatabase.stepDone(db, statement: deleteOutboxStmt, operation: "delete_confirmed_outbox")
+
+                try Self.bumpConversationLastMessageAtInTx(
+                    db: db,
+                    conversationID: outboxEntry.conversationID,
+                    epoch: max(sentEpoch, existingCanonical.sentAt.timeIntervalSince1970)
+                )
+                return existingCanonical
+            }
+
+            let updateMsgSQL = """
+            UPDATE archive_messages
+            SET provider_message_id = ?, sent_at = ?, send_state = 'synced'
+            WHERE message_id = ?
+            """
+            let updateMsgStmt = try ArchiveDatabase.prepare(db, sql: updateMsgSQL, operation: "confirm_sent_reply_message")
+            defer { sqlite3_finalize(updateMsgStmt) }
+            ArchiveDatabase.bindText(updateMsgStmt, index: 1, value: trimmedProviderMessageID)
+            sqlite3_bind_double(updateMsgStmt, 2, sentEpoch)
+            ArchiveDatabase.bindText(updateMsgStmt, index: 3, value: outboxEntry.messageID)
+            try ArchiveDatabase.stepDone(db, statement: updateMsgStmt, operation: "confirm_sent_reply_message")
+
+            let deleteOutboxSQL = "DELETE FROM reply_outbox WHERE client_idempotency_key = ?"
+            let deleteOutboxStmt = try ArchiveDatabase.prepare(db, sql: deleteOutboxSQL, operation: "delete_confirmed_outbox")
+            defer { sqlite3_finalize(deleteOutboxStmt) }
+            ArchiveDatabase.bindText(deleteOutboxStmt, index: 1, value: trimmedKey)
+            try ArchiveDatabase.stepDone(db, statement: deleteOutboxStmt, operation: "delete_confirmed_outbox")
+
+            try Self.bumpConversationLastMessageAtInTx(
+                db: db,
+                conversationID: outboxEntry.conversationID,
+                epoch: sentEpoch
+            )
+
+            guard let confirmed = try Self.loadMessage(db: db, messageID: outboxEntry.messageID) else {
+                throw ArchiveDatabaseError.invalidArgument(field: "message_id")
+            }
+            return confirmed
+        }
+    }
+
+    /// Marks an in-flight optimistic reply as `.failed`, increments `retry_count`, and stores a
+    /// strictly non-PII `ConnectorErrorCode` in `reply_outbox.last_error_code`.
+    public func markReplyFailed(
+        clientIdempotencyKey: String,
+        errorCode: ConnectorErrorCode,
+        failedAt: Date = Date()
+    ) throws -> ReplyOutboxEntry {
+        let trimmedKey = clientIdempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+        }
+
+        return try database.write(operation: "mark_reply_failed") { db in
+            guard let existing = try Self.loadOutboxEntry(db: db, clientIdempotencyKey: trimmedKey) else {
+                throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+            }
+
+            let updateMsgSQL = "UPDATE archive_messages SET send_state = 'failed' WHERE message_id = ?"
+            let updateMsgStmt = try ArchiveDatabase.prepare(db, sql: updateMsgSQL, operation: "mark_reply_failed_message")
+            defer { sqlite3_finalize(updateMsgStmt) }
+            ArchiveDatabase.bindText(updateMsgStmt, index: 1, value: existing.messageID)
+            try ArchiveDatabase.stepDone(db, statement: updateMsgStmt, operation: "mark_reply_failed_message")
+
+            let updateOutboxSQL = """
+            UPDATE reply_outbox
+            SET retry_count = retry_count + 1, last_error_code = ?, updated_at = ?
+            WHERE client_idempotency_key = ?
+            """
+            let updateOutboxStmt = try ArchiveDatabase.prepare(db, sql: updateOutboxSQL, operation: "mark_reply_failed_outbox")
+            defer { sqlite3_finalize(updateOutboxStmt) }
+            ArchiveDatabase.bindText(updateOutboxStmt, index: 1, value: errorCode.rawValue)
+            sqlite3_bind_double(updateOutboxStmt, 2, failedAt.timeIntervalSince1970)
+            ArchiveDatabase.bindText(updateOutboxStmt, index: 3, value: trimmedKey)
+            try ArchiveDatabase.stepDone(db, statement: updateOutboxStmt, operation: "mark_reply_failed_outbox")
+
+            guard let updated = try Self.loadOutboxEntry(db: db, clientIdempotencyKey: trimmedKey) else {
+                throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+            }
+            return updated
+        }
+    }
+
+    /// Transitions a `.failed` optimistic reply back to `.sending` while preserving its exact
+    /// `clientIdempotencyKey`, `messageID`, and accumulated `retryCount` (never duplicates rows).
+    public func prepareReplyRetry(
+        clientIdempotencyKey: String,
+        retriedAt: Date = Date()
+    ) throws -> OptimisticReplyRecord {
+        let trimmedKey = clientIdempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+        }
+
+        return try database.write(operation: "prepare_reply_retry") { db in
+            guard let existing = try Self.loadOutboxEntry(db: db, clientIdempotencyKey: trimmedKey) else {
+                throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+            }
+
+            let updateMsgSQL = "UPDATE archive_messages SET send_state = 'sending' WHERE message_id = ?"
+            let updateMsgStmt = try ArchiveDatabase.prepare(db, sql: updateMsgSQL, operation: "prepare_reply_retry_message")
+            defer { sqlite3_finalize(updateMsgStmt) }
+            ArchiveDatabase.bindText(updateMsgStmt, index: 1, value: existing.messageID)
+            try ArchiveDatabase.stepDone(db, statement: updateMsgStmt, operation: "prepare_reply_retry_message")
+
+            let updateOutboxSQL = "UPDATE reply_outbox SET updated_at = ? WHERE client_idempotency_key = ?"
+            let updateOutboxStmt = try ArchiveDatabase.prepare(db, sql: updateOutboxSQL, operation: "prepare_reply_retry_outbox")
+            defer { sqlite3_finalize(updateOutboxStmt) }
+            sqlite3_bind_double(updateOutboxStmt, 1, retriedAt.timeIntervalSince1970)
+            ArchiveDatabase.bindText(updateOutboxStmt, index: 2, value: trimmedKey)
+            try ArchiveDatabase.stepDone(db, statement: updateOutboxStmt, operation: "prepare_reply_retry_outbox")
+
+            guard let updatedEntry = try Self.loadOutboxEntry(db: db, clientIdempotencyKey: trimmedKey),
+                  let updatedMessage = try Self.loadMessage(db: db, messageID: existing.messageID) else {
+                throw ArchiveDatabaseError.invalidArgument(field: "client_idempotency_key")
+            }
+            return OptimisticReplyRecord(message: updatedMessage, outboxEntry: updatedEntry)
+        }
+    }
+
+    /// Returns the active (unconfirmed `.sending` or `.failed`) outbox row for `clientIdempotencyKey`, or `nil` once confirmed.
+    public func outboxEntry(clientIdempotencyKey: String) throws -> ReplyOutboxEntry? {
+        let trimmedKey = clientIdempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { return nil }
+        return try database.read { db in
+            try Self.loadOutboxEntry(db: db, clientIdempotencyKey: trimmedKey)
+        }
+    }
+
+    /// Returns all active (unconfirmed) outbox rows for a conversation, ordered oldest-first (`created_at ASC`).
+    public func outboxEntries(conversationID: String) throws -> [ReplyOutboxEntry] {
+        let trimmedConvID = conversationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedConvID.isEmpty else { return [] }
+        return try database.read { db in
+            let sql = """
+            SELECT
+                client_idempotency_key, message_id, conversation_id, account_id,
+                provider_id, retry_count, last_error_code, created_at, updated_at
+            FROM reply_outbox
+            WHERE conversation_id = ?
+            ORDER BY created_at ASC, client_idempotency_key ASC
+            """
+            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "list_outbox_entries_by_conversation")
+            defer { sqlite3_finalize(stmt) }
+            ArchiveDatabase.bindText(stmt, index: 1, value: trimmedConvID)
+
+            var entries: [ReplyOutboxEntry] = []
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_ROW {
+                    entries.append(Self.decodeOutboxEntryRow(stmt))
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw ArchiveDatabaseError.stepFailed(
+                        operation: "list_outbox_entries_by_conversation",
+                        sqliteCode: sqlite3_errcode(db),
+                        extendedCode: sqlite3_extended_errcode(db)
+                    )
+                }
+            }
+            return entries
+        }
+    }
+
+    /// Lists all active (unconfirmed) outbox rows, optionally filtered by `providerID`, ordered oldest-first.
+    public func listPendingOutboxEntries(providerID: String? = nil) throws -> [ReplyOutboxEntry] {
+        let trimmedProvider = providerID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try database.read { db in
+            let sql: String
+            if let trimmedProvider, !trimmedProvider.isEmpty {
+                sql = """
+                SELECT
+                    client_idempotency_key, message_id, conversation_id, account_id,
+                    provider_id, retry_count, last_error_code, created_at, updated_at
+                FROM reply_outbox
+                WHERE provider_id = ?
+                ORDER BY created_at ASC, client_idempotency_key ASC
+                """
+            } else {
+                sql = """
+                SELECT
+                    client_idempotency_key, message_id, conversation_id, account_id,
+                    provider_id, retry_count, last_error_code, created_at, updated_at
+                FROM reply_outbox
+                ORDER BY created_at ASC, client_idempotency_key ASC
+                """
+            }
+            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "list_pending_outbox_entries")
+            defer { sqlite3_finalize(stmt) }
+            if let trimmedProvider, !trimmedProvider.isEmpty {
+                ArchiveDatabase.bindText(stmt, index: 1, value: trimmedProvider)
+            }
+
+            var entries: [ReplyOutboxEntry] = []
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_ROW {
+                    entries.append(Self.decodeOutboxEntryRow(stmt))
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw ArchiveDatabaseError.stepFailed(
+                        operation: "list_pending_outbox_entries",
+                        sqliteCode: sqlite3_errcode(db),
+                        extendedCode: sqlite3_extended_errcode(db)
+                    )
+                }
+            }
+            return entries
+        }
+    }
+
+    // MARK: - Handoff Reply Journaling (#347 / #352)
+
+    /// Records an unconfirmed outbound handoff reply (e.g., copy-draft + open in WhatsApp/Messages/GitHub web).
+    /// Reuses an existing conversation if `conversationID` already exists; otherwise creates a local handoff
+    /// conversation (and a local placeholder `connector_accounts` row if `accountID` is absent) atomically.
+    public func recordHandoffReply(
+        conversationID: String,
+        accountID: String? = nil,
+        appID: String,
+        providerThreadID: String? = nil,
+        subject: String = "",
+        senderHandle: String = "self",
+        bodyPlain: String,
+        sourceTier: ArchiveSourceTier = .notificationObserved,
+        sentAt: Date = Date()
+    ) throws -> ArchiveMessage {
+        let trimmedConvID = conversationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAppID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedConvID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "conversation_id")
+        }
+        guard !trimmedAppID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "app_id")
+        }
+        guard !bodyPlain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "body_plain")
+        }
+
+        let normalizedAppKey = trimmedAppID.lowercased()
+        let trimmedAccount = accountID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveAccountID = (trimmedAccount?.isEmpty == false)
+            ? trimmedAccount!
+            : "local::handoff::\(normalizedAppKey)"
+        let trimmedThreadID = providerThreadID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveThreadID = (trimmedThreadID?.isEmpty == false)
+            ? trimmedThreadID!
+            : "handoff::\(trimmedConvID)"
+
+        return try database.write(operation: "record_handoff_reply") { db in
+            if try Self.loadConversation(db: db, conversationID: trimmedConvID) == nil {
+                try Self.ensureHandoffAccountExistsInTx(
+                    db: db,
+                    accountID: effectiveAccountID,
+                    providerID: normalizedAppKey
+                )
+                let conversation = ArchiveConversation(
+                    conversationID: trimmedConvID,
+                    accountID: effectiveAccountID,
+                    appID: trimmedAppID,
+                    providerThreadID: effectiveThreadID,
+                    subject: subject,
+                    lastMessageAt: sentAt,
+                    isGroup: false
+                )
+                try Self.upsertConversationInTx(db: db, conversation: conversation)
+            }
+
+            let messageID = "handoff::\(UUID().uuidString.lowercased())"
+            let message = ArchiveMessage(
+                messageID: messageID,
+                conversationID: trimmedConvID,
+                providerMessageID: messageID,
+                sourceTier: sourceTier,
+                direction: .outboundHandoffUnconfirmed,
+                senderHandle: senderHandle,
+                bodyPlain: bodyPlain,
+                bodyHTMLRef: nil,
+                sentAt: sentAt,
+                sendState: .synced
+            )
+            try Self.upsertMessagesInTx(db: db, messages: [message])
+            return message
+        }
+    }
+
     // MARK: - Private Transaction & Query Helpers
 
     private static func updateAccountSyncStateInTx(
@@ -1026,6 +1574,169 @@ public final class ArchiveStore: @unchecked Sendable {
             conversationID: ArchiveDatabase.columnText(stmt, index: 2),
             matchMethod: ArchiveLinkMatchMethod(rawValue: ArchiveDatabase.columnText(stmt, index: 3)),
             confidence: ArchiveLinkConfidence(sqlite3_column_double(stmt, 4))
+        )
+    }
+
+    private static func optimisticMessageID(forClientIdempotencyKey key: String) -> String {
+        "outbox::\(key)"
+    }
+
+    private static func bumpConversationLastMessageAtInTx(
+        db: OpaquePointer,
+        conversationID: String,
+        epoch: Double
+    ) throws {
+        let sql = """
+        UPDATE archive_conversations
+        SET last_message_at = MAX(last_message_at, ?)
+        WHERE conversation_id = ?
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "bump_conversation_last_message_at")
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_double(stmt, 1, epoch)
+        ArchiveDatabase.bindText(stmt, index: 2, value: conversationID)
+        try ArchiveDatabase.stepDone(db, statement: stmt, operation: "bump_conversation_last_message_at")
+    }
+
+    private static func ensureHandoffAccountExistsInTx(
+        db: OpaquePointer,
+        accountID: String,
+        providerID: String
+    ) throws {
+        let existsSQL = "SELECT 1 FROM connector_accounts WHERE account_id = ? LIMIT 1"
+        let existsStmt = try ArchiveDatabase.prepare(db, sql: existsSQL, operation: "check_handoff_account")
+        defer { sqlite3_finalize(existsStmt) }
+        ArchiveDatabase.bindText(existsStmt, index: 1, value: accountID)
+        let rc = sqlite3_step(existsStmt)
+        if rc == SQLITE_ROW {
+            return
+        }
+        guard rc == SQLITE_DONE else {
+            throw ArchiveDatabaseError.stepFailed(
+                operation: "check_handoff_account",
+                sqliteCode: sqlite3_errcode(db),
+                extendedCode: sqlite3_extended_errcode(db)
+            )
+        }
+
+        let insertSQL = """
+        INSERT INTO connector_accounts (
+            account_id, provider_id, account_handle, enabled_capabilities, last_sync_at, last_error_code
+        ) VALUES (?, ?, ?, ?, NULL, NULL)
+        """
+        let insertStmt = try ArchiveDatabase.prepare(db, sql: insertSQL, operation: "insert_handoff_account")
+        defer { sqlite3_finalize(insertStmt) }
+        ArchiveDatabase.bindText(insertStmt, index: 1, value: accountID)
+        ArchiveDatabase.bindText(insertStmt, index: 2, value: providerID)
+        ArchiveDatabase.bindText(insertStmt, index: 3, value: "local:\(accountID)")
+        ArchiveDatabase.bindText(insertStmt, index: 4, value: "[\"handoff_reply\"]")
+        try ArchiveDatabase.stepDone(db, statement: insertStmt, operation: "insert_handoff_account")
+    }
+
+    private static func loadMessage(db: OpaquePointer, messageID: String) throws -> ArchiveMessage? {
+        let sql = """
+        SELECT
+            message_id, conversation_id, provider_message_id, source_tier, direction,
+            sender_handle, body_plain, body_html_ref, sent_at, send_state
+        FROM archive_messages
+        WHERE message_id = ?
+        LIMIT 1
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "load_message_by_id")
+        defer { sqlite3_finalize(stmt) }
+        ArchiveDatabase.bindText(stmt, index: 1, value: messageID)
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_ROW {
+            return decodeMessageRow(stmt, offset: 0)
+        } else if rc == SQLITE_DONE {
+            return nil
+        } else {
+            throw ArchiveDatabaseError.stepFailed(
+                operation: "load_message_by_id",
+                sqliteCode: sqlite3_errcode(db),
+                extendedCode: sqlite3_extended_errcode(db)
+            )
+        }
+    }
+
+    private static func loadMessage(
+        db: OpaquePointer,
+        conversationID: String,
+        providerMessageID: String
+    ) throws -> ArchiveMessage? {
+        let sql = """
+        SELECT
+            message_id, conversation_id, provider_message_id, source_tier, direction,
+            sender_handle, body_plain, body_html_ref, sent_at, send_state
+        FROM archive_messages
+        WHERE conversation_id = ? AND provider_message_id = ?
+        LIMIT 1
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "load_message_by_provider_id")
+        defer { sqlite3_finalize(stmt) }
+        ArchiveDatabase.bindText(stmt, index: 1, value: conversationID)
+        ArchiveDatabase.bindText(stmt, index: 2, value: providerMessageID)
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_ROW {
+            return decodeMessageRow(stmt, offset: 0)
+        } else if rc == SQLITE_DONE {
+            return nil
+        } else {
+            throw ArchiveDatabaseError.stepFailed(
+                operation: "load_message_by_provider_id",
+                sqliteCode: sqlite3_errcode(db),
+                extendedCode: sqlite3_extended_errcode(db)
+            )
+        }
+    }
+
+    private static func loadOutboxEntry(db: OpaquePointer, clientIdempotencyKey: String) throws -> ReplyOutboxEntry? {
+        let sql = """
+        SELECT
+            client_idempotency_key, message_id, conversation_id, account_id,
+            provider_id, retry_count, last_error_code, created_at, updated_at
+        FROM reply_outbox
+        WHERE client_idempotency_key = ?
+        LIMIT 1
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "load_outbox_entry")
+        defer { sqlite3_finalize(stmt) }
+        ArchiveDatabase.bindText(stmt, index: 1, value: clientIdempotencyKey)
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_ROW {
+            return decodeOutboxEntryRow(stmt)
+        } else if rc == SQLITE_DONE {
+            return nil
+        } else {
+            throw ArchiveDatabaseError.stepFailed(
+                operation: "load_outbox_entry",
+                sqliteCode: sqlite3_errcode(db),
+                extendedCode: sqlite3_extended_errcode(db)
+            )
+        }
+    }
+
+    private static func decodeWritingStyleProfileRow(_ stmt: OpaquePointer) -> WritingStyleProfile {
+        WritingStyleProfile(
+            scopeKey: ArchiveDatabase.columnText(stmt, index: 0),
+            styleNotes: ArchiveDatabase.columnText(stmt, index: 1),
+            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))
+        )
+    }
+
+    private static func decodeOutboxEntryRow(_ stmt: OpaquePointer) -> ReplyOutboxEntry {
+        let errorCode = ArchiveDatabase.columnOptionalText(stmt, index: 6)
+            .flatMap(ConnectorErrorCode.init(rawValue:))
+        return ReplyOutboxEntry(
+            clientIdempotencyKey: ArchiveDatabase.columnText(stmt, index: 0),
+            messageID: ArchiveDatabase.columnText(stmt, index: 1),
+            conversationID: ArchiveDatabase.columnText(stmt, index: 2),
+            accountID: ArchiveDatabase.columnOptionalText(stmt, index: 3),
+            providerID: ArchiveDatabase.columnText(stmt, index: 4),
+            retryCount: Int(sqlite3_column_int(stmt, 5)),
+            lastErrorCode: errorCode,
+            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7)),
+            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
         )
     }
 }

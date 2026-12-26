@@ -347,3 +347,83 @@ public struct ArchiveTimelineItem: Codable, Equatable, Hashable, Identifiable, S
         self.participants = participants
     }
 }
+
+/// Row model for `writing_style_profiles` (`"global"` or `"person:<id>"`).
+/// Local-only writing style instructions used by on-device reply drafting (#351).
+public struct WritingStyleProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public static let globalScopeKey = "global"
+
+    public static func personScopeKey(personID: String) -> String {
+        let trimmed = personID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("person:") {
+            return trimmed
+        }
+        return "person:\(trimmed)"
+    }
+
+    public let scopeKey: String
+    public let styleNotes: String
+    public let updatedAt: Date
+
+    public var id: String { scopeKey }
+
+    public init(
+        scopeKey: String,
+        styleNotes: String,
+        updatedAt: Date = Date()
+    ) {
+        self.scopeKey = scopeKey
+        self.styleNotes = styleNotes
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Row model for `reply_outbox`.
+/// Tracks pending and failed optimistic native replies keyed by `clientIdempotencyKey` (#347).
+/// Completed replies are removed from `reply_outbox` once confirmed via `confirmSentReply`.
+public struct ReplyOutboxEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let clientIdempotencyKey: String
+    public let messageID: String
+    public let conversationID: String
+    public let accountID: String?
+    public let providerID: String
+    public let retryCount: Int
+    public let lastErrorCode: ConnectorErrorCode?
+    public let createdAt: Date
+    public let updatedAt: Date
+
+    public var id: String { clientIdempotencyKey }
+
+    public init(
+        clientIdempotencyKey: String,
+        messageID: String,
+        conversationID: String,
+        accountID: String? = nil,
+        providerID: String,
+        retryCount: Int = 0,
+        lastErrorCode: ConnectorErrorCode? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.clientIdempotencyKey = clientIdempotencyKey
+        self.messageID = messageID
+        self.conversationID = conversationID
+        self.accountID = accountID
+        self.providerID = providerID
+        self.retryCount = max(0, retryCount)
+        self.lastErrorCode = lastErrorCode
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Paired optimistic `ArchiveMessage` and `ReplyOutboxEntry` returned when queuing or retrying a native reply.
+public struct OptimisticReplyRecord: Codable, Equatable, Hashable, Sendable {
+    public let message: ArchiveMessage
+    public let outboxEntry: ReplyOutboxEntry
+
+    public init(message: ArchiveMessage, outboxEntry: ReplyOutboxEntry) {
+        self.message = message
+        self.outboxEntry = outboxEntry
+    }
+}

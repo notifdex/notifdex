@@ -29,7 +29,7 @@ final class ArchiveStoreTests: XCTestCase {
         let bundledSQL = try String(contentsOf: bundledURL, encoding: .utf8)
         XCTAssertEqual(
             bundledSQL.trimmingCharacters(in: .whitespacesAndNewlines),
-            ArchiveMigrations.embeddedSchemaV1SQL.trimmingCharacters(in: .whitespacesAndNewlines),
+            ArchiveMigrations.embeddedSchemaSQL.trimmingCharacters(in: .whitespacesAndNewlines),
             "Bundled archive-schema.sql and embedded fallback must stay byte-for-byte synchronized"
         )
 
@@ -42,7 +42,9 @@ final class ArchiveStoreTests: XCTestCase {
             "archive_messages",
             "archive_participants",
             "connector_cursors",
-            "observation_archive_links"
+            "observation_archive_links",
+            "writing_style_profiles",
+            "reply_outbox"
         ]
 
         let forbiddenColumnSubstrings = [
@@ -91,13 +93,13 @@ final class ArchiveStoreTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(rawDB, "PRAGMA user_version = 0", nil, nil, nil), SQLITE_OK)
         try ArchiveMigrations.migrate(database: try XCTUnwrap(rawDB))
 
-        XCTAssertEqual(try store.schemaVersion(), 1)
+        XCTAssertEqual(try store.schemaVersion(), ArchiveMigrations.currentSchemaVersion)
         store.close()
 
         // Re-opening existing DB succeeds cleanly.
         let reopened = try ArchiveStore(path: dbPath)
         defer { reopened.close() }
-        XCTAssertEqual(try reopened.schemaVersion(), 1)
+        XCTAssertEqual(try reopened.schemaVersion(), ArchiveMigrations.currentSchemaVersion)
     }
 
     // MARK: - 3. WAL Concurrent Reads & Writes (Zero SQLITE_BUSY)

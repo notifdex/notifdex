@@ -43,6 +43,7 @@ final class UtilityModalLayoutTests: XCTestCase {
     func testSettingsTabsExposeDistinctPaneTitles() {
         XCTAssertEqual(SettingsModalTab.recovery.paneTitle, "Recovery")
         XCTAssertEqual(SettingsModalTab.sync.paneTitle, "iOS & iCloud Sync")
+        XCTAssertEqual(SettingsModalTab.accounts.paneTitle, "Connected Accounts")
         XCTAssertEqual(SettingsModalTab.storage.paneTitle, "Storage & Cleanup")
         XCTAssertEqual(SettingsModalTab.agents.paneTitle, "Local Agent Access")
         XCTAssertEqual(SettingsModalTab.appearance.paneTitle, "Appearance")

@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import NotifdexArchive
 import SwiftUI
 import NotifdexCore
 import NotifdexMac
@@ -296,6 +297,15 @@ extension WorkflowView {
                     .help("Hide this alert or create a hide rule")
                 }
             }
+            MacAlertThreadSection(
+                observationID: alert.id,
+                initiallyExpanded: false,
+                onOpenInApp: InboxDestination.canOpen(alert.app) ? { model.open(alert) } : nil,
+                loadThread: { [weak appModel] observationID in
+                    guard let appModel else { return nil }
+                    return try await appModel.loadArchiveThread(forObservationID: observationID)
+                }
+            )
             if model.mode == .hidden {
                 Divider()
                 Text("Hidden by").font(.headline)

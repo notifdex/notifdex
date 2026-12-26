@@ -2,6 +2,8 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import NotifdexArchive
+import NotifdexConnectors
 import NotifdexCore
 import NotifdexMac
 import ServiceManagement
@@ -135,6 +137,8 @@ final class AppModel: ObservableObject {
     @Published var agentAccessWorkspaces: [WorkspaceRecord] = []
     @Published var agentAccessStatusMessage: String?
     @Published var agentAccessError: String?
+    @Published var archiveAccounts: [ConnectorAccount] = []
+    @Published var syncingArchiveAccountIDs: Set<String> = []
     @Published var pendingAgentsWorkspaceRequestID = 0
     @Published var pendingPrivacyWorkspaceRequestID = 0
     @Published var privacyRuntimeStatus: PrivacyRuntimeStatus = PrivacyRuntimeStatus(platform: .macOS)
@@ -163,6 +167,9 @@ final class AppModel: ObservableObject {
     let worker: CaptureWorker
     let appearance: AppearanceSettings
     private let databaseURL: URL
+    private let archiveBackend: MacArchiveBackend
+    private var lastArchiveSyncAttemptAt: Date?
+    private var archiveSyncTask: Task<Void, Never>?
     private var sleepObservers: [NSObjectProtocol] = []
     private var activeObserver: NSObjectProtocol?
     private var autoCleanupTimer: Timer?
@@ -175,6 +182,10 @@ final class AppModel: ObservableObject {
             ? FileManager.default.temporaryDirectory.appendingPathComponent("notifdex-smoke-" + UUID().uuidString)
             : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Notifdex")
         databaseURL = directory.appendingPathComponent("capture.db")
+        let archiveURL = smoke
+            ? directory.appendingPathComponent("archive.sqlite")
+            : AgentAccessSettingsStore.defaultArchiveDatabaseURL()
+        archiveBackend = MacArchiveBackend(databaseURL: archiveURL)
         worker = CaptureWorker(directory: directory)
         appearance = AppearanceSettings(directory: directory)
         if smoke {
@@ -200,6 +211,7 @@ final class AppModel: ObservableObject {
                 Task { @MainActor in
                     self?.worker.setSleeping(false)
                     self?.triggerAutoSync(.foreground)
+                    self?.scheduleDebouncedArchiveSyncIfDue()
                     self?.checkForUpdatesInBackgroundIfDue()
                     self?.runAutomaticCleanupIfDue(afterSyncSettle: true)
                 }
@@ -240,6 +252,7 @@ final class AppModel: ObservableObject {
                 }
                 self.worker.refreshFullDiskAccess()
                 self.triggerAutoSync(.foreground)
+                self.scheduleDebouncedArchiveSyncIfDue()
                 self.refreshPrivacyStatus()
                 self.checkForUpdatesInBackgroundIfDue()
                 self.runAutomaticCleanupIfDue(afterSyncSettle: false)
@@ -2121,6 +2134,346 @@ final class AppModel: ObservableObject {
             ?? latestAvailableUpdate?.htmlURL
             ?? UpdateChecker.releasesPageURL
         NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Local Archive Plane (Phase 1 Read-Only Connectors)
+
+    func refreshArchiveAccounts() {
+        let backend = archiveBackend
+        Task { [weak self] in
+            let accounts = (try? await backend.listAccountsIfDatabaseExists()) ?? []
+            await MainActor.run {
+                self?.archiveAccounts = accounts
+            }
+        }
+    }
+
+    func refreshArchiveAccountsAsync() async {
+        let accounts = (try? await archiveBackend.listAccountsIfDatabaseExists()) ?? []
+        archiveAccounts = accounts
+    }
+
+    nonisolated func loadArchiveThread(forObservationID observationID: Int64) async throws -> ArchiveThread? {
+        try await archiveBackend.thread(forObservationID: observationID, maxMessages: 50)
+    }
+
+    func isMCPArchiveAccessEnabled(forProvider providerID: String) -> Bool {
+        agentAccessPolicy.isArchiveAccessEnabled(forProvider: providerID)
+    }
+
+    func setMCPArchiveAccess(_ enabled: Bool, forProvider providerID: String) {
+        var updated = agentAccessPolicy
+        updated.setArchiveAccessEnabled(enabled, forProvider: providerID)
+        updateAgentAccess(updated)
+    }
+
+    func connectGitHubArchiveAccount(pat: String) async throws -> ConnectorAccount {
+        let account = try await archiveBackend.connectGitHubWithPAT(pat)
+        await refreshArchiveAccountsAsync()
+        return account
+    }
+
+    func startGitHubArchiveDeviceAuth(clientID: String) async throws -> GitHubDeviceCodeResponse {
+        try await archiveBackend.startGitHubDeviceAuth(clientID: clientID)
+    }
+
+    func completeGitHubArchiveDeviceAuth(
+        clientID: String,
+        response: GitHubDeviceCodeResponse
+    ) async throws -> ConnectorAccount {
+        let account = try await archiveBackend.completeGitHubDeviceAuth(clientID: clientID, response: response)
+        await refreshArchiveAccountsAsync()
+        return account
+    }
+
+    func syncArchiveAccount(accountID: String) async throws {
+        syncingArchiveAccountIDs.insert(accountID)
+        defer { syncingArchiveAccountIDs.remove(accountID) }
+
+        do {
+            let batch = try await archiveBackend.syncAccount(accountID: accountID)
+            if let batch, !batch.conversations.isEmpty || !batch.messages.isEmpty {
+                let descriptors = await fetchRecentObservationDescriptorsReadOnly(limit: 200)
+                if !descriptors.isEmpty {
+                    _ = try? await archiveBackend.reconcileObservations(descriptors)
+                }
+            }
+            await refreshArchiveAccountsAsync()
+        } catch {
+            await refreshArchiveAccountsAsync()
+            throw error
+        }
+    }
+
+    func disconnectArchiveAccount(accountID: String) async throws {
+        try await archiveBackend.disconnectAccount(accountID: accountID)
+        await refreshArchiveAccountsAsync()
+    }
+
+    func scheduleDebouncedArchiveSyncIfDue(debounceSeconds: TimeInterval = 300) {
+        guard archiveBackend.databaseFileExists else { return }
+        let now = Date()
+        if let last = lastArchiveSyncAttemptAt, now.timeIntervalSince(last) < debounceSeconds {
+            return
+        }
+        lastArchiveSyncAttemptAt = now
+        let backend = archiveBackend
+        archiveSyncTask?.cancel()
+        archiveSyncTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            guard let accounts = try? await backend.listAccountsIfDatabaseExists(), !accounts.isEmpty else {
+                return
+            }
+            for account in accounts {
+                guard !Task.isCancelled else { return }
+                try? await self?.syncArchiveAccount(accountID: account.accountID)
+            }
+        }
+    }
+
+    private func fetchRecentObservationDescriptorsReadOnly(limit: Int) async -> [ArchiveObservationDescriptor] {
+        await withCheckedContinuation { continuation in
+            worker.withStore({ db in
+                let entries = try db.inbox(InboxQuery(scope: .inbox(app: nil, saved: false), limit: limit))
+                return entries.map { entry in
+                    ArchiveObservationDescriptor(
+                        observationID: entry.id,
+                        appID: entry.app,
+                        senderDisplayName: entry.title,
+                        senderHandle: nil,
+                        title: ArchiveObservationDescriptor.combinedTitle(
+                            title: entry.title,
+                            subtitle: entry.subtitle
+                        ),
+                        bodyPreview: entry.body.isEmpty ? entry.subtitle : entry.body,
+                        observedAt: Date(timeIntervalSince1970: entry.capturedAt)
+                    )
+                }
+            }, completion: { result in
+                switch result {
+                case .success(let descriptors):
+                    continuation.resume(returning: descriptors)
+                case .failure:
+                    continuation.resume(returning: [])
+                }
+            })
+        }
+    }
+}
+
+/// Off-main-actor lazy SQLite + Keychain coordinator for the macOS local Archive Plane.
+/// Never opens `archive.sqlite` on app startup and never touches `CaptureStore` or CloudKit.
+private final class MacArchiveBackend: @unchecked Sendable {
+    static let githubProviderID = "github"
+    static let cursorScope = "default"
+
+    let databaseURL: URL
+    private let tokenStore: KeychainTokenStore
+    private let githubAuthClient: GitHubDeviceAuthClient
+    private let githubConnector: GitHubConnector
+    private let queue = DispatchQueue(
+        label: "com.notifdex.macos.archive.db",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+    private let lock = NSLock()
+    private var openedStore: ArchiveStore?
+
+    init(databaseURL: URL) {
+        self.databaseURL = databaseURL
+        let store = KeychainTokenStore()
+        self.tokenStore = store
+        self.githubAuthClient = GitHubDeviceAuthClient()
+        self.githubConnector = GitHubConnector(
+            tokenStore: store,
+            configuration: GitHubConnectorConfiguration(cursorScope: Self.cursorScope)
+        )
+    }
+
+    deinit {
+        let store = lock.withLock { () -> ArchiveStore? in
+            defer { openedStore = nil }
+            return openedStore
+        }
+        store?.close()
+    }
+
+    var databaseFileExists: Bool {
+        FileManager.default.fileExists(atPath: databaseURL.path)
+    }
+
+    func listAccountsIfDatabaseExists() async throws -> [ConnectorAccount] {
+        guard databaseFileExists else { return [] }
+        return try await performRead { store in
+            try store.listAccounts()
+        }
+    }
+
+    func thread(forObservationID observationID: Int64, maxMessages: Int) async throws -> ArchiveThread? {
+        guard databaseFileExists else { return nil }
+        return try await performRead { store in
+            try store.thread(forObservationID: observationID, maxMessages: maxMessages)
+        }
+    }
+
+    func connectGitHubWithPAT(_ token: String) async throws -> ConnectorAccount {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ConnectorError(code: .tokenMissing, context: "macos_github_pat_empty")
+        }
+        let user = try await githubAuthClient.validatePersonalAccessToken(trimmed)
+        return try await persistConnectedGitHubAccount(user: user, accessToken: trimmed)
+    }
+
+    func startGitHubDeviceAuth(clientID: String) async throws -> GitHubDeviceCodeResponse {
+        try await githubAuthClient.requestDeviceCode(clientID: clientID)
+    }
+
+    func completeGitHubDeviceAuth(
+        clientID: String,
+        response: GitHubDeviceCodeResponse
+    ) async throws -> ConnectorAccount {
+        let token = try await githubAuthClient.pollUntilAuthorized(clientID: clientID, deviceCode: response)
+        let user = try await githubAuthClient.validatePersonalAccessToken(token.accessToken)
+        return try await persistConnectedGitHubAccount(user: user, accessToken: token.accessToken)
+    }
+
+    func syncAccount(accountID: String) async throws -> HistorySyncBatch? {
+        guard let account = try await performRead({ try $0.account(id: accountID) }) else {
+            return nil
+        }
+        guard ArchiveHandleNormalizer.normalize(account.providerID) == Self.githubProviderID else {
+            throw ConnectorError(code: .unsupportedCapability, context: "macos_connector_unavailable")
+        }
+        let existingCursor = try await performRead { store in
+            try store.cursor(accountID: account.accountID, scope: Self.cursorScope)
+        }
+        do {
+            let batch = try await githubConnector.syncIncremental(
+                accountID: account.accountID,
+                cursor: existingCursor
+            )
+            try await performWrite { store in
+                try store.applySyncBatch(
+                    accountID: account.accountID,
+                    conversations: batch.conversations,
+                    messages: batch.messages,
+                    participants: batch.participants,
+                    cursor: batch.nextCursor,
+                    syncedAt: batch.fetchedAt
+                )
+            }
+            return batch
+        } catch {
+            let code = (error as? ConnectorError)?.code ?? (error is ArchiveDatabaseError ? .storageError : .unknown)
+            try? await performWrite { store in
+                try store.updateAccountSyncState(
+                    accountID: account.accountID,
+                    lastSyncAt: account.lastSyncAt,
+                    lastErrorCode: code
+                )
+            }
+            throw error
+        }
+    }
+
+    func reconcileObservations(_ descriptors: [ArchiveObservationDescriptor]) async throws -> [ObservationArchiveLink] {
+        guard !descriptors.isEmpty else { return [] }
+        return try await performWrite { store in
+            try ArchiveReconciler(store: store).reconcile(observations: descriptors)
+        }
+    }
+
+    func disconnectAccount(accountID: String) async throws {
+        try tokenStore.deleteToken(forAccountID: accountID)
+        guard databaseFileExists else { return }
+        try await performWrite { store in
+            try store.deleteAccount(id: accountID)
+        }
+    }
+
+    private func persistConnectedGitHubAccount(
+        user: GitHubAuthenticatedUser,
+        accessToken: String
+    ) async throws -> ConnectorAccount {
+        let normalizedHandle = user.normalizedHandle
+        let existing = try await performRead { store in
+            try store.account(providerID: Self.githubProviderID, accountHandle: normalizedHandle)
+        }
+        let accountID = existing?.accountID ?? "\(Self.githubProviderID):\(user.id)"
+        try tokenStore.saveToken(accessToken, forAccountID: accountID)
+
+        let capabilities = Array(githubConnector.capabilities).sorted { $0.rawValue < $1.rawValue }
+        let account = ConnectorAccount(
+            accountID: accountID,
+            providerID: Self.githubProviderID,
+            accountHandle: normalizedHandle,
+            enabledCapabilities: capabilities,
+            lastSyncAt: existing?.lastSyncAt,
+            lastErrorCode: nil
+        )
+        do {
+            try await performWrite { store in
+                try store.upsertAccount(account)
+            }
+        } catch {
+            if existing == nil {
+                try? tokenStore.deleteToken(forAccountID: accountID)
+            }
+            throw error
+        }
+        return account
+    }
+
+    private func resolveStore() throws -> ArchiveStore {
+        try lock.withLock {
+            if let openedStore {
+                return openedStore
+            }
+            let parent = databaseURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let created = try ArchiveStore(databaseURL: databaseURL)
+            openedStore = created
+            return created
+        }
+    }
+
+    private func performRead<T: Sendable>(
+        _ block: @escaping @Sendable (ArchiveStore) throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(throwing: ArchiveDatabaseError.databaseClosed)
+                    return
+                }
+                do {
+                    let store = try self.resolveStore()
+                    continuation.resume(returning: try block(store))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func performWrite<T: Sendable>(
+        _ block: @escaping @Sendable (ArchiveStore) throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async(flags: .barrier) { [weak self] in
+                guard let self else {
+                    continuation.resume(throwing: ArchiveDatabaseError.databaseClosed)
+                    return
+                }
+                do {
+                    let store = try self.resolveStore()
+                    continuation.resume(returning: try block(store))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 }
 #endif

@@ -54,6 +54,18 @@ struct AlertDetailSheet: View {
         NavigationStack {
             List {
                 notificationSection
+                AlertDetailThreadSection(
+                    observationID: entry.id,
+                    archiveRepository: dependencies.archiveRepository,
+                    initiallyExpanded: false,
+                    onOpenInApp: dependencies.canOpenAlertApp(entry.app)
+                        ? {
+                            dependencies.openAlertApp(entry.app) { message in
+                                showOpenAppFailure(message)
+                            }
+                        }
+                        : nil
+                )
                 followUpSection
                 calendarSection
                 AlertDetailWorkflowSection(

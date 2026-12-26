@@ -4,6 +4,8 @@ import SwiftUI
 struct SettingsScreen<CommunitySection: View>: View {
     let store: SettingsSyncStore
     var embedded: Bool = false
+    var archiveRepository: ArchiveRepository? = nil
+    var onToast: ((String) -> Void)? = nil
     var onShowWelcome: (() -> Void)? = nil
     var onOpenPrivacy: (() -> Void)? = nil
     let onSyncNow: () -> Void
@@ -68,6 +70,12 @@ struct SettingsScreen<CommunitySection: View>: View {
             }
 
             syncSection
+            if let archiveRepository {
+                ConnectedAccountsSection(
+                    archiveRepository: archiveRepository,
+                    onToast: onToast
+                )
+            }
             captureStatusSection
             deviceInfoSection
             communitySection()

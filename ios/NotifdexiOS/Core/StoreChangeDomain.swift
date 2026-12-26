@@ -15,6 +15,7 @@ public struct StoreChangeDomain: OptionSet, Sendable, Hashable {
     public static let rules     = StoreChangeDomain(rawValue: 1 << 4)
     public static let settings  = StoreChangeDomain(rawValue: 1 << 5)
     public static let sync      = StoreChangeDomain(rawValue: 1 << 6)
+    public static let archive   = StoreChangeDomain(rawValue: 1 << 7)
 
     public static let all: StoreChangeDomain = [
         .inbox,
@@ -23,7 +24,8 @@ public struct StoreChangeDomain: OptionSet, Sendable, Hashable {
         .notes,
         .rules,
         .settings,
-        .sync
+        .sync,
+        .archive
     ]
 }
 

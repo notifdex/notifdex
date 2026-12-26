@@ -13,6 +13,8 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17), .watchOS(.v10)],
     products: [
         .library(name: "NotifdexCore", targets: ["NotifdexCore"]),
+        .library(name: "NotifdexArchive", targets: ["NotifdexArchive"]),
+        .library(name: "NotifdexConnectors", targets: ["NotifdexConnectors"]),
         .executable(name: "notifdex-cli", targets: ["NotifdexCLI"]),
         .executable(name: "notifdex-mcp", targets: ["NotifdexMCP"]),
         .executable(name: "notifdex-capture", targets: ["NotifdexCapture"]),
@@ -21,10 +23,16 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CSQLite", pkgConfig: sqlitePkgConfig),
         .target(
-            name: "NotifdexCore",
+            name: "NotifdexArchive",
             dependencies: ["CSQLite"],
+            resources: [.copy("archive-schema.sql")]
+        ),
+        .target(
+            name: "NotifdexCore",
+            dependencies: ["CSQLite", "NotifdexArchive"],
             path: ".",
-            exclude: ["AGENTS.md", "LICENSE", "README.md", "VERSION", "Resources", "Sources/CSQLite", "Sources/NotifdexMac",
+            exclude: ["AGENTS.md", "LICENSE", "README.md", "VERSION", "Resources", "Sources/CSQLite",
+                      "Sources/NotifdexArchive", "Sources/NotifdexConnectors", "Sources/NotifdexMac",
                       "Sources/NotifdexCLI", "Sources/NotifdexMCP", "Sources/NotifdexCapture", "Sources/NotifdexApp",
                       "Tests", "contract-tests", "dist", "infra", "integrations", "ios", "spec", "tools", "docs", "website"],
             sources: [
@@ -80,12 +88,17 @@ let package = Package(
                 .copy("templates")
             ]
         ),
+        .target(name: "NotifdexConnectors", dependencies: ["NotifdexArchive"]),
         .target(name: "NotifdexMac", dependencies: ["NotifdexCore"]),
         .executableTarget(name: "NotifdexCLI", dependencies: ["NotifdexCore"]),
-        .executableTarget(name: "NotifdexMCP", dependencies: ["NotifdexCore"]),
+        .executableTarget(name: "NotifdexMCP", dependencies: ["NotifdexCore", "NotifdexArchive"]),
         .executableTarget(name: "NotifdexCapture", dependencies: ["NotifdexCore", "NotifdexMac"]),
-        .executableTarget(name: "NotifdexApp", dependencies: ["NotifdexCore", "NotifdexMac"]),
+        .executableTarget(name: "NotifdexApp", dependencies: ["NotifdexCore", "NotifdexMac", "NotifdexArchive", "NotifdexConnectors"]),
         .testTarget(name: "NotifdexCoreTests", dependencies: ["NotifdexCore", "CSQLite"]),
-        .testTarget(name: "NotifdexMacTests", dependencies: ["NotifdexMac", "NotifdexCore"])
+        .testTarget(name: "NotifdexMacTests", dependencies: ["NotifdexMac", "NotifdexCore"]),
+        .testTarget(name: "NotifdexArchiveTests", dependencies: ["NotifdexArchive", "NotifdexConnectors", "CSQLite"]),
+        .testTarget(name: "NotifdexConnectorsTests", dependencies: ["NotifdexConnectors", "NotifdexArchive"]),
+        .testTarget(name: "NotifdexMCPArchiveTests", dependencies: ["NotifdexCore", "NotifdexArchive"]),
+        .testTarget(name: "NotifdexArchiveIntegrationTests", dependencies: ["NotifdexCore", "NotifdexArchive", "NotifdexConnectors"])
     ]
 )

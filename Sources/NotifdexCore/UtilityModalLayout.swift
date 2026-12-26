@@ -65,6 +65,7 @@ public enum UtilityModalKind: String, CaseIterable, Hashable, Identifiable, Send
 public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Sendable {
     case recovery = "Recovery"
     case sync = "Sync"
+    case accounts = "Accounts"
     case storage = "Storage"
     case agents = "Agents"
     case appearance = "Appearance"
@@ -80,6 +81,7 @@ public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Send
         switch self {
         case .recovery: "Recovery"
         case .sync: "iOS & iCloud Sync"
+        case .accounts: "Connected Accounts"
         case .storage: "Storage & Cleanup"
         case .agents: "Local Agent Access"
         case .appearance: "Appearance"
@@ -92,6 +94,7 @@ public enum SettingsModalTab: String, CaseIterable, Hashable, Identifiable, Send
         switch self {
         case .recovery: "arrow.clockwise"
         case .sync: "icloud"
+        case .accounts: "link.circle"
         case .storage: "internaldrive"
         case .agents: "terminal"
         case .appearance: "paintpalette"

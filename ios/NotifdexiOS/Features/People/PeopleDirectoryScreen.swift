@@ -4,6 +4,7 @@ import SwiftUI
 struct PeopleDirectoryScreen: View {
     @Bindable var store: PeopleStore
     var alertActions: PersonProfileAlertActions = PersonProfileAlertActions()
+    var archiveRepository: ArchiveRepository? = nil
 
     @State private var navigationPath = NavigationPath()
     @State private var showingNewPersonSheet = false
@@ -163,7 +164,12 @@ struct PeopleDirectoryScreen: View {
     @ViewBuilder
     private func personDestination(for personID: String) -> some View {
         if let person = store.people.first(where: { $0.id == personID }) {
-            PersonProfileView(person: person, store: store, alertActions: alertActions)
+            PersonProfileView(
+                person: person,
+                store: store,
+                alertActions: alertActions,
+                archiveRepository: archiveRepository
+            )
         } else {
             ContentUnavailableView("Person Not Found", systemImage: "person.slash")
         }

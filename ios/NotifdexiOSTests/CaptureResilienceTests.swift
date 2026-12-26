@@ -75,7 +75,13 @@ final class CaptureResilienceTests: XCTestCase {
     /// and the next capture must persist it into `CaptureStore`.
     func testCaptureNotificationIntentSpoolsOnSQLiteBusyAndDrainsOnNextCapture() throws {
         let legacyStore = try NotificationStore(databaseURL: dbURL)
-        let service = CaptureService(store: legacyStore)
+        let coreURL = tempDir.appendingPathComponent("notifdex-core.db")
+        let fastCoreStore = try CaptureStore(
+            path: coreURL.path,
+            busyTimeoutMs: 100,
+            busyRetryPolicy: BusyRetryPolicy(maxAttempts: 2, baseDelayMs: 20, maxDelayMs: 50, maxElapsedMs: 250)
+        )
+        let service = CaptureService(store: legacyStore, coreStore: fastCoreStore, coreDatabaseURL: coreURL)
 
         // Acquire an exclusive SQLite write lock on notifdex-core.db from an external connection.
         var blockerDB: OpaquePointer?

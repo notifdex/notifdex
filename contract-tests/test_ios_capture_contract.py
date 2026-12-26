@@ -307,7 +307,7 @@ class IOSCaptureContractTests(unittest.TestCase):
         self.assertIn('Label("Watch Video Walkthrough"', guide_snippet)
         self.assertIn("onWatchWalkthrough()", guide_snippet)
 
-        self.assertIn("https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666", ui_sources)
+        self.assertIn("https://www.icloud.com/shortcuts/d7652e3b1e164775aeb7bff32e3413de", ui_sources)
         self.assertIn("https://notifdex.com/ios-setup", ui_sources)
         self.assertIn("func openSetupWalkthrough(", ui_sources)
         self.assertIn(".universalLinksOnly: true", ui_sources)

@@ -18,7 +18,7 @@ import struct NotifdexCore.SyncRunResult
 @MainActor
 @Observable
 final class AppDependencies {
-    static let shortcutInstallURL = URL(string: "https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666")!
+    static let shortcutInstallURL = URL(string: "https://www.icloud.com/shortcuts/d7652e3b1e164775aeb7bff32e3413de")!
     static let setupWalkthroughURL = URL(string: "https://notifdex.com/ios-setup")!
 
     @ObservationIgnored let service: CaptureService

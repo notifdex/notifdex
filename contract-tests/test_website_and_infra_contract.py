@@ -77,7 +77,7 @@ class WebsiteAndCloudflareInfraContractTests(unittest.TestCase):
         ios_setup_html = (src_dir / "ios-setup.html").read_text(encoding="utf-8")
         self.assertIn('rel="canonical" href="https://notifdex.com/ios-setup"', ios_setup_html)
         self.assertIn("https://apps.apple.com/us/app/notifdex/id6840114374", ios_setup_html)
-        self.assertIn("https://www.icloud.com/shortcuts/0ab793f12ebe4879a276d377e8cf3666", ios_setup_html)
+        self.assertIn("https://www.icloud.com/shortcuts/d7652e3b1e164775aeb7bff32e3413de", ios_setup_html)
         self.assertIn("Requires iOS 27 / iPadOS 27 or later", ios_setup_html)
         self.assertIn('id="ios-walkthrough-video"', ios_setup_html)
         self.assertIn('src="/ios-setup-walkthrough.mp4"', ios_setup_html)

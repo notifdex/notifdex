@@ -12,6 +12,7 @@ public enum CaptureIntentDiagnostics {
     public enum OutcomeCode: String, Sendable {
         case captured
         case duplicate
+        case queued
         case skippedEmpty = "skipped_empty"
         case skippedPaused = "skipped_paused"
         case skippedDisabled = "skipped_disabled"
@@ -25,6 +26,8 @@ public enum CaptureIntentDiagnostics {
                 return .captured
             case .duplicate:
                 return .duplicate
+            case .queued:
+                return .queued
             case .skipped(let reason):
                 switch reason {
                 case .emptyPayload:
@@ -165,15 +168,19 @@ public struct CaptureNotificationIntent: AppIntent {
         let titleValue = title
         let subtitleValue = subtitle
         let bodyValue = body
-        let message = try await Task.detached(priority: .userInitiated) {
-            try Self.execute(
-                app: appValue,
-                title: titleValue,
-                subtitle: subtitleValue,
-                body: bodyValue,
-                ingestServiceProvider: { try CaptureIngestService.resolveShared() }
-            )
-        }.value
+        let message = try await UIApplicationBackgroundTaskRunner.shared.withBackgroundTask(
+            name: "com.notifdex.ios.intent-capture"
+        ) {
+            try await Task.detached(priority: .userInitiated) {
+                try Self.execute(
+                    app: appValue,
+                    title: titleValue,
+                    subtitle: subtitleValue,
+                    body: bodyValue,
+                    ingestServiceProvider: { try CaptureIngestService.resolveShared() }
+                )
+            }.value
+        }
         return .result(value: message)
     }
 
@@ -242,6 +249,7 @@ public struct CaptureNotificationIntent: AppIntent {
         body: String?,
         receivedAt: Date = Date(),
         ingestServiceProvider: () throws -> CaptureIngestService,
+        fallbackSpool: PendingCaptureSpool? = nil,
         diagnosticSink: ((String) -> Void)? = nil
     ) throws -> String {
         let startedAt = DispatchTime.now().uptimeNanoseconds
@@ -249,19 +257,6 @@ public struct CaptureNotificationIntent: AppIntent {
             let now = DispatchTime.now().uptimeNanoseconds
             guard now >= startedAt else { return 0 }
             return Int((now - startedAt) / 1_000_000)
-        }
-
-        let ingestService: CaptureIngestService
-        do {
-            ingestService = try ingestServiceProvider()
-        } catch {
-            CaptureIntentDiagnostics.record(
-                outcome: .failedInit,
-                durationMs: elapsedMs(),
-                error: error,
-                sink: diagnosticSink
-            )
-            throw CaptureIntentError.from(error)
         }
 
         let payload = IncomingNotificationPayload(
@@ -273,6 +268,37 @@ public struct CaptureNotificationIntent: AppIntent {
             channel: .iosShortcuts,
             sourceMetadata: ["intent": "CaptureNotificationIntent"]
         )
+
+        let ingestService: CaptureIngestService
+        do {
+            ingestService = try ingestServiceProvider()
+        } catch {
+            if SQLiteBusyClassifier.isBusy(error),
+               let normalized = CaptureNormalizer.normalize(payload),
+               let spool = fallbackSpool ?? (try? PendingCaptureSpool.defaultShared()) {
+                do {
+                    try spool.append(payload)
+                    let outcome = CaptureOutcome.queued(appLabel: normalized.appLabel)
+                    CaptureIntentDiagnostics.record(
+                        outcome: .queued,
+                        durationMs: elapsedMs(),
+                        error: error,
+                        sink: diagnosticSink
+                    )
+                    return outcome.summaryMessage
+                } catch {
+                    // Fall through to report the original init failure if spooling also fails.
+                }
+            }
+            CaptureIntentDiagnostics.record(
+                outcome: .failedInit,
+                durationMs: elapsedMs(),
+                error: error,
+                sink: diagnosticSink
+            )
+            throw CaptureIntentError.from(error)
+        }
+
         do {
             let outcome = try ingestService.ingest(payload)
             CaptureIntentDiagnostics.record(

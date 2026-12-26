@@ -29,7 +29,7 @@ public final class NotificationStore: @unchecked Sendable {
         Self.applyBackgroundFriendlyProtection(to: databaseURL)
 
         do {
-            sqlite3_busy_timeout(db, 3000)
+            sqlite3_busy_timeout(db, 5000)
             try execute("PRAGMA foreign_keys = ON")
             try execute("PRAGMA journal_mode = WAL")
             Self.applyBackgroundFriendlyProtection(toDatabaseAt: databaseURL)
@@ -45,6 +45,15 @@ public final class NotificationStore: @unchecked Sendable {
     deinit {
         if let db {
             sqlite3_close(db)
+        }
+    }
+
+    /// Passively checkpoints the WAL without blocking other connections so locks are released
+    /// cleanly before iOS suspends the process.
+    public func checkpointWALPassive() {
+        queue.sync {
+            guard let db else { return }
+            _ = sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
         }
     }
 
@@ -460,10 +469,12 @@ public final class NotificationStore: @unchecked Sendable {
 
     private func execute(_ sql: String) throws {
         var errorMessage: UnsafeMutablePointer<CChar>?
-        guard sqlite3_exec(db, sql, nil, nil, &errorMessage) == SQLITE_OK else {
+        let rc = sqlite3_exec(db, sql, nil, nil, &errorMessage)
+        guard rc == SQLITE_OK else {
+            let code = db.map { sqlite3_errcode($0) } ?? rc
             let message = errorMessage.map { String(cString: $0) } ?? lastError().message
             sqlite3_free(errorMessage)
-            throw CaptureStoreError(message)
+            throw CaptureStoreError(message, sqliteCode: code)
         }
     }
 

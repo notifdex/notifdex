@@ -150,6 +150,15 @@ public final class CaptureService: @unchecked Sendable {
         try ingestService.ingest(payload)
     }
 
+    public var pendingSpool: PendingCaptureSpool {
+        ingestService.spool
+    }
+
+    @discardableResult
+    public func drainPendingSpoolIfNeeded() async -> PendingCaptureSpool.DrainSummary {
+        await ingestService.drainSpoolIfNeededAsync()
+    }
+
     // MARK: - Core Store Workflows (Shared with macOS)
 
     public static let defaultInboxPageSize = 200
@@ -1533,7 +1542,7 @@ public extension CaptureService {
             switch outcome {
             case .captured(let record), .duplicate(let record):
                 recordID = record.id
-            case .skipped:
+            case .skipped, .queued:
                 continue
             }
 

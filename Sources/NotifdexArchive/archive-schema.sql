@@ -1,4 +1,4 @@
--- Notifdex Archive Plane Schema (v1)
+-- Notifdex Archive Plane Schema (v2)
 -- Local-only WAL SQLite database (archive.sqlite), completely independent of capture.sqlite and CloudKit.
 -- Security invariant: NEVER store OAuth tokens, PATs, passwords, or credentials in this database.
 -- connector_cursors.cursor_token stores opaque pagination/sync cursors ONLY.
@@ -88,3 +88,27 @@ CREATE INDEX IF NOT EXISTS idx_observation_archive_links_conv
 
 CREATE INDEX IF NOT EXISTS idx_observation_archive_links_msg
     ON observation_archive_links (archive_message_id);
+
+CREATE TABLE IF NOT EXISTS writing_style_profiles (
+    scope_key TEXT PRIMARY KEY CHECK (length(scope_key) > 0),
+    style_notes TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reply_outbox (
+    client_idempotency_key TEXT PRIMARY KEY CHECK (length(client_idempotency_key) > 0),
+    message_id TEXT NOT NULL UNIQUE REFERENCES archive_messages(message_id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES archive_conversations(conversation_id) ON DELETE CASCADE,
+    account_id TEXT,
+    provider_id TEXT NOT NULL CHECK (length(provider_id) > 0),
+    retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
+    last_error_code TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reply_outbox_conversation
+    ON reply_outbox (conversation_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_reply_outbox_message
+    ON reply_outbox (message_id);

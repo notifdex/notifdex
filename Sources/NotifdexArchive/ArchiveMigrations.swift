@@ -7,7 +7,7 @@ private final class ArchiveBundleAnchor {}
 /// Authoritative DDL lives in `Sources/NotifdexArchive/archive-schema.sql` (bundled as a SwiftPM resource)
 /// with an identical embedded fallback so stripped app bundles never fail at runtime.
 public enum ArchiveMigrations {
-    public static let currentSchemaVersion: Int32 = 1
+    public static let currentSchemaVersion: Int32 = 2
 
     /// Locates the bundled `archive-schema.sql` resource if present in the runtime bundle graph.
     public static func bundledSchemaURL() -> URL? {
@@ -46,7 +46,7 @@ public enum ArchiveMigrations {
         return nil
     }
 
-    /// Loads the authoritative v1 schema SQL from the bundled `archive-schema.sql` resource,
+    /// Loads the authoritative full schema SQL from the bundled `archive-schema.sql` resource,
     /// falling back to the embedded mirror when running inside a host bundle without SwiftPM resource bundles.
     public static func loadSchemaSQL() throws -> String {
         if let url = bundledSchemaURL(),
@@ -54,10 +54,14 @@ public enum ArchiveMigrations {
            !sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return sql
         }
-        return embeddedSchemaV1SQL
+        return embeddedSchemaSQL
     }
 
     /// Runs all pending migrations idempotently inside a `BEGIN IMMEDIATE` transaction.
+    /// - Version 0 (fresh DB): executes the full v2 schema and sets `PRAGMA user_version = 2`.
+    /// - Version 1 (existing v1 DB): creates `writing_style_profiles`, `reply_outbox`, and indexes
+    ///   in place without disturbing any v1 rows, then sets `PRAGMA user_version = 2`.
+    /// - Version 2 (current): clean no-op.
     public static func migrate(database db: OpaquePointer) throws {
         let initialVersion = try ArchiveDatabase.scalarInt32(db, sql: "PRAGMA user_version", operation: "migrate_check_version")
         if initialVersion > currentSchemaVersion {
@@ -84,15 +88,32 @@ public enum ArchiveMigrations {
                 let rc = sqlite3_exec(db, schemaSQL, nil, nil, nil)
                 guard rc == SQLITE_OK else {
                     throw ArchiveDatabaseError.migrationFailed(
-                        version: 1,
+                        version: currentSchemaVersion,
                         sqliteCode: sqlite3_errcode(db),
                         extendedCode: sqlite3_extended_errcode(db)
                     )
                 }
-                let verRC = sqlite3_exec(db, "PRAGMA user_version = 1", nil, nil, nil)
+                let verRC = sqlite3_exec(db, "PRAGMA user_version = \(currentSchemaVersion)", nil, nil, nil)
                 guard verRC == SQLITE_OK else {
                     throw ArchiveDatabaseError.migrationFailed(
-                        version: 1,
+                        version: currentSchemaVersion,
+                        sqliteCode: sqlite3_errcode(db),
+                        extendedCode: sqlite3_extended_errcode(db)
+                    )
+                }
+            } else if lockedVersion == 1 {
+                let rc = sqlite3_exec(db, embeddedSchemaV1ToV2MigrationSQL, nil, nil, nil)
+                guard rc == SQLITE_OK else {
+                    throw ArchiveDatabaseError.migrationFailed(
+                        version: 2,
+                        sqliteCode: sqlite3_errcode(db),
+                        extendedCode: sqlite3_extended_errcode(db)
+                    )
+                }
+                let verRC = sqlite3_exec(db, "PRAGMA user_version = 2", nil, nil, nil)
+                guard verRC == SQLITE_OK else {
+                    throw ArchiveDatabaseError.migrationFailed(
+                        version: 2,
                         sqliteCode: sqlite3_errcode(db),
                         extendedCode: sqlite3_extended_errcode(db)
                     )
@@ -105,9 +126,36 @@ public enum ArchiveMigrations {
         }
     }
 
+    /// Incremental v1 -> v2 DDL executed when upgrading an existing v1 database in place.
+    internal static let embeddedSchemaV1ToV2MigrationSQL: String = """
+CREATE TABLE IF NOT EXISTS writing_style_profiles (
+    scope_key TEXT PRIMARY KEY CHECK (length(scope_key) > 0),
+    style_notes TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reply_outbox (
+    client_idempotency_key TEXT PRIMARY KEY CHECK (length(client_idempotency_key) > 0),
+    message_id TEXT NOT NULL UNIQUE REFERENCES archive_messages(message_id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES archive_conversations(conversation_id) ON DELETE CASCADE,
+    account_id TEXT,
+    provider_id TEXT NOT NULL CHECK (length(provider_id) > 0),
+    retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
+    last_error_code TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reply_outbox_conversation
+    ON reply_outbox (conversation_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_reply_outbox_message
+    ON reply_outbox (message_id);
+"""
+
     /// Byte-for-byte mirror of `archive-schema.sql`, verified in `NotifdexArchiveTests`.
-    internal static let embeddedSchemaV1SQL: String = """
--- Notifdex Archive Plane Schema (v1)
+    internal static let embeddedSchemaSQL: String = """
+-- Notifdex Archive Plane Schema (v2)
 -- Local-only WAL SQLite database (archive.sqlite), completely independent of capture.sqlite and CloudKit.
 -- Security invariant: NEVER store OAuth tokens, PATs, passwords, or credentials in this database.
 -- connector_cursors.cursor_token stores opaque pagination/sync cursors ONLY.
@@ -197,5 +245,29 @@ CREATE INDEX IF NOT EXISTS idx_observation_archive_links_conv
 
 CREATE INDEX IF NOT EXISTS idx_observation_archive_links_msg
     ON observation_archive_links (archive_message_id);
+
+CREATE TABLE IF NOT EXISTS writing_style_profiles (
+    scope_key TEXT PRIMARY KEY CHECK (length(scope_key) > 0),
+    style_notes TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reply_outbox (
+    client_idempotency_key TEXT PRIMARY KEY CHECK (length(client_idempotency_key) > 0),
+    message_id TEXT NOT NULL UNIQUE REFERENCES archive_messages(message_id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES archive_conversations(conversation_id) ON DELETE CASCADE,
+    account_id TEXT,
+    provider_id TEXT NOT NULL CHECK (length(provider_id) > 0),
+    retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
+    last_error_code TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reply_outbox_conversation
+    ON reply_outbox (conversation_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_reply_outbox_message
+    ON reply_outbox (message_id);
 """
 }

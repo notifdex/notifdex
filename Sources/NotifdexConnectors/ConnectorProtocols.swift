@@ -101,27 +101,29 @@ public extension HistorySyncConnector {
     }
 }
 
-/// Outbound reply draft payload reserved for Phase 2 native replies (#347).
-/// Phase 1 connectors are strictly read-only and never invoke send paths.
+/// Outbound reply draft payload for Phase 2 native replies (#347).
 public struct NativeReplyDraft: Equatable, Sendable {
     public let accountID: String
     public let conversationID: String
     public let providerThreadID: String
     public let bodyPlain: String
     public let inReplyToProviderMessageID: String?
+    public let clientIdempotencyKey: String
 
     public init(
         accountID: String,
         conversationID: String,
         providerThreadID: String,
         bodyPlain: String,
-        inReplyToProviderMessageID: String? = nil
+        inReplyToProviderMessageID: String? = nil,
+        clientIdempotencyKey: String = UUID().uuidString
     ) {
         self.accountID = accountID
         self.conversationID = conversationID
         self.providerThreadID = providerThreadID
         self.bodyPlain = bodyPlain
         self.inReplyToProviderMessageID = inReplyToProviderMessageID
+        self.clientIdempotencyKey = clientIdempotencyKey
     }
 }
 
@@ -129,14 +131,16 @@ public struct NativeReplyDraft: Equatable, Sendable {
 public struct NativeReplyReceipt: Equatable, Sendable {
     public let providerMessageID: String
     public let sentAt: Date
+    public let webURL: URL?
 
-    public init(providerMessageID: String, sentAt: Date) {
+    public init(providerMessageID: String, sentAt: Date, webURL: URL? = nil) {
         self.providerMessageID = providerMessageID
         self.sentAt = sentAt
+        self.webURL = webURL
     }
 }
 
-/// Phase 2 native reply capability contract (#347). Unused in read-only Phase 1.
+/// Phase 2 native reply capability contract (#347).
 public protocol NativeReplyConnector: ArchiveSource {
     func sendReply(_ draft: NativeReplyDraft) async throws -> NativeReplyReceipt
 }
@@ -146,18 +150,24 @@ public protocol NativeReplyConnector: ArchiveSource {
 public struct HandoffReplyTarget: Equatable, Sendable {
     public let providerID: String
     public let destinationURL: URL
+    public let fallbackURL: URL?
     public let supportsPrefilledDraft: Bool
+    public let requiresClipboardHandoff: Bool
     public let displayLabel: String
 
     public init(
         providerID: String,
         destinationURL: URL,
+        fallbackURL: URL? = nil,
         supportsPrefilledDraft: Bool = false,
+        requiresClipboardHandoff: Bool = true,
         displayLabel: String
     ) {
         self.providerID = providerID
         self.destinationURL = destinationURL
+        self.fallbackURL = fallbackURL
         self.supportsPrefilledDraft = supportsPrefilledDraft
+        self.requiresClipboardHandoff = requiresClipboardHandoff
         self.displayLabel = displayLabel
     }
 }

@@ -1,4 +1,5 @@
 #if os(macOS)
+import NotifdexArchive
 import NotifdexCore
 import SwiftUI
 
@@ -226,6 +227,9 @@ struct SettingsModalView: View {
                         syncingAccountIDs: model.syncingArchiveAccountIDs,
                         isMCPArchiveAccessEnabled: { model.isMCPArchiveAccessEnabled(forProvider: $0) },
                         onSetMCPArchiveAccess: { model.setMCPArchiveAccess($1, forProvider: $0) },
+                        onSetNativeReplyEnabled: { accountID, enabled in
+                            try await model.setArchiveNativeReplyEnabled(enabled, accountID: accountID)
+                        },
                         onConnectGitHubPAT: { pat in
                             try await model.connectGitHubArchiveAccount(pat: pat)
                         },
@@ -243,6 +247,25 @@ struct SettingsModalView: View {
                         },
                         onRefreshAccounts: {
                             await model.refreshArchiveAccountsAsync()
+                        }
+                    )
+                    MacWritingStyleSection(
+                        scopeKey: WritingStyleProfile.globalScopeKey,
+                        title: "Global Writing Style Notes",
+                        subtitle: "Stored locally in archive.sqlite to guide on-device reply drafts. Per-person notes override these defaults.",
+                        loadProfile: { [weak model] scopeKey in
+                            guard let model else { return nil }
+                            return try await model.loadWritingStyleProfile(scopeKey: scopeKey)
+                        },
+                        saveProfile: { [weak model] scopeKey, notes in
+                            guard let model else {
+                                throw ArchiveDatabaseError.databaseClosed
+                            }
+                            return try await model.saveWritingStyleProfile(scopeKey: scopeKey, styleNotes: notes)
+                        },
+                        deleteProfile: { [weak model] scopeKey in
+                            guard let model else { return }
+                            try await model.deleteWritingStyleProfile(scopeKey: scopeKey)
                         }
                     )
                 case .storage:

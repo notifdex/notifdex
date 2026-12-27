@@ -1,3 +1,4 @@
+import NotifdexArchive
 import NotifdexCore
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct SettingsScreen<CommunitySection: View>: View {
     var embedded: Bool = false
     var scrollToTopToken: Int = 0
     var archiveRepository: ArchiveRepository? = nil
+    var replyCoordinator: ArchiveReplyCoordinator? = nil
     var onToast: ((String) -> Void)? = nil
     var onShowWelcome: (() -> Void)? = nil
     var onOpenPrivacy: (() -> Void)? = nil
@@ -79,6 +81,13 @@ struct SettingsScreen<CommunitySection: View>: View {
                 if let archiveRepository {
                     ConnectedAccountsSection(
                         archiveRepository: archiveRepository,
+                        onToast: onToast
+                    )
+                }
+                if let replyCoordinator {
+                    WritingStyleSection(
+                        scopeKey: WritingStyleProfile.globalScopeKey,
+                        replyCoordinator: replyCoordinator,
                         onToast: onToast
                     )
                 }

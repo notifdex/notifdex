@@ -139,6 +139,7 @@ final class AppModel: ObservableObject {
     @Published var agentAccessError: String?
     @Published var archiveAccounts: [ConnectorAccount] = []
     @Published var syncingArchiveAccountIDs: Set<String> = []
+    @Published var archiveThreadRefreshRevision: Int = 0
     @Published var pendingAgentsWorkspaceRequestID = 0
     @Published var pendingPrivacyWorkspaceRequestID = 0
     @Published var privacyRuntimeStatus: PrivacyRuntimeStatus = PrivacyRuntimeStatus(platform: .macOS)
@@ -2186,6 +2187,18 @@ final class AppModel: ObservableObject {
         return account
     }
 
+    func notifyArchiveThreadChanged() {
+        archiveThreadRefreshRevision &+= 1
+    }
+
+    @discardableResult
+    func setArchiveNativeReplyEnabled(_ enabled: Bool, accountID: String) async throws -> ConnectorAccount {
+        let updated = try await archiveBackend.setNativeReplyEnabled(enabled, accountID: accountID)
+        await refreshArchiveAccountsAsync()
+        notifyArchiveThreadChanged()
+        return updated
+    }
+
     func syncArchiveAccount(accountID: String) async throws {
         syncingArchiveAccountIDs.insert(accountID)
         defer { syncingArchiveAccountIDs.remove(accountID) }
@@ -2199,6 +2212,7 @@ final class AppModel: ObservableObject {
                 }
             }
             await refreshArchiveAccountsAsync()
+            notifyArchiveThreadChanged()
         } catch {
             await refreshArchiveAccountsAsync()
             throw error
@@ -2208,6 +2222,130 @@ final class AppModel: ObservableObject {
     func disconnectArchiveAccount(accountID: String) async throws {
         try await archiveBackend.disconnectAccount(accountID: accountID)
         await refreshArchiveAccountsAsync()
+    }
+
+    // MARK: - Phase 2 Unified Reply, Drafting & Writing Style (#347, #351, #352)
+
+    func resolveReplyRoutePlan(
+        appID: String,
+        conversation: ArchiveConversation? = nil,
+        personHandles: [ContactChannelHandle] = [],
+        preferredChannel: CommunicationChannel? = nil,
+        threadWebURL: URL? = nil
+    ) async -> ReplyRoutePlan {
+        await archiveBackend.resolveReplyRoutePlan(
+            appID: appID,
+            conversation: conversation,
+            personHandles: personHandles,
+            preferredChannel: preferredChannel,
+            threadWebURL: threadWebURL
+        )
+    }
+
+    func loadPendingFailedOutboxEntry(conversationID: String) async -> ReplyOutboxEntry? {
+        await archiveBackend.pendingFailedOutboxEntry(conversationID: conversationID)
+    }
+
+    func generateGroundedReplyDrafts(
+        request: DraftAssemblyRequest,
+        fallbackContext: ReplyDraftContext
+    ) async throws -> ReplyDraftResult {
+        try await archiveBackend.generateGroundedReplyDrafts(
+            request: request,
+            fallbackContext: fallbackContext
+        )
+    }
+
+    func sendNativeReply(
+        draft: NativeReplyDraft,
+        providerID: String,
+        senderHandle: String = "self"
+    ) async throws -> MacNativeReplyOutcome {
+        try await archiveBackend.sendNativeReply(
+            draft: draft,
+            providerID: providerID,
+            senderHandle: senderHandle
+        )
+    }
+
+    func retryFailedReply(
+        clientIdempotencyKey: String,
+        accountID: String,
+        providerID: String,
+        providerThreadID: String
+    ) async throws -> MacNativeReplyOutcome {
+        try await archiveBackend.retryFailedReply(
+            clientIdempotencyKey: clientIdempotencyKey,
+            accountID: accountID,
+            providerID: providerID,
+            providerThreadID: providerThreadID
+        )
+    }
+
+    @discardableResult
+    func recordHandoffReply(
+        conversationID: String,
+        accountID: String? = nil,
+        appID: String,
+        providerThreadID: String? = nil,
+        subject: String = "",
+        senderHandle: String = "self",
+        bodyPlain: String,
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
+    ) async throws -> ArchiveMessage {
+        try await archiveBackend.recordHandoffReply(
+            conversationID: conversationID,
+            accountID: accountID,
+            appID: appID,
+            providerThreadID: providerThreadID,
+            subject: subject,
+            senderHandle: senderHandle,
+            bodyPlain: bodyPlain,
+            observationID: observationID,
+            participants: participants
+        )
+    }
+
+    /// Reads saved `PersonNote` records for `personID` read-only off-main-actor for on-device draft grounding (#351).
+    func loadPersonNotesSummaryReadOnly(personID: String, limit: Int = 5) async -> String? {
+        let trimmedID = personID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else { return nil }
+        let clampedLimit = max(1, min(limit, 20))
+        return await withCheckedContinuation { continuation in
+            worker.withStore({ db in
+                let notes = try db.personNotes(for: trimmedID)
+                let formatted = notes.prefix(clampedLimit).compactMap { note -> String? in
+                    let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let body = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty && !body.isEmpty { return "\(title): \(body)" }
+                    if !body.isEmpty { return body }
+                    if !title.isEmpty { return title }
+                    return nil
+                }.joined(separator: "\n")
+                return formatted.isEmpty ? nil : formatted
+            }, completion: { result in
+                switch result {
+                case .success(let summary):
+                    continuation.resume(returning: summary)
+                case .failure:
+                    continuation.resume(returning: nil)
+                }
+            })
+        }
+    }
+
+    func loadWritingStyleProfile(scopeKey: String) async throws -> WritingStyleProfile? {
+        try await archiveBackend.writingStyleProfile(scopeKey: scopeKey)
+    }
+
+    @discardableResult
+    func saveWritingStyleProfile(scopeKey: String, styleNotes: String) async throws -> WritingStyleProfile {
+        try await archiveBackend.saveWritingStyleProfile(scopeKey: scopeKey, styleNotes: styleNotes)
+    }
+
+    func deleteWritingStyleProfile(scopeKey: String) async throws {
+        try await archiveBackend.deleteWritingStyleProfile(scopeKey: scopeKey)
     }
 
     func scheduleDebouncedArchiveSyncIfDue(debounceSeconds: TimeInterval = 300) {
@@ -2271,6 +2409,9 @@ private final class MacArchiveBackend: @unchecked Sendable {
     private let tokenStore: KeychainTokenStore
     private let githubAuthClient: GitHubDeviceAuthClient
     private let githubConnector: GitHubConnector
+    private let githubReplyConnector: GitHubReplyConnector
+    private let replyRouter: ReplyRouter
+    private let draftEngine: ReplyDraftEngine
     private let queue = DispatchQueue(
         label: "com.notifdex.macos.archive.db",
         qos: .userInitiated,
@@ -2288,6 +2429,15 @@ private final class MacArchiveBackend: @unchecked Sendable {
             tokenStore: store,
             configuration: GitHubConnectorConfiguration(cursorScope: Self.cursorScope)
         )
+        let replyConnector = GitHubReplyConnector(tokenStore: store)
+        self.githubReplyConnector = replyConnector
+        var handoffProviders = ClosedAppsHandoffProvider.allProviders()
+        handoffProviders[replyConnector.providerID] = replyConnector
+        self.replyRouter = ReplyRouter(
+            nativeProviders: [replyConnector.providerID: replyConnector],
+            handoffProviders: handoffProviders
+        )
+        self.draftEngine = ReplyDraftEngine.makeOnDeviceGroundedEngine()
     }
 
     deinit {
@@ -2384,12 +2534,244 @@ private final class MacArchiveBackend: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    func setNativeReplyEnabled(_ enabled: Bool, accountID: String) async throws -> ConnectorAccount {
+        let trimmedID = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "account_id")
+        }
+        return try await performWrite { store in
+            try store.setAccountCapability(.nativeReply, enabled: enabled, accountID: trimmedID)
+        }
+    }
+
     func disconnectAccount(accountID: String) async throws {
         try tokenStore.deleteToken(forAccountID: accountID)
         guard databaseFileExists else { return }
         try await performWrite { store in
             try store.deleteAccount(id: accountID)
         }
+    }
+
+    func resolveReplyRoutePlan(
+        appID: String,
+        conversation: ArchiveConversation?,
+        personHandles: [ContactChannelHandle],
+        preferredChannel: CommunicationChannel?,
+        threadWebURL: URL?
+    ) async -> ReplyRoutePlan {
+        let accounts = (try? await listAccountsIfDatabaseExists()) ?? []
+        return replyRouter.resolve(
+            appID: appID,
+            conversation: conversation,
+            connectedAccounts: accounts,
+            personHandles: personHandles,
+            preferredChannel: preferredChannel,
+            threadWebURL: threadWebURL
+        )
+    }
+
+    func pendingFailedOutboxEntry(conversationID: String) async -> ReplyOutboxEntry? {
+        guard databaseFileExists else { return nil }
+        let entries = (try? await performRead { store in
+            try store.outboxEntries(conversationID: conversationID)
+        }) ?? []
+        return entries.last(where: { $0.lastErrorCode != nil })
+    }
+
+    func generateGroundedReplyDrafts(
+        request: DraftAssemblyRequest,
+        fallbackContext: ReplyDraftContext
+    ) async throws -> ReplyDraftResult {
+        let assembled: ReplyDraftContext
+        if databaseFileExists {
+            assembled = try await performRead { store in
+                let grounded = try DraftContextAssembler(store: store).assemble(request: request)
+                let mergedMessages = grounded.recentMessages.isEmpty
+                    ? fallbackContext.recentMessages
+                    : grounded.recentMessages
+                if grounded.recentMessages == mergedMessages {
+                    return grounded
+                }
+                return DraftContextAssembler.assemble(
+                    request: request,
+                    conversationSubject: grounded.conversationSubject ?? fallbackContext.conversationSubject,
+                    recentMessages: mergedMessages,
+                    globalStyleNotes: grounded.globalStyleNotes ?? fallbackContext.globalStyleNotes,
+                    personStyleNotes: grounded.personStyleNotes ?? fallbackContext.personStyleNotes
+                )
+            }
+        } else {
+            assembled = DraftContextAssembler.assemble(
+                request: request,
+                conversationSubject: fallbackContext.conversationSubject,
+                recentMessages: fallbackContext.recentMessages,
+                globalStyleNotes: fallbackContext.globalStyleNotes,
+                personStyleNotes: fallbackContext.personStyleNotes
+            )
+        }
+        let engine = self.draftEngine
+        return try await Task.detached(priority: .userInitiated) {
+            try await engine.generateDrafts(context: assembled)
+        }.value
+    }
+
+    func sendNativeReply(
+        draft: NativeReplyDraft,
+        providerID: String,
+        senderHandle: String
+    ) async throws -> MacNativeReplyOutcome {
+        let normalizedProvider = ArchiveHandleNormalizer.normalize(providerID)
+        guard normalizedProvider == Self.githubProviderID else {
+            throw ConnectorError(code: .unsupportedCapability, context: "macos_native_reply_provider_unsupported")
+        }
+        _ = try await performWrite { store in
+            try store.insertOptimisticReply(
+                conversationID: draft.conversationID,
+                accountID: draft.accountID,
+                providerID: normalizedProvider,
+                senderHandle: senderHandle,
+                bodyPlain: draft.bodyPlain,
+                clientIdempotencyKey: draft.clientIdempotencyKey
+            )
+        }
+        do {
+            let receipt = try await githubReplyConnector.sendReply(draft)
+            let confirmed = try await performWrite { store in
+                try store.confirmSentReply(
+                    clientIdempotencyKey: draft.clientIdempotencyKey,
+                    providerMessageID: receipt.providerMessageID,
+                    sentAt: receipt.sentAt
+                )
+            }
+            return .sent(message: confirmed, receipt: receipt)
+        } catch {
+            let code = Self.classifyReplyErrorCode(error)
+            let failed = try await performWrite { store in
+                try store.markReplyFailed(
+                    clientIdempotencyKey: draft.clientIdempotencyKey,
+                    errorCode: code
+                )
+            }
+            return .failed(outboxEntry: failed, errorCode: code)
+        }
+    }
+
+    func retryFailedReply(
+        clientIdempotencyKey: String,
+        accountID: String,
+        providerID: String,
+        providerThreadID: String
+    ) async throws -> MacNativeReplyOutcome {
+        let normalizedProvider = ArchiveHandleNormalizer.normalize(providerID)
+        guard normalizedProvider == Self.githubProviderID else {
+            throw ConnectorError(code: .unsupportedCapability, context: "macos_native_reply_provider_unsupported")
+        }
+        let prepared = try await performWrite { store in
+            try store.prepareReplyRetry(clientIdempotencyKey: clientIdempotencyKey)
+        }
+        let retryDraft = NativeReplyDraft(
+            accountID: accountID,
+            conversationID: prepared.message.conversationID,
+            providerThreadID: providerThreadID,
+            bodyPlain: prepared.message.bodyPlain,
+            clientIdempotencyKey: prepared.outboxEntry.clientIdempotencyKey
+        )
+        do {
+            let receipt = try await githubReplyConnector.sendReply(retryDraft)
+            let confirmed = try await performWrite { store in
+                try store.confirmSentReply(
+                    clientIdempotencyKey: prepared.outboxEntry.clientIdempotencyKey,
+                    providerMessageID: receipt.providerMessageID,
+                    sentAt: receipt.sentAt
+                )
+            }
+            return .sent(message: confirmed, receipt: receipt)
+        } catch {
+            let code = Self.classifyReplyErrorCode(error)
+            let failed = try await performWrite { store in
+                try store.markReplyFailed(
+                    clientIdempotencyKey: prepared.outboxEntry.clientIdempotencyKey,
+                    errorCode: code
+                )
+            }
+            return .failed(outboxEntry: failed, errorCode: code)
+        }
+    }
+
+    func recordHandoffReply(
+        conversationID: String,
+        accountID: String?,
+        appID: String,
+        providerThreadID: String?,
+        subject: String,
+        senderHandle: String,
+        bodyPlain: String,
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
+    ) async throws -> ArchiveMessage {
+        try await performWrite { store in
+            try store.recordHandoffReply(
+                conversationID: conversationID,
+                accountID: accountID,
+                appID: appID,
+                providerThreadID: providerThreadID,
+                subject: subject,
+                senderHandle: senderHandle,
+                bodyPlain: bodyPlain,
+                observationID: observationID,
+                participants: participants
+            )
+        }
+    }
+
+    func writingStyleProfile(scopeKey: String) async throws -> WritingStyleProfile? {
+        guard databaseFileExists else { return nil }
+        return try await performRead { store in
+            try store.writingStyleProfile(scopeKey: scopeKey)
+        }
+    }
+
+    func saveWritingStyleProfile(scopeKey: String, styleNotes: String) async throws -> WritingStyleProfile {
+        let profile = WritingStyleProfile(
+            scopeKey: scopeKey,
+            styleNotes: styleNotes.trimmingCharacters(in: .whitespacesAndNewlines),
+            updatedAt: Date()
+        )
+        try await performWrite { store in
+            try store.upsertWritingStyleProfile(profile)
+        }
+        return profile
+    }
+
+    func deleteWritingStyleProfile(scopeKey: String) async throws {
+        guard databaseFileExists else { return }
+        try await performWrite { store in
+            try store.deleteWritingStyleProfile(scopeKey: scopeKey)
+        }
+    }
+
+    private static func classifyReplyErrorCode(_ error: Error) -> ConnectorErrorCode {
+        if let connectorError = error as? ConnectorError {
+            return connectorError.code
+        }
+        if error is ArchiveDatabaseError {
+            return .storageError
+        }
+        if error is CancellationError {
+            return .cancelled
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut:
+                return .timeout
+            case .cancelled:
+                return .cancelled
+            default:
+                return .networkUnavailable
+            }
+        }
+        return .unknown
     }
 
     private func persistConnectedGitHubAccount(
@@ -2403,7 +2785,11 @@ private final class MacArchiveBackend: @unchecked Sendable {
         let accountID = existing?.accountID ?? "\(Self.githubProviderID):\(user.id)"
         try tokenStore.saveToken(accessToken, forAccountID: accountID)
 
-        let capabilities = Array(githubConnector.capabilities).sorted { $0.rawValue < $1.rawValue }
+        var capabilitySet = Set(githubConnector.capabilities)
+        if let existing, existing.enabledCapabilities.contains(.nativeReply) {
+            capabilitySet.insert(.nativeReply)
+        }
+        let capabilities = capabilitySet.sorted { $0.rawValue < $1.rawValue }
         let account = ConnectorAccount(
             accountID: accountID,
             providerID: Self.githubProviderID,

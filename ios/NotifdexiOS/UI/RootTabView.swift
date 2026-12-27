@@ -105,7 +105,9 @@ struct RootTabView: View {
             PeopleDirectoryScreen(
                 store: dependencies.peopleStore,
                 alertActions: peopleAlertActions,
-                archiveRepository: dependencies.archiveRepository
+                archiveRepository: dependencies.archiveRepository,
+                replyCoordinator: dependencies.replyCoordinator,
+                onToast: { dependencies.showToast($0) }
             )
             .tabItem {
                 Label("People", systemImage: "person.2.fill")
@@ -309,6 +311,7 @@ private struct SetupHubView: View {
                         embedded: true,
                         scrollToTopToken: scrollToTopToken,
                         archiveRepository: dependencies.archiveRepository,
+                        replyCoordinator: dependencies.replyCoordinator,
                         onToast: { dependencies.showToast($0) },
                         onShowWelcome: onShowWelcome,
                         onOpenPrivacy: { section = .privacy },

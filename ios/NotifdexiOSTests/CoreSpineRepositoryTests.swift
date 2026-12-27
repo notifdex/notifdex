@@ -1,4 +1,6 @@
 import Foundation
+import NotifdexArchive
+import NotifdexConnectors
 import NotifdexCore
 import XCTest
 @testable import NotifdexiOS
@@ -434,5 +436,120 @@ final class CoreSpineRepositoryTests: XCTestCase {
         XCTAssertGreaterThan(result.syncedAt, 0)
         XCTAssertTrue(transport.writeSucceededDuringPull, "writeQueue must be released during transport.pull")
         XCTAssertTrue(transport.writeSucceededDuringPush, "writeQueue must be released during transport.push")
+    }
+
+    func testSharedLazyArchiveStoreToggleNativeReplyHandoffAttributionAndPersonNotesSummary() async throws {
+        let service = try makeService()
+        let archiveURL = tempDir.appendingPathComponent("shared-archive.sqlite")
+        let openCounterLock = NSLock()
+        var openCount = 0
+        let tokenStore = InMemoryTokenStore(initialTokens: ["github:77": "ghp_ios_shared_test"])
+        let githubReplyConnector = GitHubReplyConnector(tokenStore: tokenStore)
+
+        let archiveRepo = ArchiveRepository(
+            storeFactory: {
+                openCounterLock.withLock { openCount += 1 }
+                return try ArchiveStore(databaseURL: archiveURL)
+            },
+            changeBus: service.changeBus,
+            tokenStore: tokenStore
+        )
+        var handoffProviders = ClosedAppsHandoffProvider.allProviders()
+        handoffProviders[githubReplyConnector.providerID] = githubReplyConnector
+        let replyCoordinator = ArchiveReplyCoordinator(
+            archiveRepository: archiveRepo,
+            nativeProviders: [githubReplyConnector.providerID: githubReplyConnector],
+            handoffProviders: handoffProviders
+        )
+        defer { archiveRepo.closeStore() }
+
+        // Cold-launch invariant: zero ArchiveStore opens on init.
+        XCTAssertFalse(archiveRepo.isStoreOpened)
+        XCTAssertFalse(replyCoordinator.isStoreOpened)
+        XCTAssertEqual(openCounterLock.withLock { openCount }, 0)
+
+        // Seed a Phase 1 read-only GitHub account + conversation via the shared store.
+        let conversation = ArchiveConversation(
+            conversationID: "github:77::github:notifdex/notifdex#443",
+            accountID: "github:77",
+            appID: "GitHub",
+            providerThreadID: "github:notifdex/notifdex#443",
+            subject: "Phase 2 Shared Store",
+            lastMessageAt: Date(timeIntervalSince1970: 1_766_900_000)
+        )
+        try await archiveRepo.performStoreWrite { store in
+            try store.upsertAccount(ConnectorAccount(
+                accountID: "github:77",
+                providerID: "github",
+                accountHandle: "github:octocat",
+                enabledCapabilities: [.historyRead, .threadHydration]
+            ))
+            try store.upsertConversation(conversation)
+        }
+
+        // Both repository and coordinator share the single lazy ArchiveStore instance.
+        XCTAssertTrue(archiveRepo.isStoreOpened)
+        XCTAssertTrue(replyCoordinator.isStoreOpened)
+        XCTAssertEqual(openCounterLock.withLock { openCount }, 1)
+
+        let initialPlan = try await replyCoordinator.resolveReplyRoutePlan(
+            appID: "GitHub",
+            conversation: conversation
+        )
+        XCTAssertFalse(initialPlan.canReplyNatively)
+        XCTAssertEqual(openCounterLock.withLock { openCount }, 1)
+
+        // Toggle .nativeReply ON -> publishes .archive and switches ReplyRoutePlan to .nativeAPI.
+        let archiveBusExpectation = expectation(description: "StoreChangeBus emits .archive on native reply toggle")
+        let busTask = Task {
+            for await _ in archiveRepo.changeBus.events(matching: .archive) {
+                archiveBusExpectation.fulfill()
+                break
+            }
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        let enabledAccount = try await archiveRepo.setNativeReplyEnabled(true, accountID: "github:77")
+        XCTAssertTrue(enabledAccount.enabledCapabilities.contains(.nativeReply))
+        await fulfillment(of: [archiveBusExpectation], timeout: 2.0)
+        busTask.cancel()
+
+        let nativePlan = try await replyCoordinator.resolveReplyRoutePlan(
+            appID: "GitHub",
+            conversation: conversation
+        )
+        XCTAssertTrue(nativePlan.canReplyNatively)
+        XCTAssertEqual(openCounterLock.withLock { openCount }, 1)
+
+        // Handoff reply with observationID + participants surfaces in both thread and handle timeline.
+        let participants = ArchiveRepository.handoffParticipants(
+            conversationID: "handoff::obs::501",
+            appID: "WhatsApp",
+            personHandles: [ContactChannelHandle(platform: "WhatsApp", identifier: "+14155550199")],
+            displayName: "Alex Rivera"
+        )
+        _ = try await replyCoordinator.recordHandoffReply(
+            conversationID: "handoff::obs::501",
+            appID: "WhatsApp",
+            subject: "Alex Rivera",
+            senderHandle: "self",
+            bodyPlain: "Sending handoff from iOS test",
+            observationID: 501,
+            participants: participants
+        )
+        let fetchedThread = try await archiveRepo.threadForObservation(501)
+        XCTAssertEqual(fetchedThread?.messages.count, 1)
+        let fetchedTimeline = try await archiveRepo.timelineForHandles(["whatsapp:+14155550199"])
+        XCTAssertEqual(fetchedTimeline.count, 1)
+        XCTAssertEqual(openCounterLock.withLock { openCount }, 1)
+
+        // Read-only PersonNotes summary off-main-actor via PeopleRepository.
+        let personID = try await service.peopleRepository.createPerson(name: "Alex Rivera")
+        try await service.peopleRepository.addPersonNote(
+            personID: personID,
+            title: "Preferences",
+            body: "Prefers concise updates before noon"
+        )
+        let summary = try await service.peopleRepository.fetchPersonNotesSummary(personID: personID)
+        XCTAssertEqual(summary, "Preferences: Prefers concise updates before noon")
     }
 }

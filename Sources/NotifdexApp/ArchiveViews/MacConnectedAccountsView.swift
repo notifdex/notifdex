@@ -21,6 +21,7 @@ final class MacConnectedAccountsFormState: ObservableObject {
     @Published var activeDeviceCode: GitHubDeviceCodeResponse?
     @Published var isPollingDeviceAuth = false
     @Published var localSyncingIDs: Set<String> = []
+    @Published var updatingNativeReplyIDs: Set<String> = []
     @Published var inlineErrorCode: ConnectorErrorCode?
     @Published var statusNotice: String?
     @Published var pendingDisconnectAccount: ConnectorAccount?
@@ -49,6 +50,7 @@ struct MacConnectedAccountsView: View {
     let defaultGitHubClientID: String
     let isMCPArchiveAccessEnabled: (String) -> Bool
     let onSetMCPArchiveAccess: (String, Bool) -> Void
+    let onSetNativeReplyEnabled: (@Sendable (String, Bool) async throws -> ConnectorAccount)?
     let onConnectGitHubPAT: @Sendable (String) async throws -> ConnectorAccount
     let onStartGitHubDeviceAuth: @Sendable (String) async throws -> GitHubDeviceCodeResponse
     let onCompleteGitHubDeviceAuth: @Sendable (String, GitHubDeviceCodeResponse) async throws -> ConnectorAccount
@@ -67,6 +69,7 @@ struct MacConnectedAccountsView: View {
         defaultGitHubClientID: String = "",
         isMCPArchiveAccessEnabled: @escaping (String) -> Bool = { _ in false },
         onSetMCPArchiveAccess: @escaping (String, Bool) -> Void = { _, _ in },
+        onSetNativeReplyEnabled: (@Sendable (String, Bool) async throws -> ConnectorAccount)? = nil,
         onConnectGitHubPAT: @escaping @Sendable (String) async throws -> ConnectorAccount,
         onStartGitHubDeviceAuth: @escaping @Sendable (String) async throws -> GitHubDeviceCodeResponse,
         onCompleteGitHubDeviceAuth: @escaping @Sendable (String, GitHubDeviceCodeResponse) async throws -> ConnectorAccount,
@@ -79,6 +82,7 @@ struct MacConnectedAccountsView: View {
         self.defaultGitHubClientID = defaultGitHubClientID
         self.isMCPArchiveAccessEnabled = isMCPArchiveAccessEnabled
         self.onSetMCPArchiveAccess = onSetMCPArchiveAccess
+        self.onSetNativeReplyEnabled = onSetNativeReplyEnabled
         self.onConnectGitHubPAT = onConnectGitHubPAT
         self.onStartGitHubDeviceAuth = onStartGitHubDeviceAuth
         self.onCompleteGitHubDeviceAuth = onCompleteGitHubDeviceAuth
@@ -234,6 +238,29 @@ struct MacConnectedAccountsView: View {
                 .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                 .controlSize(.small)
                 .disabled(isSyncing)
+            }
+
+            if account.providerID.lowercased() == "github" {
+                let isUpdatingReply = formState.updatingNativeReplyIDs.contains(account.accountID)
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle(
+                        "Enable In-App Replies",
+                        isOn: Binding(
+                            get: { account.enabledCapabilities.contains(.nativeReply) },
+                            set: { enabled in
+                                Task { await setNativeReply(enabled, for: account) }
+                            }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .font(.callout)
+                    .disabled(isSyncing || isUpdatingReply || onSetNativeReplyEnabled == nil)
+
+                    Text("Default off. Post GitHub comments directly from Notifdex. Requires repo (or public_repo) scope on your Classic PAT or OAuth App.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -442,6 +469,23 @@ struct MacConnectedAccountsView: View {
             try await onSyncAccount(account.accountID)
             await onRefreshAccounts?()
             formState.statusNotice = "Synced \(providerDisplayName(account.providerID)) archive."
+        } catch {
+            await onRefreshAccounts?()
+            formState.inlineErrorCode = extractErrorCode(error)
+        }
+    }
+
+    private func setNativeReply(_ enabled: Bool, for account: ConnectorAccount) async {
+        guard let onSetNativeReplyEnabled else { return }
+        formState.inlineErrorCode = nil
+        formState.updatingNativeReplyIDs.insert(account.accountID)
+        defer { formState.updatingNativeReplyIDs.remove(account.accountID) }
+        do {
+            _ = try await onSetNativeReplyEnabled(account.accountID, enabled)
+            await onRefreshAccounts?()
+            formState.statusNotice = enabled
+                ? "In-app replies enabled for \(providerDisplayName(account.providerID))."
+                : "In-app replies disabled for \(providerDisplayName(account.providerID))."
         } catch {
             await onRefreshAccounts?()
             formState.inlineErrorCode = extractErrorCode(error)

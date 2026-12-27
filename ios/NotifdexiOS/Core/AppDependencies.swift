@@ -30,6 +30,7 @@ final class AppDependencies {
     @ObservationIgnored let notesRepository: NotesRepository
     @ObservationIgnored let settingsSyncRepository: SettingsSyncRepository
     @ObservationIgnored let archiveRepository: ArchiveRepository
+    @ObservationIgnored let replyCoordinator: ArchiveReplyCoordinator
     @ObservationIgnored let contactAvatarCache: ContactAvatarCache
     @ObservationIgnored let backgroundTaskRunner: any BackgroundTaskRunning
     @ObservationIgnored let isScreenshotDemo: Bool
@@ -90,6 +91,16 @@ final class AppDependencies {
             connectors: [githubConnector.providerID: githubConnector]
         )
         self.archiveRepository = repo
+
+        let githubReplyConnector = GitHubReplyConnector(tokenStore: archiveTokenStore)
+        var handoffProviders = ClosedAppsHandoffProvider.allProviders()
+        handoffProviders[githubReplyConnector.providerID] = githubReplyConnector
+        self.replyCoordinator = ArchiveReplyCoordinator(
+            archiveRepository: repo,
+            nativeProviders: [githubReplyConnector.providerID: githubReplyConnector],
+            handoffProviders: handoffProviders,
+            draftEngine: ReplyDraftEngine.makeOnDeviceGroundedEngine()
+        )
 
         // Wire read-only post-sync reconciliation without touching CaptureStore or opening SQLite eagerly.
         let inboxRepoForReconcile = service.inboxRepository
@@ -194,6 +205,7 @@ final class AppDependencies {
         backgroundSuspensionTask?.cancel()
         archiveSyncTask?.cancel()
         archiveRepository.closeStore()
+        replyCoordinator.closeStore()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
         }

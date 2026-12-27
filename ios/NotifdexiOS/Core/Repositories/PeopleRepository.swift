@@ -178,6 +178,28 @@ public final class PeopleRepository: @unchecked Sendable {
         }
     }
 
+    /// Reads saved `PersonNote` records for `personID` read-only off-main-actor and returns a bounded summary
+    /// for grounding on-device reply drafts (#351).
+    public func fetchPersonNotesSummary(personID: String, limit: Int = 5) async throws -> String? {
+        let trimmedID = personID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else { return nil }
+        let clampedLimit = max(1, min(limit, 20))
+        return try await coordinator.read(domain: .people) { store in
+            let notes = try store.personNotes(for: trimmedID)
+            let formatted = notes.prefix(clampedLimit).compactMap { note -> String? in
+                let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let body = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty && !body.isEmpty {
+                    return "\(title): \(body)"
+                }
+                if !body.isEmpty { return body }
+                if !title.isEmpty { return title }
+                return nil
+            }.joined(separator: "\n")
+            return formatted.isEmpty ? nil : formatted
+        }
+    }
+
     public func fetchAppleContactAvatarData(for personID: String) async throws -> Data? {
         coordinator.recordRead(domain: .people)
         return try await Self.loadAvatarBlob(personID: personID, databasePath: coordinator.coreDatabaseURL.path)

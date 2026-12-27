@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import NotifdexArchive
+import NotifdexConnectors
 import SwiftUI
 import NotifdexCore
 import NotifdexMac
@@ -299,11 +300,24 @@ extension WorkflowView {
             }
             MacAlertThreadSection(
                 observationID: alert.id,
+                reloadRevision: appModel.archiveThreadRefreshRevision,
                 initiallyExpanded: false,
                 onOpenInApp: InboxDestination.canOpen(alert.app) ? { model.open(alert) } : nil,
                 loadThread: { [weak appModel] observationID in
                     guard let appModel else { return nil }
                     return try await appModel.loadArchiveThread(forObservationID: observationID)
+                }
+            )
+            MacAlertReplySection(
+                alert: alert,
+                personHandles: alert.personID.map { personID in
+                    let ids = model.cardID == personID ? model.identities : (model.allIdentities[personID] ?? [])
+                    return ids.map { ContactChannelHandle(platform: $0.platform, identifier: $0.identifier) }
+                } ?? [],
+                appModel: appModel,
+                reloadRevision: appModel.archiveThreadRefreshRevision,
+                onReplyCompleted: { _ in
+                    appModel.notifyArchiveThreadChanged()
                 }
             )
             if model.mode == .hidden {

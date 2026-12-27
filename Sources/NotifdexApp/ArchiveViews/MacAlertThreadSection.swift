@@ -23,6 +23,7 @@ final class MacAlertThreadSectionState: ObservableObject {
 @MainActor
 struct MacAlertThreadSection: View {
     private let observationID: Int64?
+    private let reloadRevision: Int
     private let preloadedThread: ArchiveThread?
     private let loadThread: (@Sendable (Int64) async throws -> ArchiveThread?)?
     private let onOpenInApp: (() -> Void)?
@@ -39,6 +40,7 @@ struct MacAlertThreadSection: View {
         onOpenInApp: (() -> Void)? = nil
     ) {
         self.observationID = nil
+        self.reloadRevision = 0
         self.preloadedThread = thread
         self.loadThread = nil
         self.onOpenInApp = onOpenInApp
@@ -53,11 +55,13 @@ struct MacAlertThreadSection: View {
     /// Asynchronously fetches the linked thread for `observationID` using an off-main-actor loader.
     init(
         observationID: Int64,
+        reloadRevision: Int = 0,
         initiallyExpanded: Bool = false,
         onOpenInApp: (() -> Void)? = nil,
         loadThread: @escaping @Sendable (Int64) async throws -> ArchiveThread?
     ) {
         self.observationID = observationID
+        self.reloadRevision = reloadRevision
         self.preloadedThread = nil
         self.loadThread = loadThread
         self.onOpenInApp = onOpenInApp
@@ -102,7 +106,7 @@ struct MacAlertThreadSection: View {
                 .notifdexSurface(.card)
             }
         }
-        .task(id: observationID) {
+        .task(id: "\(observationID.map(String.init) ?? "none")::\(reloadRevision)") {
             await fetchThreadIfNeeded()
         }
     }

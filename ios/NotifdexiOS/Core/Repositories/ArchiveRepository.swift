@@ -141,6 +141,39 @@ public final class ArchiveRepository: @unchecked Sendable {
         return normalizedArchiveHandles(from: identities)
     }
 
+    /// Derives canonical `ArchiveParticipant` entries from a person's saved `ContactChannelHandle`s
+    /// so closed-app handoff replies are attributed to the contact on People timelines.
+    public static func handoffParticipants(
+        conversationID: String,
+        appID: String,
+        personHandles: [ContactChannelHandle],
+        displayName: String = ""
+    ) -> [ArchiveParticipant] {
+        guard !personHandles.isEmpty else { return [] }
+        let targetProvider = canonicalProviderID(for: appID)
+        let matching = personHandles.filter { canonicalProviderID(for: $0.platform) == targetProvider }
+        let selected = matching.isEmpty ? personHandles : matching
+        var seen = Set<String>()
+        var participants: [ArchiveParticipant] = []
+        for handle in selected {
+            let trimmedIdentifier = handle.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedIdentifier.isEmpty else { continue }
+            let provider = canonicalProviderID(for: handle.platform)
+            let normalized = provider.isEmpty
+                ? ArchiveHandleNormalizer.normalize(trimmedIdentifier)
+                : ArchiveHandleNormalizer.normalize(provider: provider, handle: trimmedIdentifier)
+            guard !normalized.isEmpty, seen.insert(normalized).inserted else { continue }
+            participants.append(
+                ArchiveParticipant(
+                    conversationID: conversationID,
+                    normalizedHandle: normalized,
+                    displayName: displayName
+                )
+            )
+        }
+        return participants
+    }
+
     private static func canonicalProviderID(for platform: String) -> String {
         let lowered = platform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch lowered {
@@ -357,6 +390,23 @@ public final class ArchiveRepository: @unchecked Sendable {
         }
     }
 
+    /// Explicitly enables or disables `.nativeReply` on an existing connected account and publishes `.archive`.
+    @discardableResult
+    public func setNativeReplyEnabled(
+        _ enabled: Bool,
+        accountID: String
+    ) async throws -> ConnectorAccount {
+        let trimmedID = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "account_id")
+        }
+        let updated = try await performStoreWrite { store in
+            try store.setAccountCapability(.nativeReply, enabled: enabled, accountID: trimmedID)
+        }
+        changeBus.publish([.archive])
+        return updated
+    }
+
     /// Disconnects `accountID` by removing its Keychain credential and local connector record
     /// without mutating captured notifications in `CaptureStore`.
     public func disconnectAccount(accountID: String) async throws {
@@ -387,16 +437,22 @@ public final class ArchiveRepository: @unchecked Sendable {
 
         let registeredCapabilities: [ConnectorCapability] = stateLock.withLock {
             if let connector = connectorsByProvider[Self.githubProviderID] {
-                return Array(connector.capabilities).sorted { $0.rawValue < $1.rawValue }
+                return Array(connector.capabilities)
             }
             return [.historyRead, .threadHydration, .handoffReply]
         }
+        var effectiveCapabilities = Set(registeredCapabilities)
+        // Preserve explicit opt-in if reconnecting an account that already enabled in-app replies; new accounts default OFF.
+        if let existing, existing.enabledCapabilities.contains(.nativeReply) {
+            effectiveCapabilities.insert(.nativeReply)
+        }
+        let sortedCapabilities = effectiveCapabilities.sorted { $0.rawValue < $1.rawValue }
 
         let account = ConnectorAccount(
             accountID: accountID,
             providerID: Self.githubProviderID,
             accountHandle: normalizedHandle,
-            enabledCapabilities: registeredCapabilities,
+            enabledCapabilities: sortedCapabilities,
             lastSyncAt: existing?.lastSyncAt,
             lastErrorCode: nil
         )
@@ -428,7 +484,7 @@ public final class ArchiveRepository: @unchecked Sendable {
         }
     }
 
-    private func performStoreRead<T: Sendable>(
+    func performStoreRead<T: Sendable>(
         _ block: @escaping @Sendable (ArchiveStore) throws -> T
     ) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
@@ -448,7 +504,7 @@ public final class ArchiveRepository: @unchecked Sendable {
         }
     }
 
-    private func performStoreWrite<T: Sendable>(
+    func performStoreWrite<T: Sendable>(
         _ block: @escaping @Sendable (ArchiveStore) throws -> T
     ) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in

@@ -1,3 +1,5 @@
+import NotifdexArchive
+import NotifdexConnectors
 import NotifdexCore
 import SwiftUI
 import UIKit
@@ -21,6 +23,8 @@ struct AlertDetailSheet: View {
     @State private var showingScheduleEventSheet = false
     @State private var showingLinkEventSheet = false
     @State private var calendarLinks: [CalendarEventLink] = []
+    @State private var linkedConversation: ArchiveConversation? = nil
+    @State private var linkedPersonNotes: String? = nil
 
     init(item: HybridInboxItem, dependencies: AppDependencies) {
         self.item = item
@@ -50,6 +54,23 @@ struct AlertDetailSheet: View {
         entry.dueAt != nil && !entry.done
     }
 
+    private var linkedPersonHandles: [ContactChannelHandle] {
+        guard let personID = entry.personID else { return [] }
+        let identities = dependencies.peopleStore.identitiesByPerson[personID] ?? []
+        return identities.map { ContactChannelHandle(platform: $0.platform, identifier: $0.identifier) }
+    }
+
+    private var replyDraftContext: ReplyDraftContext {
+        ReplyDraftContext(
+            appID: entry.app,
+            conversationSubject: linkedConversation?.subject ?? (entry.subtitle.isEmpty ? entry.title : entry.subtitle),
+            notificationTitle: entry.title.isEmpty ? nil : entry.title,
+            notificationBody: entry.body.isEmpty ? (entry.subtitle.isEmpty ? nil : entry.subtitle) : entry.body,
+            senderDisplayName: entry.personName.isEmpty ? (entry.title.isEmpty ? nil : entry.title) : entry.personName,
+            personNotes: linkedPersonNotes
+        )
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -65,6 +86,16 @@ struct AlertDetailSheet: View {
                             }
                         }
                         : nil
+                )
+                ReplyComposerSection(
+                    observationID: entry.id,
+                    appID: entry.app,
+                    conversation: linkedConversation,
+                    personID: entry.personID,
+                    personHandles: linkedPersonHandles,
+                    draftContext: replyDraftContext,
+                    replyCoordinator: dependencies.replyCoordinator,
+                    onToast: { dependencies.showToast($0) }
                 )
                 followUpSection
                 calendarSection
@@ -178,6 +209,25 @@ struct AlertDetailSheet: View {
                 calendarLinks = await dependencies.todayStore.calendarLinks(forObservationID: item.primary.id)
                 if dependencies.peopleStore.people.isEmpty && dependencies.peopleStore.needsReload {
                     await dependencies.peopleStore.loadDirectory()
+                }
+                if let thread = try? await dependencies.archiveRepository.threadForObservation(item.primary.id, maxMessages: 1) {
+                    linkedConversation = thread.conversation
+                }
+                for await _ in dependencies.archiveRepository.changeBus.events(matching: .archive) {
+                    if Task.isCancelled { break }
+                    if let thread = try? await dependencies.archiveRepository.threadForObservation(item.primary.id, maxMessages: 1) {
+                        linkedConversation = thread.conversation
+                    }
+                }
+            }
+            .task(id: entry.personID) {
+                guard let personID = entry.personID, !personID.isEmpty else {
+                    linkedPersonNotes = nil
+                    return
+                }
+                let summary = try? await dependencies.peopleRepository.fetchPersonNotesSummary(personID: personID)
+                if !Task.isCancelled {
+                    linkedPersonNotes = summary
                 }
             }
             .onDisappear {

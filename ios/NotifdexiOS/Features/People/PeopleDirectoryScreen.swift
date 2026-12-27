@@ -5,6 +5,8 @@ struct PeopleDirectoryScreen: View {
     @Bindable var store: PeopleStore
     var alertActions: PersonProfileAlertActions = PersonProfileAlertActions()
     var archiveRepository: ArchiveRepository? = nil
+    var replyCoordinator: ArchiveReplyCoordinator? = nil
+    var onToast: ((String) -> Void)? = nil
 
     @State private var navigationPath = NavigationPath()
     @State private var showingNewPersonSheet = false
@@ -168,7 +170,9 @@ struct PeopleDirectoryScreen: View {
                 person: person,
                 store: store,
                 alertActions: alertActions,
-                archiveRepository: archiveRepository
+                archiveRepository: archiveRepository,
+                replyCoordinator: replyCoordinator,
+                onToast: onToast
             )
         } else {
             ContentUnavailableView("Person Not Found", systemImage: "person.slash")

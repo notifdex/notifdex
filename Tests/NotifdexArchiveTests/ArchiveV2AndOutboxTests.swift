@@ -457,4 +457,48 @@ final class ArchiveV2AndOutboxTests: XCTestCase {
         XCTAssertEqual(try store.conversation(id: syncedConv.conversationID)?.accountID, account.accountID)
         XCTAssertEqual(try store.conversation(id: syncedConv.conversationID)?.lastMessageAt, t1)
     }
+
+    // MARK: - 5. Explicit Account Capability Opt-In
+
+    func testSetAccountCapabilityTogglesNativeReplyPersistsAndValidatesAccountID() throws {
+        let store = try ArchiveStore.inMemory()
+        defer { store.close() }
+
+        let syncedAt = Date(timeIntervalSince1970: 1_766_004_000)
+        let phase1Account = ConnectorAccount(
+            accountID: "github:42",
+            providerID: "github",
+            accountHandle: "github:octocat",
+            enabledCapabilities: [.historyRead, .threadHydration],
+            lastSyncAt: syncedAt,
+            lastErrorCode: nil
+        )
+        try store.upsertAccount(phase1Account)
+
+        // Enable .nativeReply without disturbing existing capabilities or sync metadata.
+        let enabled = try store.setAccountCapability(.nativeReply, enabled: true, accountID: phase1Account.accountID)
+        XCTAssertTrue(enabled.enabledCapabilities.contains(.nativeReply))
+        XCTAssertTrue(enabled.enabledCapabilities.contains(.historyRead))
+        XCTAssertTrue(enabled.enabledCapabilities.contains(.threadHydration))
+        XCTAssertEqual(enabled.lastSyncAt, syncedAt)
+
+        // Idempotent repeat enable does not duplicate capabilities.
+        let enabledAgain = try store.setAccountCapability(.nativeReply, enabled: true, accountID: phase1Account.accountID)
+        XCTAssertEqual(enabledAgain.enabledCapabilities, enabled.enabledCapabilities)
+        XCTAssertEqual(try store.account(id: phase1Account.accountID)?.enabledCapabilities, enabled.enabledCapabilities)
+
+        // Disable .nativeReply returns cleanly to read-only capabilities.
+        let disabled = try store.setAccountCapability(.nativeReply, enabled: false, accountID: phase1Account.accountID)
+        XCTAssertFalse(disabled.enabledCapabilities.contains(.nativeReply))
+        XCTAssertEqual(Set(disabled.enabledCapabilities), Set([.historyRead, .threadHydration]))
+        XCTAssertEqual(try store.account(id: phase1Account.accountID)?.enabledCapabilities, disabled.enabledCapabilities)
+
+        // Empty or unknown account ID throws invalidArgument.
+        XCTAssertThrowsError(try store.setAccountCapability(.nativeReply, enabled: true, accountID: "")) { error in
+            XCTAssertEqual(error as? ArchiveDatabaseError, .invalidArgument(field: "account_id"))
+        }
+        XCTAssertThrowsError(try store.setAccountCapability(.nativeReply, enabled: true, accountID: "github:missing")) { error in
+            XCTAssertEqual(error as? ArchiveDatabaseError, .invalidArgument(field: "account_id"))
+        }
+    }
 }

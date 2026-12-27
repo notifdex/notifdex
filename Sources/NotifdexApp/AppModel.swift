@@ -139,6 +139,7 @@ final class AppModel: ObservableObject {
     @Published var agentAccessError: String?
     @Published var archiveAccounts: [ConnectorAccount] = []
     @Published var syncingArchiveAccountIDs: Set<String> = []
+    @Published var archiveThreadRefreshRevision: Int = 0
     @Published var pendingAgentsWorkspaceRequestID = 0
     @Published var pendingPrivacyWorkspaceRequestID = 0
     @Published var privacyRuntimeStatus: PrivacyRuntimeStatus = PrivacyRuntimeStatus(platform: .macOS)
@@ -2186,6 +2187,18 @@ final class AppModel: ObservableObject {
         return account
     }
 
+    func notifyArchiveThreadChanged() {
+        archiveThreadRefreshRevision &+= 1
+    }
+
+    @discardableResult
+    func setArchiveNativeReplyEnabled(_ enabled: Bool, accountID: String) async throws -> ConnectorAccount {
+        let updated = try await archiveBackend.setNativeReplyEnabled(enabled, accountID: accountID)
+        await refreshArchiveAccountsAsync()
+        notifyArchiveThreadChanged()
+        return updated
+    }
+
     func syncArchiveAccount(accountID: String) async throws {
         syncingArchiveAccountIDs.insert(accountID)
         defer { syncingArchiveAccountIDs.remove(accountID) }
@@ -2199,6 +2212,7 @@ final class AppModel: ObservableObject {
                 }
             }
             await refreshArchiveAccountsAsync()
+            notifyArchiveThreadChanged()
         } catch {
             await refreshArchiveAccountsAsync()
             throw error
@@ -2276,7 +2290,9 @@ final class AppModel: ObservableObject {
         providerThreadID: String? = nil,
         subject: String = "",
         senderHandle: String = "self",
-        bodyPlain: String
+        bodyPlain: String,
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
     ) async throws -> ArchiveMessage {
         try await archiveBackend.recordHandoffReply(
             conversationID: conversationID,
@@ -2285,8 +2301,38 @@ final class AppModel: ObservableObject {
             providerThreadID: providerThreadID,
             subject: subject,
             senderHandle: senderHandle,
-            bodyPlain: bodyPlain
+            bodyPlain: bodyPlain,
+            observationID: observationID,
+            participants: participants
         )
+    }
+
+    /// Reads saved `PersonNote` records for `personID` read-only off-main-actor for on-device draft grounding (#351).
+    func loadPersonNotesSummaryReadOnly(personID: String, limit: Int = 5) async -> String? {
+        let trimmedID = personID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else { return nil }
+        let clampedLimit = max(1, min(limit, 20))
+        return await withCheckedContinuation { continuation in
+            worker.withStore({ db in
+                let notes = try db.personNotes(for: trimmedID)
+                let formatted = notes.prefix(clampedLimit).compactMap { note -> String? in
+                    let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let body = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty && !body.isEmpty { return "\(title): \(body)" }
+                    if !body.isEmpty { return body }
+                    if !title.isEmpty { return title }
+                    return nil
+                }.joined(separator: "\n")
+                return formatted.isEmpty ? nil : formatted
+            }, completion: { result in
+                switch result {
+                case .success(let summary):
+                    continuation.resume(returning: summary)
+                case .failure:
+                    continuation.resume(returning: nil)
+                }
+            })
+        }
     }
 
     func loadWritingStyleProfile(scopeKey: String) async throws -> WritingStyleProfile? {
@@ -2488,6 +2534,17 @@ private final class MacArchiveBackend: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    func setNativeReplyEnabled(_ enabled: Bool, accountID: String) async throws -> ConnectorAccount {
+        let trimmedID = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "account_id")
+        }
+        return try await performWrite { store in
+            try store.setAccountCapability(.nativeReply, enabled: enabled, accountID: trimmedID)
+        }
+    }
+
     func disconnectAccount(accountID: String) async throws {
         try tokenStore.deleteToken(forAccountID: accountID)
         guard databaseFileExists else { return }
@@ -2649,7 +2706,9 @@ private final class MacArchiveBackend: @unchecked Sendable {
         providerThreadID: String?,
         subject: String,
         senderHandle: String,
-        bodyPlain: String
+        bodyPlain: String,
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
     ) async throws -> ArchiveMessage {
         try await performWrite { store in
             try store.recordHandoffReply(
@@ -2659,7 +2718,9 @@ private final class MacArchiveBackend: @unchecked Sendable {
                 providerThreadID: providerThreadID,
                 subject: subject,
                 senderHandle: senderHandle,
-                bodyPlain: bodyPlain
+                bodyPlain: bodyPlain,
+                observationID: observationID,
+                participants: participants
             )
         }
     }
@@ -2724,7 +2785,11 @@ private final class MacArchiveBackend: @unchecked Sendable {
         let accountID = existing?.accountID ?? "\(Self.githubProviderID):\(user.id)"
         try tokenStore.saveToken(accessToken, forAccountID: accountID)
 
-        let capabilities = Array(githubConnector.capabilities).sorted { $0.rawValue < $1.rawValue }
+        var capabilitySet = Set(githubConnector.capabilities)
+        if let existing, existing.enabledCapabilities.contains(.nativeReply) {
+            capabilitySet.insert(.nativeReply)
+        }
+        let capabilities = capabilitySet.sorted { $0.rawValue < $1.rawValue }
         let account = ConnectorAccount(
             accountID: accountID,
             providerID: Self.githubProviderID,

@@ -127,7 +127,14 @@ struct ReplyComposerSection: View {
                 }
             }
         }
-        .task(id: taskKey) { await loadPlanAndOutbox() }
+        .task(id: taskKey) {
+            await loadPlanAndOutbox()
+            guard preloadedRoutePlan == nil, let replyCoordinator else { return }
+            for await _ in replyCoordinator.changeBus.events(matching: .archive) {
+                if Task.isCancelled { break }
+                await loadPlanAndOutbox()
+            }
+        }
     }
 
     private var draftEditorRow: some View {
@@ -409,13 +416,21 @@ struct ReplyComposerSection: View {
             let convID = conversation?.conversationID ?? "handoff::\(taskKey)"
             let acctID = conversation?.accountID; let threadID = conversation?.providerThreadID
             let subj = conversation?.subject ?? draftContext.conversationSubject ?? ""; let handle = senderHandle
+            let obsID = observationID
+            let participants = ArchiveRepository.handoffParticipants(
+                conversationID: convID,
+                appID: targetAppID,
+                personHandles: personHandles,
+                displayName: draftContext.senderDisplayName ?? ""
+            )
             if let onRecordHandoffReply {
                 Task { try? await onRecordHandoffReply(body) }
             } else if let replyCoordinator {
                 Task {
                     _ = try? await replyCoordinator.recordHandoffReply(
                         conversationID: convID, accountID: acctID, appID: targetAppID,
-                        providerThreadID: threadID, subject: subj, senderHandle: handle, bodyPlain: body
+                        providerThreadID: threadID, subject: subj, senderHandle: handle,
+                        bodyPlain: body, observationID: obsID, participants: participants
                     )
                 }
             }

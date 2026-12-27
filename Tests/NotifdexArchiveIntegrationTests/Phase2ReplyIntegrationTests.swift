@@ -583,4 +583,128 @@ final class Phase2ReplyIntegrationTests: XCTestCase {
         XCTAssertTrue(payload.contains("<<<UNTRUSTED_ARCHIVE_CONTENT>>>"))
         XCTAssertTrue(payload.contains("<<<END_UNTRUSTED_ARCHIVE_CONTENT>>>"))
     }
+
+    // MARK: - 4. Explicit Opt-In Native Reply Toggle on Existing Connected GitHub Account
+
+    func testTogglingNativeReplyCapabilityOnExistingGitHubAccountSwitchesReplyRouterMode() throws {
+        let archiveURL = tempDir.appendingPathComponent("archive-toggle-native.sqlite")
+        let archiveStore = try ArchiveStore(databaseURL: archiveURL)
+        defer { archiveStore.close() }
+
+        let accountID = "github:2048"
+        let phase1Account = ConnectorAccount(
+            accountID: accountID,
+            providerID: "github",
+            accountHandle: "github:octocat",
+            enabledCapabilities: [.historyRead, .threadHydration]
+        )
+        try archiveStore.upsertAccount(phase1Account)
+
+        let conversation = ArchiveConversation(
+            conversationID: "\(accountID)::github:notifdex/notifdex#443",
+            accountID: accountID,
+            appID: "GitHub",
+            providerThreadID: "github:notifdex/notifdex#443",
+            subject: "Phase 2 Reply Convergence",
+            lastMessageAt: fixedNow
+        )
+        try archiveStore.upsertConversation(conversation)
+
+        let tokenStore = InMemoryTokenStore(initialTokens: [accountID: "ghp_toggle_test_token"])
+        let replyConnector = GitHubReplyConnector(tokenStore: tokenStore, session: makeMockSession())
+        var handoffProviders = ClosedAppsHandoffProvider.allProviders()
+        handoffProviders[replyConnector.providerID] = replyConnector
+        let router = ReplyRouter(
+            nativeProviders: [replyConnector.providerID: replyConnector],
+            handoffProviders: handoffProviders
+        )
+
+        // Default OFF for Phase 1 read-only account -> resolves to .handoffDeepLink.
+        let initialAccounts = try archiveStore.listAccounts()
+        let initialPlan = router.resolve(
+            appID: "GitHub",
+            conversation: conversation,
+            connectedAccounts: initialAccounts
+        )
+        XCTAssertFalse(initialPlan.canReplyNatively)
+        guard case .handoffDeepLink = initialPlan.mode else {
+            return XCTFail("Expected .handoffDeepLink when .nativeReply is OFF, got \(initialPlan.mode)")
+        }
+
+        // Explicitly opt in -> ReplyRouter switches to .nativeAPI.
+        let enabledAccount = try archiveStore.setAccountCapability(.nativeReply, enabled: true, accountID: accountID)
+        XCTAssertTrue(enabledAccount.enabledCapabilities.contains(.nativeReply))
+        let enabledPlan = router.resolve(
+            appID: "GitHub",
+            conversation: conversation,
+            connectedAccounts: try archiveStore.listAccounts()
+        )
+        XCTAssertTrue(enabledPlan.canReplyNatively)
+        XCTAssertEqual(
+            enabledPlan.mode,
+            .nativeAPI(providerID: "github", accountID: accountID, providerThreadID: conversation.providerThreadID)
+        )
+
+        // Explicitly opt back out -> ReplyRouter returns to .handoffDeepLink.
+        let disabledAccount = try archiveStore.setAccountCapability(.nativeReply, enabled: false, accountID: accountID)
+        XCTAssertFalse(disabledAccount.enabledCapabilities.contains(.nativeReply))
+        let disabledPlan = router.resolve(
+            appID: "GitHub",
+            conversation: conversation,
+            connectedAccounts: try archiveStore.listAccounts()
+        )
+        XCTAssertFalse(disabledPlan.canReplyNatively)
+        guard case .handoffDeepLink = disabledPlan.mode else {
+            return XCTFail("Expected .handoffDeepLink after toggling .nativeReply OFF, got \(disabledPlan.mode)")
+        }
+    }
+
+    // MARK: - 5. Closed-App Handoff Links Observation & Attributes Participants Atomically
+
+    func testClosedAppHandoffLinksObservationAndSurfacesInBothThreadAndPeopleTimeline() throws {
+        let archiveURL = tempDir.appendingPathComponent("archive-handoff-linked.sqlite")
+        let archiveStore = try ArchiveStore(databaseURL: archiveURL)
+        defer { archiveStore.close() }
+
+        let observationID: Int64 = 9042
+        let conversationID = "handoff::obs::\(observationID)"
+        let recorded = try archiveStore.recordHandoffReply(
+            conversationID: conversationID,
+            accountID: nil,
+            appID: "WhatsApp",
+            providerThreadID: "whatsapp:+14155550199",
+            subject: "Alex Rivera",
+            senderHandle: "self",
+            bodyPlain: "On my way — see you at 4pm.",
+            sentAt: fixedNow,
+            observationID: observationID,
+            participants: [
+                ArchiveParticipant(
+                    conversationID: conversationID,
+                    normalizedHandle: "WhatsApp:+14155550199",
+                    displayName: "Alex Rivera"
+                )
+            ]
+        )
+        XCTAssertEqual(recorded.direction, .outboundHandoffUnconfirmed)
+        XCTAssertEqual(recorded.senderHandle, "self")
+
+        // Immediately returned by store.thread(forObservationID:)
+        let thread = try XCTUnwrap(try archiveStore.thread(forObservationID: observationID))
+        XCTAssertEqual(thread.conversation.conversationID, conversationID)
+        XCTAssertEqual(thread.matchedLink?.observationID, observationID)
+        XCTAssertEqual(thread.matchedLink?.archiveMessageID, recorded.messageID)
+        XCTAssertEqual(thread.matchedLink?.matchMethod, .manual)
+        XCTAssertEqual(thread.matchedLink?.confidence, .exact)
+        XCTAssertEqual(thread.messages.map(\.messageID), [recorded.messageID])
+        XCTAssertEqual(thread.participants.map(\.normalizedHandle), ["whatsapp:+14155550199"])
+
+        // Immediately returned by store.timelineMessages(normalizedHandles:) even with senderHandle == "self"
+        let timeline = try archiveStore.timelineMessages(normalizedHandles: ["whatsapp:+14155550199"], limit: 10)
+        XCTAssertEqual(timeline.count, 1)
+        XCTAssertEqual(timeline[0].message.messageID, recorded.messageID)
+        XCTAssertEqual(timeline[0].message.direction, .outboundHandoffUnconfirmed)
+        XCTAssertEqual(timeline[0].message.senderHandle, "self")
+        XCTAssertEqual(timeline[0].conversation.conversationID, conversationID)
+    }
 }

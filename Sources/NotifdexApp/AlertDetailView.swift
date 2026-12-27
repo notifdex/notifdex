@@ -300,6 +300,7 @@ extension WorkflowView {
             }
             MacAlertThreadSection(
                 observationID: alert.id,
+                reloadRevision: appModel.archiveThreadRefreshRevision,
                 initiallyExpanded: false,
                 onOpenInApp: InboxDestination.canOpen(alert.app) ? { model.open(alert) } : nil,
                 loadThread: { [weak appModel] observationID in
@@ -313,7 +314,11 @@ extension WorkflowView {
                     let ids = model.cardID == personID ? model.identities : (model.allIdentities[personID] ?? [])
                     return ids.map { ContactChannelHandle(platform: $0.platform, identifier: $0.identifier) }
                 } ?? [],
-                appModel: appModel
+                appModel: appModel,
+                reloadRevision: appModel.archiveThreadRefreshRevision,
+                onReplyCompleted: { _ in
+                    appModel.notifyArchiveThreadChanged()
+                }
             )
             if model.mode == .hidden {
                 Divider()

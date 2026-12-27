@@ -129,7 +129,9 @@ public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashab
         subject: String = "",
         senderHandle: String = "self",
         bodyPlain: String,
-        sentAt: Date = Date()
+        sentAt: Date = Date(),
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
     ) throws -> ArchiveMessage {
         try store.recordHandoffReply(
             conversationID: conversationID,
@@ -140,7 +142,9 @@ public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashab
             senderHandle: senderHandle,
             bodyPlain: bodyPlain,
             sourceTier: .notificationObserved,
-            sentAt: sentAt
+            sentAt: sentAt,
+            observationID: observationID,
+            participants: participants
         )
     }
 
@@ -155,7 +159,9 @@ public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashab
         subject: String = "",
         senderHandle: String = "self",
         bodyPlain: String,
-        sentAt: Date = Date()
+        sentAt: Date = Date(),
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
     ) throws -> ArchiveMessage {
         let trimmedApp = appID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedAppID = (trimmedApp?.isEmpty == false) ? trimmedApp! : displayName
@@ -168,7 +174,9 @@ public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashab
             subject: subject,
             senderHandle: senderHandle,
             bodyPlain: bodyPlain,
-            sentAt: sentAt
+            sentAt: sentAt,
+            observationID: observationID,
+            participants: participants
         )
     }
 

@@ -90,6 +90,11 @@ struct AlertDetailThreadSection: View {
         }
         .task(id: observationID) {
             await loadThreadIfNeeded()
+            guard preloadedThread == nil, let archiveRepository else { return }
+            for await _ in archiveRepository.changeBus.events(matching: .archive) {
+                if Task.isCancelled { break }
+                await loadThreadIfNeeded()
+            }
         }
     }
 

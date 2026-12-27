@@ -24,6 +24,7 @@ struct AlertDetailSheet: View {
     @State private var showingLinkEventSheet = false
     @State private var calendarLinks: [CalendarEventLink] = []
     @State private var linkedConversation: ArchiveConversation? = nil
+    @State private var linkedPersonNotes: String? = nil
 
     init(item: HybridInboxItem, dependencies: AppDependencies) {
         self.item = item
@@ -65,7 +66,8 @@ struct AlertDetailSheet: View {
             conversationSubject: linkedConversation?.subject ?? (entry.subtitle.isEmpty ? entry.title : entry.subtitle),
             notificationTitle: entry.title.isEmpty ? nil : entry.title,
             notificationBody: entry.body.isEmpty ? (entry.subtitle.isEmpty ? nil : entry.subtitle) : entry.body,
-            senderDisplayName: entry.personName.isEmpty ? (entry.title.isEmpty ? nil : entry.title) : entry.personName
+            senderDisplayName: entry.personName.isEmpty ? (entry.title.isEmpty ? nil : entry.title) : entry.personName,
+            personNotes: linkedPersonNotes
         )
     }
 
@@ -210,6 +212,22 @@ struct AlertDetailSheet: View {
                 }
                 if let thread = try? await dependencies.archiveRepository.threadForObservation(item.primary.id, maxMessages: 1) {
                     linkedConversation = thread.conversation
+                }
+                for await _ in dependencies.archiveRepository.changeBus.events(matching: .archive) {
+                    if Task.isCancelled { break }
+                    if let thread = try? await dependencies.archiveRepository.threadForObservation(item.primary.id, maxMessages: 1) {
+                        linkedConversation = thread.conversation
+                    }
+                }
+            }
+            .task(id: entry.personID) {
+                guard let personID = entry.personID, !personID.isEmpty else {
+                    linkedPersonNotes = nil
+                    return
+                }
+                let summary = try? await dependencies.peopleRepository.fetchPersonNotesSummary(personID: personID)
+                if !Task.isCancelled {
+                    linkedPersonNotes = summary
                 }
             }
             .onDisappear {

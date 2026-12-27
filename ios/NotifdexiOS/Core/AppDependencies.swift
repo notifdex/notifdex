@@ -96,8 +96,7 @@ final class AppDependencies {
         var handoffProviders = ClosedAppsHandoffProvider.allProviders()
         handoffProviders[githubReplyConnector.providerID] = githubReplyConnector
         self.replyCoordinator = ArchiveReplyCoordinator(
-            databaseURL: resolvedArchiveURL,
-            changeBus: service.changeBus,
+            archiveRepository: repo,
             nativeProviders: [githubReplyConnector.providerID: githubReplyConnector],
             handoffProviders: handoffProviders,
             draftEngine: ReplyDraftEngine.makeOnDeviceGroundedEngine()

@@ -106,12 +106,9 @@ public enum IOSDeepLinkLauncher {
 public final class ArchiveReplyCoordinator: @unchecked Sendable {
     public let changeBus: StoreChangeBus
 
-    private let storeFactory: @Sendable () throws -> ArchiveStore
-    private let dbQueue = DispatchQueue(
-        label: "com.notifdex.ios.archive.reply.db",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
+    private let sharedRepository: ArchiveRepository?
+    private let storeFactory: (@Sendable () throws -> ArchiveStore)?
+    private let dbQueue: DispatchQueue?
     private let stateLock = NSLock()
     private var openedStore: ArchiveStore?
     private var nativeProvidersByID: [String: any NativeReplyConnector]
@@ -119,7 +116,26 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
     private var draftEngine: ReplyDraftEngine
 
     public var isStoreOpened: Bool {
-        stateLock.withLock { openedStore != nil }
+        if let sharedRepository {
+            return sharedRepository.isStoreOpened
+        }
+        return stateLock.withLock { openedStore != nil }
+    }
+
+    /// Shares `archiveRepository`'s single lazy `ArchiveStore` and background `dbQueue` without opening a second handle.
+    public init(
+        archiveRepository: ArchiveRepository,
+        nativeProviders: [String: any NativeReplyConnector] = [:],
+        handoffProviders: [String: any HandoffReplyProvider] = [:],
+        draftEngine: ReplyDraftEngine = ReplyDraftEngine.makeOnDeviceGroundedEngine()
+    ) {
+        self.sharedRepository = archiveRepository
+        self.storeFactory = nil
+        self.dbQueue = nil
+        self.changeBus = archiveRepository.changeBus
+        self.nativeProvidersByID = Self.normalizeProviderMap(nativeProviders)
+        self.handoffProvidersByID = Self.normalizeProviderMap(handoffProviders)
+        self.draftEngine = draftEngine
     }
 
     public init(
@@ -129,11 +145,17 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
         handoffProviders: [String: any HandoffReplyProvider] = [:],
         draftEngine: ReplyDraftEngine = ReplyDraftEngine.makeOnDeviceGroundedEngine()
     ) {
+        self.sharedRepository = nil
         self.storeFactory = {
             let parent = databaseURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
             return try ArchiveStore(databaseURL: databaseURL)
         }
+        self.dbQueue = DispatchQueue(
+            label: "com.notifdex.ios.archive.reply.db",
+            qos: .userInitiated,
+            attributes: .concurrent
+        )
         self.changeBus = changeBus
         self.nativeProvidersByID = Self.normalizeProviderMap(nativeProviders)
         self.handoffProvidersByID = Self.normalizeProviderMap(handoffProviders)
@@ -147,7 +169,13 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
         handoffProviders: [String: any HandoffReplyProvider] = [:],
         draftEngine: ReplyDraftEngine = ReplyDraftEngine.makeOnDeviceGroundedEngine()
     ) {
+        self.sharedRepository = nil
         self.storeFactory = storeFactory
+        self.dbQueue = DispatchQueue(
+            label: "com.notifdex.ios.archive.reply.db",
+            qos: .userInitiated,
+            attributes: .concurrent
+        )
         self.changeBus = changeBus
         self.nativeProvidersByID = Self.normalizeProviderMap(nativeProviders)
         self.handoffProvidersByID = Self.normalizeProviderMap(handoffProviders)
@@ -176,6 +204,10 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
     }
 
     public func closeStore() {
+        if let sharedRepository {
+            sharedRepository.closeStore()
+            return
+        }
         let store: ArchiveStore? = stateLock.withLock {
             defer { openedStore = nil }
             return openedStore
@@ -350,7 +382,9 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
         senderHandle: String = "self",
         bodyPlain: String,
         sourceTier: ArchiveSourceTier = .notificationObserved,
-        sentAt: Date = Date()
+        sentAt: Date = Date(),
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
     ) async throws -> ArchiveMessage {
         let message = try await performStoreWrite { store in
             try store.recordHandoffReply(
@@ -362,7 +396,9 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
                 senderHandle: senderHandle,
                 bodyPlain: bodyPlain,
                 sourceTier: sourceTier,
-                sentAt: sentAt
+                sentAt: sentAt,
+                observationID: observationID,
+                participants: participants
             )
         }
         changeBus.publish([.archive])
@@ -511,6 +547,9 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
             if let openedStore {
                 return openedStore
             }
+            guard let storeFactory else {
+                throw ArchiveDatabaseError.databaseClosed
+            }
             let created = try storeFactory()
             openedStore = created
             return created
@@ -520,7 +559,13 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
     private func performStoreRead<T: Sendable>(
         _ block: @escaping @Sendable (ArchiveStore) throws -> T
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
+        if let sharedRepository {
+            return try await sharedRepository.performStoreRead(block)
+        }
+        guard let dbQueue else {
+            throw ArchiveDatabaseError.databaseClosed
+        }
+        return try await withCheckedThrowingContinuation { continuation in
             dbQueue.async { [weak self] in
                 guard let self else {
                     continuation.resume(throwing: ArchiveDatabaseError.databaseClosed)
@@ -539,7 +584,13 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
     private func performStoreWrite<T: Sendable>(
         _ block: @escaping @Sendable (ArchiveStore) throws -> T
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
+        if let sharedRepository {
+            return try await sharedRepository.performStoreWrite(block)
+        }
+        guard let dbQueue else {
+            throw ArchiveDatabaseError.databaseClosed
+        }
+        return try await withCheckedThrowingContinuation { continuation in
             dbQueue.async(flags: .barrier) { [weak self] in
                 guard let self else {
                     continuation.resume(throwing: ArchiveDatabaseError.databaseClosed)
@@ -667,6 +718,8 @@ public extension ArchiveRepository {
         subject: String = "",
         senderHandle: String = "self",
         bodyPlain: String,
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = [],
         using replyCoordinator: ArchiveReplyCoordinator
     ) async throws -> ArchiveMessage {
         try await replyCoordinator.recordHandoffReply(
@@ -676,7 +729,9 @@ public extension ArchiveRepository {
             providerThreadID: providerThreadID,
             subject: subject,
             senderHandle: senderHandle,
-            bodyPlain: bodyPlain
+            bodyPlain: bodyPlain,
+            observationID: observationID,
+            participants: participants
         )
     }
 

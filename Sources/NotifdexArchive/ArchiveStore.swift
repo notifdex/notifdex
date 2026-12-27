@@ -195,6 +195,55 @@ public final class ArchiveStore: @unchecked Sendable {
         }
     }
 
+    /// Enables or disables a single `ConnectorCapability` on an existing `connector_accounts` row
+    /// and returns the updated `ConnectorAccount`.
+    @discardableResult
+    public func setAccountCapability(
+        _ capability: ConnectorCapability,
+        enabled: Bool,
+        accountID: String
+    ) throws -> ConnectorAccount {
+        let trimmedID = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "account_id")
+        }
+
+        return try database.write(operation: "set_account_capability") { db in
+            guard let existing = try Self.loadAccount(db: db, accountID: trimmedID) else {
+                throw ArchiveDatabaseError.invalidArgument(field: "account_id")
+            }
+
+            var updatedSet = Set(existing.enabledCapabilities)
+            if enabled {
+                updatedSet.insert(capability)
+            } else {
+                updatedSet.remove(capability)
+            }
+            let sortedCapabilities = updatedSet.sorted { $0.rawValue < $1.rawValue }
+            let capabilitiesJSON = try self.encodeCapabilities(sortedCapabilities)
+
+            let sql = """
+            UPDATE connector_accounts
+            SET enabled_capabilities = ?
+            WHERE account_id = ?
+            """
+            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "set_account_capability")
+            defer { sqlite3_finalize(stmt) }
+            ArchiveDatabase.bindText(stmt, index: 1, value: capabilitiesJSON)
+            ArchiveDatabase.bindText(stmt, index: 2, value: trimmedID)
+            try ArchiveDatabase.stepDone(db, statement: stmt, operation: "set_account_capability")
+
+            return ConnectorAccount(
+                accountID: existing.accountID,
+                providerID: existing.providerID,
+                accountHandle: existing.accountHandle,
+                enabledCapabilities: sortedCapabilities,
+                lastSyncAt: existing.lastSyncAt,
+                lastErrorCode: existing.lastErrorCode
+            )
+        }
+    }
+
     public func deleteAccount(id accountID: String) throws {
         try database.write(operation: "delete_account") { db in
             let sql = "DELETE FROM connector_accounts WHERE account_id = ?"
@@ -499,34 +548,8 @@ public final class ArchiveStore: @unchecked Sendable {
     // MARK: - Observation Archive Links & Thread Assembly
 
     public func upsertObservationLink(_ link: ObservationArchiveLink) throws {
-        guard !link.archiveMessageID.isEmpty else {
-            throw ArchiveDatabaseError.invalidArgument(field: "archive_message_id")
-        }
-        guard !link.conversationID.isEmpty else {
-            throw ArchiveDatabaseError.invalidArgument(field: "conversation_id")
-        }
-        guard !link.matchMethod.rawValue.isEmpty else {
-            throw ArchiveDatabaseError.invalidArgument(field: "match_method")
-        }
-
         try database.write(operation: "upsert_observation_link") { db in
-            let sql = """
-            INSERT INTO observation_archive_links (
-                observation_id, archive_message_id, conversation_id, match_method, confidence
-            ) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(observation_id, archive_message_id) DO UPDATE SET
-                conversation_id = excluded.conversation_id,
-                match_method = excluded.match_method,
-                confidence = excluded.confidence
-            """
-            let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "upsert_observation_link")
-            defer { sqlite3_finalize(stmt) }
-            sqlite3_bind_int64(stmt, 1, link.observationID)
-            ArchiveDatabase.bindText(stmt, index: 2, value: link.archiveMessageID)
-            ArchiveDatabase.bindText(stmt, index: 3, value: link.conversationID)
-            ArchiveDatabase.bindText(stmt, index: 4, value: link.matchMethod.rawValue)
-            sqlite3_bind_double(stmt, 5, link.confidence.score)
-            try ArchiveDatabase.stepDone(db, statement: stmt, operation: "upsert_observation_link")
+            try Self.upsertObservationLinkInTx(db: db, link: link)
         }
     }
 
@@ -1143,6 +1166,9 @@ public final class ArchiveStore: @unchecked Sendable {
     /// Records an unconfirmed outbound handoff reply (e.g., copy-draft + open in WhatsApp/Messages/GitHub web).
     /// Reuses an existing conversation if `conversationID` already exists; otherwise creates a local handoff
     /// conversation (and a local placeholder `connector_accounts` row if `accountID` is absent) atomically.
+    /// When `observationID` and/or `participants` are provided, also links the observation and attributes
+    /// normalized conversation participants inside the same transaction so both Inbox threads and People
+    /// timelines surface the handoff turn immediately.
     public func recordHandoffReply(
         conversationID: String,
         accountID: String? = nil,
@@ -1152,7 +1178,9 @@ public final class ArchiveStore: @unchecked Sendable {
         senderHandle: String = "self",
         bodyPlain: String,
         sourceTier: ArchiveSourceTier = .notificationObserved,
-        sentAt: Date = Date()
+        sentAt: Date = Date(),
+        observationID: Int64? = nil,
+        participants: [ArchiveParticipant] = []
     ) throws -> ArchiveMessage {
         let trimmedConvID = conversationID.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedAppID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1175,6 +1203,27 @@ public final class ArchiveStore: @unchecked Sendable {
         let effectiveThreadID = (trimmedThreadID?.isEmpty == false)
             ? trimmedThreadID!
             : "handoff::\(trimmedConvID)"
+
+        var deduplicatedParticipants: [String: ArchiveParticipant] = [:]
+        for participant in participants {
+            let normalizedHandle = ArchiveHandleNormalizer.normalize(participant.normalizedHandle)
+            guard !normalizedHandle.isEmpty else { continue }
+            let candidate = ArchiveParticipant(
+                conversationID: trimmedConvID,
+                normalizedHandle: normalizedHandle,
+                displayName: participant.displayName
+            )
+            if let existing = deduplicatedParticipants[normalizedHandle] {
+                if existing.displayName.isEmpty && !candidate.displayName.isEmpty {
+                    deduplicatedParticipants[normalizedHandle] = candidate
+                }
+            } else {
+                deduplicatedParticipants[normalizedHandle] = candidate
+            }
+        }
+        let normalizedParticipants = deduplicatedParticipants
+            .sorted { $0.key < $1.key }
+            .map(\.value)
 
         return try database.write(operation: "record_handoff_reply") { db in
             if try Self.loadConversation(db: db, conversationID: trimmedConvID) == nil {
@@ -1209,11 +1258,82 @@ public final class ArchiveStore: @unchecked Sendable {
                 sendState: .synced
             )
             try Self.upsertMessagesInTx(db: db, messages: [message])
+
+            if let observationID {
+                try Self.upsertObservationLinkInTx(
+                    db: db,
+                    link: ObservationArchiveLink(
+                        observationID: observationID,
+                        archiveMessageID: message.messageID,
+                        conversationID: trimmedConvID,
+                        matchMethod: .manual,
+                        confidence: .exact
+                    )
+                )
+            }
+
+            if !normalizedParticipants.isEmpty {
+                try Self.upsertParticipantsInTx(db: db, participants: normalizedParticipants)
+            }
+
             return message
         }
     }
 
     // MARK: - Private Transaction & Query Helpers
+
+    private static func loadAccount(db: OpaquePointer, accountID: String) throws -> ConnectorAccount? {
+        let sql = """
+        SELECT account_id, provider_id, account_handle, enabled_capabilities, last_sync_at, last_error_code
+        FROM connector_accounts
+        WHERE account_id = ?
+        LIMIT 1
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "load_account")
+        defer { sqlite3_finalize(stmt) }
+        ArchiveDatabase.bindText(stmt, index: 1, value: accountID)
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_ROW {
+            return decodeAccountRow(stmt)
+        } else if rc == SQLITE_DONE {
+            return nil
+        } else {
+            throw ArchiveDatabaseError.stepFailed(
+                operation: "load_account",
+                sqliteCode: sqlite3_errcode(db),
+                extendedCode: sqlite3_extended_errcode(db)
+            )
+        }
+    }
+
+    private static func upsertObservationLinkInTx(db: OpaquePointer, link: ObservationArchiveLink) throws {
+        guard !link.archiveMessageID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "archive_message_id")
+        }
+        guard !link.conversationID.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "conversation_id")
+        }
+        guard !link.matchMethod.rawValue.isEmpty else {
+            throw ArchiveDatabaseError.invalidArgument(field: "match_method")
+        }
+        let sql = """
+        INSERT INTO observation_archive_links (
+            observation_id, archive_message_id, conversation_id, match_method, confidence
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(observation_id, archive_message_id) DO UPDATE SET
+            conversation_id = excluded.conversation_id,
+            match_method = excluded.match_method,
+            confidence = excluded.confidence
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "upsert_observation_link")
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, link.observationID)
+        ArchiveDatabase.bindText(stmt, index: 2, value: link.archiveMessageID)
+        ArchiveDatabase.bindText(stmt, index: 3, value: link.conversationID)
+        ArchiveDatabase.bindText(stmt, index: 4, value: link.matchMethod.rawValue)
+        sqlite3_bind_double(stmt, 5, link.confidence.score)
+        try ArchiveDatabase.stepDone(db, statement: stmt, operation: "upsert_observation_link")
+    }
 
     private static func updateAccountSyncStateInTx(
         db: OpaquePointer,

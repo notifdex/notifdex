@@ -26,6 +26,7 @@ struct ConnectedAccountsSection: View {
     @State private var accounts: [ConnectorAccount] = []
     @State private var hasLoaded = false
     @State private var syncingAccountIDs: Set<String> = []
+    @State private var updatingNativeReplyIDs: Set<String> = []
     @State private var showingConnectControls = false
     @State private var authMode: AuthMode = .pat
     @State private var patDraft = ""
@@ -180,6 +181,27 @@ struct ConnectedAccountsSection: View {
                 .padding(.vertical, 3)
                 .background(Capsule().fill(badge.tint.opacity(0.14)))
                 .foregroundStyle(badge.tint)
+            }
+
+            if account.providerID.lowercased() == ArchiveRepository.githubProviderID {
+                let isUpdatingReply = updatingNativeReplyIDs.contains(account.accountID)
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle(
+                        "Enable In-App Replies",
+                        isOn: Binding(
+                            get: { account.enabledCapabilities.contains(.nativeReply) },
+                            set: { enabled in Task { await setNativeReply(enabled, for: account) } }
+                        )
+                    )
+                    .font(.subheadline)
+                    .tint(NotifdexTheme.prussian)
+                    .disabled(isSyncing || isUpdatingReply)
+
+                    Text("Default off. Requires repo (or public_repo) scope on your Classic PAT or OAuth App to post GitHub comments.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             HStack(spacing: 10) {
@@ -438,6 +460,20 @@ struct ConnectedAccountsSection: View {
             inlineErrorCode = nil
             await loadAccounts()
             onToast?("Synced \(providerDisplayName(account.providerID)) archive.")
+        } catch {
+            await loadAccounts()
+            inlineErrorCode = extractErrorCode(error)
+        }
+    }
+
+    private func setNativeReply(_ enabled: Bool, for account: ConnectorAccount) async {
+        inlineErrorCode = nil
+        updatingNativeReplyIDs.insert(account.accountID)
+        defer { updatingNativeReplyIDs.remove(account.accountID) }
+        do {
+            _ = try await archiveRepository.setNativeReplyEnabled(enabled, accountID: account.accountID)
+            await loadAccounts()
+            onToast?(enabled ? "In-app replies enabled for GitHub." : "In-app replies disabled for GitHub.")
         } catch {
             await loadAccounts()
             inlineErrorCode = extractErrorCode(error)

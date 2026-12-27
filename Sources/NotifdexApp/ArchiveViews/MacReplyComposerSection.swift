@@ -364,10 +364,17 @@ struct MacReplyComposerSection: View {
         if !body.isEmpty {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(body, forType: .string)
-            if let onRecordHandoffReply { Task { try? await onRecordHandoffReply(body) } }
             let notice = "Copied draft — paste to send in \(macProviderDisplayName(for: target.providerID))"
             uiState.statusNotice = notice
-            onReplyCompleted?(notice)
+            if let onRecordHandoffReply {
+                let completed = onReplyCompleted
+                Task { @MainActor in
+                    try? await onRecordHandoffReply(body)
+                    completed?(notice)
+                }
+            } else {
+                onReplyCompleted?(notice)
+            }
         }
         _ = openURLWithFallback(primary: target.destinationURL, fallback: target.fallbackURL)
     }

@@ -227,6 +227,9 @@ struct SettingsModalView: View {
                         syncingAccountIDs: model.syncingArchiveAccountIDs,
                         isMCPArchiveAccessEnabled: { model.isMCPArchiveAccessEnabled(forProvider: $0) },
                         onSetMCPArchiveAccess: { model.setMCPArchiveAccess($1, forProvider: $0) },
+                        onSetNativeReplyEnabled: { accountID, enabled in
+                            try await model.setArchiveNativeReplyEnabled(enabled, accountID: accountID)
+                        },
                         onConnectGitHubPAT: { pat in
                             try await model.connectGitHubArchiveAccount(pat: pat)
                         },

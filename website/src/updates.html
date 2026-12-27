@@ -107,8 +107,36 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="watchos" aria-pressed="false">watchOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 29 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 30 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.8.1" rel="noopener">v0.8.1</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span>December 27, 2026</span>
+      </div>
+      <h2>Persistent Gmail-style checkbox multi-select on macOS</h2>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            <strong>Persistent checkbox multi-select:</strong> Decoupled checkbox selection from
+            list focus in Inbox and triage views so clicking another row body, inspecting an alert
+            in the detail pane, or misclicking beside a checkbox no longer clears your checked batch.
+            Checked items stay selected until you uncheck them, press <code>Esc</code>, use the
+            master Select-All / Deselect-All control or <strong>None</strong> preset, switch views,
+            or run a bulk action; <code>Shift+Click</code> range checking, <code>Cmd+A</code>, the
+            bulk action strip, and right-click context menus all operate on your checked batch.
+          </li>
+          <li>
+            <strong>Larger checkbox hit targets:</strong> Expanded row checkbox click targets to
+            24&times;24&nbsp;pt (and the header master checkbox to 22&times;22&nbsp;pt) while
+            preserving visual icon sizing and row density.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios watchos">
       <div class="release-meta">

@@ -32,6 +32,15 @@ public struct LocalCollectorError: Error, LocalizedError, Equatable, Hashable, S
         self.context = context
     }
 
+    /// Maps an arbitrary thrown error to a strictly non-PII collector error code string,
+    /// never leaking raw error descriptions, file paths, contact handles, or message content.
+    public static func nonPIIErrorCode(from error: Error) -> String {
+        if let localError = error as? LocalCollectorError {
+            return localError.code.rawValue
+        }
+        return "sync_failed"
+    }
+
     public var description: String {
         if let sqliteCode {
             return "local_collector_error(code=\(code.rawValue),sqlite=\(sqliteCode),ctx=\(context))"

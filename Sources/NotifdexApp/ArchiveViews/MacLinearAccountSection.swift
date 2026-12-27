@@ -271,6 +271,7 @@ struct MacLinearAccountSection: View {
 
         do {
             try await onDisconnectAccount(account.accountID)
+            onSetMCPArchiveAccess(LinearConnector.providerIdentifier, false)
             formState.statusNotice = "Disconnected Linear."
             await onRefreshAccounts?()
         } catch let error as ConnectorError {

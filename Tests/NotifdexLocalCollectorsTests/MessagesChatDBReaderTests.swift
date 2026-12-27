@@ -514,5 +514,38 @@ final class MessagesChatDBReaderTests: XCTestCase {
             XCTAssertEqual(collectorError.code, .schemaDrift)
         }
     }
+
+    func testLocalCollectorNonPIIErrorCodeMapping() {
+        let fdaError = LocalCollectorError(code: .fullDiskAccessDenied, context: "probe_database")
+        XCTAssertEqual(
+            LocalCollectorError.nonPIIErrorCode(from: fdaError),
+            LocalCollectorErrorCode.fullDiskAccessDenied.rawValue
+        )
+
+        let driftError = LocalCollectorError(code: .schemaDrift, context: "messages_columns")
+        XCTAssertEqual(
+            LocalCollectorError.nonPIIErrorCode(from: driftError),
+            LocalCollectorErrorCode.schemaDrift.rawValue
+        )
+
+        let lockedError = LocalCollectorError(code: .databaseLocked, sqliteCode: 5, context: "query_messages")
+        XCTAssertEqual(
+            LocalCollectorError.nonPIIErrorCode(from: lockedError),
+            LocalCollectorErrorCode.databaseLocked.rawValue
+        )
+
+        let arbitraryPIIError = NSError(
+            domain: "com.notifdex.test",
+            code: 42,
+            userInfo: [
+                NSLocalizedDescriptionKey: "Failed reading /Users/alice/Library/Messages/chat.db for +14155550199"
+            ]
+        )
+        let fallbackCode = LocalCollectorError.nonPIIErrorCode(from: arbitraryPIIError)
+        XCTAssertEqual(fallbackCode, "sync_failed")
+        XCTAssertFalse(fallbackCode.contains("alice"))
+        XCTAssertFalse(fallbackCode.contains("chat.db"))
+        XCTAssertFalse(fallbackCode.contains("14155550199"))
+    }
     #endif
 }

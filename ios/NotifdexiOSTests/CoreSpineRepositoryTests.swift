@@ -552,4 +552,124 @@ final class CoreSpineRepositoryTests: XCTestCase {
         let summary = try await service.peopleRepository.fetchPersonNotesSummary(personID: personID)
         XCTAssertEqual(summary, "Preferences: Prefers concise updates before noon")
     }
+
+    func testConnectedAccountsProviderFilterReturnsOnlyGitHubAccounts() async throws {
+        let service = try makeService()
+        let archiveURL = tempDir.appendingPathComponent("archive-filter-regression.sqlite")
+        let archiveRepo = ArchiveRepository(
+            databaseURL: archiveURL,
+            changeBus: service.changeBus,
+            tokenStore: InMemoryTokenStore()
+        )
+        defer { archiveRepo.closeStore() }
+
+        try await archiveRepo.performStoreWrite { store in
+            try store.upsertAccount(ConnectorAccount(
+                accountID: "github:101",
+                providerID: "github",
+                accountHandle: "github:octocat",
+                enabledCapabilities: [.historyRead, .threadHydration]
+            ))
+            try store.upsertAccount(ConnectorAccount(
+                accountID: "linear:usr_42",
+                providerID: "linear",
+                accountHandle: "linear:octocat",
+                enabledCapabilities: [.historyRead, .threadHydration]
+            ))
+            try store.upsertAccount(ConnectorAccount(
+                accountID: "export::linkedin_export::alice",
+                providerID: "linkedin_export",
+                accountHandle: "linkedin:alice",
+                enabledCapabilities: [.historyRead]
+            ))
+            try store.upsertAccount(ConnectorAccount(
+                accountID: "local::handoff::whatsapp",
+                providerID: "whatsapp",
+                accountHandle: "local:self",
+                enabledCapabilities: [.handoffReply]
+            ))
+        }
+
+        let allAccounts = try await archiveRepo.connectedAccounts()
+        XCTAssertEqual(allAccounts.count, 4)
+
+        let githubOnly = try await archiveRepo.connectedAccounts(providerID: ArchiveRepository.githubProviderID)
+        XCTAssertEqual(githubOnly.map(\.accountID), ["github:101"])
+        XCTAssertEqual(githubOnly.map(\.providerID), ["github"])
+
+        let linearOnly = try await archiveRepo.connectedLinearAccounts()
+        XCTAssertEqual(linearOnly.map(\.accountID), ["linear:usr_42"])
+    }
+
+    @MainActor
+    func testOfficialExportImportRunsReadOnlyReconciliationWithoutColdLaunchIO() async throws {
+        let service = try makeService()
+        try service.enableOrAddApp(named: "LinkedIn")
+        let receivedAt = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-14T16:05:00Z"))
+
+        _ = try service.ingest(IncomingNotificationPayload(
+            app: "LinkedIn",
+            title: "Bob Chen",
+            subtitle: "Intro, Q2",
+            body: "Sounds great, Alice! Let's review the Q2 roadmap.",
+            receivedAt: receivedAt
+        ))
+
+        service.coordinator.resetReadCounts()
+        let dependencies = AppDependencies(service: service, isScreenshotDemo: true)
+
+        // Cold-launch invariant: zero eager SQLite reads and archive.sqlite stays unopened.
+        XCTAssertTrue(service.coordinator.readCountsSnapshot().isEmpty)
+        XCTAssertFalse(dependencies.archiveRepository.isStoreOpened)
+
+        let beforePage = try await service.inboxRepository.fetchPage(
+            scope: .inbox(app: nil, saved: false),
+            readFilter: .all,
+            search: "",
+            order: .newestFirst,
+            limit: 10,
+            after: nil,
+            includeUnreadCount: false
+        )
+        let primaryAlert = try XCTUnwrap(beforePage.items.first?.primary)
+
+        let csv = """
+        Conversation ID,From,To,Date,Subject,Content
+        conv-li-reconcile-1,"Alice Rivera","Bob Chen",2026-03-14 15:30:45 UTC,"Intro, Q2","Hi Bob, let's sync on Q2."
+        conv-li-reconcile-1,"Bob Chen","Alice Rivera",2026-03-14T16:05:00Z,"Intro, Q2","Sounds great, Alice! Let's review the Q2 roadmap."
+        """
+        let csvURL = tempDir.appendingPathComponent("messages.csv")
+        try Data(csv.utf8).write(to: csvURL)
+
+        let summary = try await dependencies.archiveRepository.importOfficialExport(
+            from: csvURL,
+            ownerHandleHint: "alice rivera",
+            importer: { url, store, owner in
+                try ArchiveExportImporter().importFile(at: url, into: store, ownerHandleHint: owner)
+            }
+        )
+        XCTAssertEqual(summary.sourceKind, .linkedin)
+        XCTAssertEqual(summary.conversationsImported, 1)
+        XCTAssertEqual(summary.messagesImported, 2)
+
+        // Post-import ArchiveReconciler pass should link the captured observation to the imported thread.
+        let linkedThread = try await dependencies.archiveRepository.threadForObservation(primaryAlert.id)
+        XCTAssertNotNil(linkedThread)
+        XCTAssertEqual(linkedThread?.messages.count, 2)
+        XCTAssertEqual(linkedThread?.conversation.appID, "LinkedIn")
+
+        // Reconciliation is strictly read-only on CaptureStore: the captured alert is unchanged.
+        let afterPage = try await service.inboxRepository.fetchPage(
+            scope: .inbox(app: nil, saved: false),
+            readFilter: .all,
+            search: "",
+            order: .newestFirst,
+            limit: 10,
+            after: nil,
+            includeUnreadCount: false
+        )
+        XCTAssertEqual(afterPage.items.count, 1)
+        XCTAssertEqual(afterPage.items.first?.primary.id, primaryAlert.id)
+        XCTAssertEqual(afterPage.items.first?.primary.body, primaryAlert.body)
+    }
 }

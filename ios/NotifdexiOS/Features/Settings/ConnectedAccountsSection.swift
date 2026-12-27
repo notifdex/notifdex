@@ -372,7 +372,7 @@ struct ConnectedAccountsSection: View {
 
     private func loadAccounts() async {
         do {
-            let loaded = try await archiveRepository.connectedAccounts()
+            let loaded = try await archiveRepository.connectedAccounts(providerID: ArchiveRepository.githubProviderID)
             if !Task.isCancelled {
                 accounts = loaded
                 hasLoaded = true

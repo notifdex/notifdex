@@ -32,8 +32,9 @@ let package = Package(
             dependencies: ["CSQLite", "NotifdexArchive"],
             path: ".",
             exclude: ["AGENTS.md", "LICENSE", "README.md", "VERSION", "Resources", "Sources/CSQLite",
-                      "Sources/NotifdexArchive", "Sources/NotifdexConnectors", "Sources/NotifdexMac",
-                      "Sources/NotifdexCLI", "Sources/NotifdexMCP", "Sources/NotifdexCapture", "Sources/NotifdexApp",
+                      "Sources/NotifdexArchive", "Sources/NotifdexConnectors", "Sources/NotifdexLocalCollectors",
+                      "Sources/NotifdexMac", "Sources/NotifdexCLI", "Sources/NotifdexMCP",
+                      "Sources/NotifdexCapture", "Sources/NotifdexApp",
                       "Tests", "contract-tests", "dist", "infra", "integrations", "ios", "spec", "tools", "docs", "website"],
             sources: [
                 "Sources/NotifdexCore/AgentEgressFilter.swift",
@@ -89,16 +90,18 @@ let package = Package(
             ]
         ),
         .target(name: "NotifdexConnectors", dependencies: ["NotifdexArchive"]),
+        .target(name: "NotifdexLocalCollectors", dependencies: ["NotifdexArchive", "CSQLite"]),
         .target(name: "NotifdexMac", dependencies: ["NotifdexCore"]),
         .executableTarget(name: "NotifdexCLI", dependencies: ["NotifdexCore"]),
         .executableTarget(name: "NotifdexMCP", dependencies: ["NotifdexCore", "NotifdexArchive"]),
         .executableTarget(name: "NotifdexCapture", dependencies: ["NotifdexCore", "NotifdexMac"]),
-        .executableTarget(name: "NotifdexApp", dependencies: ["NotifdexCore", "NotifdexMac", "NotifdexArchive", "NotifdexConnectors"]),
+        .executableTarget(name: "NotifdexApp", dependencies: ["NotifdexCore", "NotifdexMac", "NotifdexArchive", "NotifdexConnectors", "NotifdexLocalCollectors"]),
         .testTarget(name: "NotifdexCoreTests", dependencies: ["NotifdexCore", "CSQLite"]),
         .testTarget(name: "NotifdexMacTests", dependencies: ["NotifdexMac", "NotifdexCore"]),
         .testTarget(name: "NotifdexArchiveTests", dependencies: ["NotifdexArchive", "NotifdexConnectors", "CSQLite"]),
         .testTarget(name: "NotifdexConnectorsTests", dependencies: ["NotifdexConnectors", "NotifdexArchive"]),
+        .testTarget(name: "NotifdexLocalCollectorsTests", dependencies: ["NotifdexLocalCollectors", "NotifdexArchive", "CSQLite"]),
         .testTarget(name: "NotifdexMCPArchiveTests", dependencies: ["NotifdexCore", "NotifdexArchive"]),
-        .testTarget(name: "NotifdexArchiveIntegrationTests", dependencies: ["NotifdexCore", "NotifdexArchive", "NotifdexConnectors"])
+        .testTarget(name: "NotifdexArchiveIntegrationTests", dependencies: ["NotifdexCore", "NotifdexArchive", "NotifdexConnectors", "NotifdexLocalCollectors"])
     ]
 )

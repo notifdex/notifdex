@@ -202,15 +202,20 @@ extension WorkflowView {
         let selection = Binding<Set<Int64>>(
             get: { model.selectedIDs.intersection(visibleIDs) },
             set: { next in
-                if next.count <= 1 && !model.isCheckboxSelectionMode {
-                    model.isCheckboxSelectionMode = false
-                }
-                model.selectedIDs = InboxSelectionState.reconciledSelection(
-                    current: model.selectedIDs,
-                    proposed: next,
+                let reconciled = InboxSelectionState.reconciledListClick(
+                    currentChecked: model.checkedIDs,
+                    currentListSelection: model.selectedIDs,
+                    proposedListSelection: next,
                     visibleIDs: visibleIDs,
-                    retainsSingleMissingRow: model.mode.hasTriageControls && !model.isCheckboxSelectionMode
+                    retainsSingleMissingRow: model.mode.hasTriageControls
                 )
+                if reconciled.checked != model.checkedIDs {
+                    model.checkedIDs = reconciled.checked
+                    model.lastCheckedAnchorID = nil
+                }
+                if reconciled.listSelection != model.selectedIDs {
+                    model.selectedIDs = reconciled.listSelection
+                }
             }
         )
         return InboxScrollToTopContainer(
@@ -240,7 +245,7 @@ extension WorkflowView {
                 alertContextMenu(for: ids, rows: rows)
             }
             .onKeyPress(.escape) {
-                guard !model.selectedIDs.isEmpty || (model.mode == .people && !model.inspectorPane.isDismissed) else {
+                guard !model.checkedIDs.isEmpty || !model.selectedIDs.isEmpty || (model.mode == .people && !model.inspectorPane.isDismissed) else {
                     return .ignored
                 }
                 model.dismissInspector()
@@ -269,7 +274,11 @@ extension WorkflowView {
 
     @ViewBuilder
     private func alertContextMenu(for ids: Set<Int64>, rows: [InboxEntry]) -> some View {
-        let targets = InboxSelectionState.resolveTargets(ids: ids, visibleEntries: rows)
+        let effectiveIDs = InboxSelectionState.contextMenuTargetIDs(
+            clickedIDs: ids,
+            checkedIDs: model.checkedIDs
+        )
+        let targets = InboxSelectionState.resolveTargets(ids: effectiveIDs, visibleEntries: rows)
         let summary = InboxBulkActionSummary(entries: targets)
         if summary.isSingle, let entry = targets.first {
             if model.mode == .today, summary.canMarkDone {
@@ -463,7 +472,7 @@ extension WorkflowView {
         let tokens = themeTokens
         let visibleRows = Array(model.visibleEntries.prefix(model.limit))
         let visibleIDs = Set(visibleRows.map(\.id))
-        let allVisibleSelected = !visibleIDs.isEmpty && visibleIDs.isSubset(of: model.selectedIDs)
+        let allVisibleSelected = !visibleIDs.isEmpty && visibleIDs.isSubset(of: model.bulkSelectionIDs)
         let summary = model.selectedBulkSummary
         let canMarkAllScopedRead = model.supportsScopedMarkAllRead
             && (!model.mode.hasTriageControls || model.readFilter != .read)
@@ -656,8 +665,7 @@ extension WorkflowView {
                             }
                             Divider()
                             Button("Create hide rule…") {
-                                let selectedEntries = model.visibleEntries.filter { model.selectedIDs.contains($0.id) }
-                                model.openNewCustomHideRule(prefilledFrom: selectedEntries, knownApps: apps)
+                                model.openNewCustomHideRule(prefilledFrom: model.selectedEntries, knownApps: apps)
                             }
                             Button("Manage hide rules…") {
                                 model.openHideRulesManager()
@@ -774,7 +782,7 @@ extension WorkflowView {
 
     private func selectAllCheckboxButton(tokens: ThemeTokens) -> some View {
         let visibleIDs = Set(model.visibleEntries.prefix(model.limit).map(\.id))
-        let selectedVisibleCount = model.selectedIDs.intersection(visibleIDs).count
+        let selectedVisibleCount = model.bulkSelectionIDs.intersection(visibleIDs).count
         let allSelected = !visibleIDs.isEmpty && selectedVisibleCount == visibleIDs.count
         let someSelected = selectedVisibleCount > 0 && !allSelected
         let symbol = allSelected ? "checkmark.square.fill" : (someSelected ? "minus.square.fill" : "square")
@@ -789,6 +797,8 @@ extension WorkflowView {
                 Image(systemName: symbol)
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(allSelected || someSelected ? tokens.accent : Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!ready || model.busy || visibleIDs.isEmpty)
@@ -819,23 +829,24 @@ extension WorkflowView {
     private func listedRows(_ rows: [InboxEntry]) -> some View {
         ForEach(rows) { row in
             let isSelected = model.selectedIDs.contains(row.id)
-            entryRow(row, isSelected: isSelected)
-                .notifdexAlertSelection(isSelected)
+            let isChecked = model.isRowChecked(row.id)
+            entryRow(row, isSelected: isSelected, isChecked: isChecked)
+                .notifdexAlertSelection(isSelected || isChecked)
                 .listRowBackground(Color.clear)
                 .tag(row.id)
         }
     }
 
-    func entryRow(_ entry: InboxEntry, isSelected: Bool? = nil) -> some View {
+    func entryRow(_ entry: InboxEntry, isSelected: Bool? = nil, isChecked: Bool? = nil) -> some View {
         let selected = isSelected ?? model.selectedIDs.contains(entry.id)
-        let isMultiSelectUI = model.isCheckboxSelectionMode || model.isMultiSelecting
+        let checked = isChecked ?? model.isRowChecked(entry.id)
         let mode = model.mode
         let timestamp = (mode == .today ? entry.dueAt : nil) ?? entry.capturedAt
         return InboxRowView(
             entry: entry,
             mode: mode,
-            isSelected: selected && !isMultiSelectUI,
-            isChecked: selected && isMultiSelectUI,
+            isSelected: selected && !checked,
+            isChecked: checked,
             showsFlagToggle: mode != .hidden,
             provenanceBadges: model.provenanceBadgesByID[entry.id],
             timestampText: InboxRowTimestampFormatter.string(for: timestamp),
@@ -1141,9 +1152,12 @@ private struct InboxRowView: View, Equatable {
                                 ? accentColor
                                 : Color.secondary.opacity(isHovered ? 0.75 : 0.32)
                         )
-                        .frame(width: 16, height: 18)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .padding(.horizontal, -4)
+                .padding(.vertical, -3)
                 .disabled(!interactionsEnabled)
                 .accessibilityLabel(isChecked ? "Deselect alert" : "Select alert")
                 .help(isChecked ? "Deselect alert" : "Select alert (Shift-click for range)")

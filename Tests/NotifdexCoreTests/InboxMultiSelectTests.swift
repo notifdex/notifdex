@@ -673,4 +673,83 @@ final class InboxMultiSelectTests: XCTestCase {
         XCTAssertTrue(InboxSelectionState.toggledSelectAll(current: [ids[0], ids[1]], visibleIDs: visibleSet).isEmpty)
         XCTAssertTrue(InboxSelectionState.toggledSelectAll(current: visibleSet, visibleIDs: visibleSet).isEmpty)
     }
+
+    func testPersistentCheckboxSelectionSurvivesListClicksAndTargetsContextMenu() throws {
+        let (_, entries) = try makeStoreWithFixtureAlerts()
+        let ids = entries.map(\.id)
+        let visibleSet = Set(ids)
+        let checked: Set<Int64> = [ids[0], ids[1]]
+
+        // Misclicking another row body does NOT clear checked items; it only updates list focus.
+        let afterRowMisclick = InboxSelectionState.reconciledListClick(
+            currentChecked: checked,
+            currentListSelection: [],
+            proposedListSelection: [ids[2]],
+            visibleIDs: visibleSet,
+            retainsSingleMissingRow: true
+        )
+        XCTAssertEqual(afterRowMisclick.checked, checked)
+        XCTAssertEqual(afterRowMisclick.listSelection, [ids[2]])
+
+        // Clicking empty list area clears list focus without wiping checked items.
+        let afterEmptyClick = InboxSelectionState.reconciledListClick(
+            currentChecked: checked,
+            currentListSelection: [ids[2]],
+            proposedListSelection: [],
+            visibleIDs: visibleSet,
+            retainsSingleMissingRow: true
+        )
+        XCTAssertEqual(afterEmptyClick.checked, checked)
+        XCTAssertTrue(afterEmptyClick.listSelection.isEmpty)
+
+        // Cmd+A in List while items are checked promotes all visible rows into checkedIDs.
+        let afterCmdA = InboxSelectionState.reconciledListClick(
+            currentChecked: checked,
+            currentListSelection: [ids[2]],
+            proposedListSelection: visibleSet,
+            visibleIDs: visibleSet,
+            retainsSingleMissingRow: true
+        )
+        XCTAssertEqual(afterCmdA.checked, visibleSet)
+        XCTAssertEqual(afterCmdA.listSelection, [ids[2]])
+
+        // Single-item list click on a 1-row list does not overwrite checkedIDs.
+        let singleVisible: Set<Int64> = [ids[0]]
+        let afterSingleRowClick = InboxSelectionState.reconciledListClick(
+            currentChecked: [ids[0]],
+            currentListSelection: [],
+            proposedListSelection: [ids[0]],
+            visibleIDs: singleVisible,
+            retainsSingleMissingRow: true
+        )
+        XCTAssertEqual(afterSingleRowClick.checked, [ids[0]])
+        XCTAssertEqual(afterSingleRowClick.listSelection, [ids[0]])
+
+        // Active bulk selection prioritizes checkedIDs over single list focus, and falls back to multi-row List selection.
+        XCTAssertEqual(
+            InboxSelectionState.activeBulkSelectionIDs(checkedIDs: checked, listSelectionIDs: [ids[2]]),
+            checked
+        )
+        XCTAssertTrue(
+            InboxSelectionState.activeBulkSelectionIDs(checkedIDs: [], listSelectionIDs: [ids[2]]).isEmpty
+        )
+        XCTAssertEqual(
+            InboxSelectionState.activeBulkSelectionIDs(checkedIDs: [], listSelectionIDs: [ids[2], ids[3]]),
+            [ids[2], ids[3]]
+        )
+
+        // Right-click context menu targets checked items when checkedIDs is non-empty,
+        // ignores empty background clicks, and falls back to clickedIDs when nothing is checked.
+        XCTAssertEqual(
+            InboxSelectionState.contextMenuTargetIDs(clickedIDs: [ids[2]], checkedIDs: checked),
+            checked
+        )
+        XCTAssertTrue(
+            InboxSelectionState.contextMenuTargetIDs(clickedIDs: [], checkedIDs: checked).isEmpty
+        )
+        XCTAssertEqual(
+            InboxSelectionState.contextMenuTargetIDs(clickedIDs: [ids[2]], checkedIDs: []),
+            [ids[2]]
+        )
+    }
 }

@@ -86,11 +86,18 @@ final class AppDependencies {
             tokenStore: archiveTokenStore,
             configuration: GitHubConnectorConfiguration(cursorScope: ArchiveRepository.defaultCursorScope)
         )
+        let linearConnector = LinearConnector(
+            tokenStore: archiveTokenStore,
+            configuration: LinearConnectorConfiguration(cursorScope: ArchiveRepository.defaultCursorScope)
+        )
         let repo = ArchiveRepository(
             databaseURL: resolvedArchiveURL,
             changeBus: service.changeBus,
             tokenStore: archiveTokenStore,
-            connectors: [githubConnector.providerID: githubConnector]
+            connectors: [
+                githubConnector.providerID: githubConnector,
+                linearConnector.providerID: linearConnector
+            ]
         )
         self.archiveRepository = repo
 
@@ -362,7 +369,11 @@ final class AppDependencies {
             guard let accounts = try? await repo.connectedAccounts(), !accounts.isEmpty else {
                 return
             }
-            for account in accounts {
+            let syncableProviders: Set<String> = [
+                GitHubConnector.providerIdentifier,
+                LinearConnector.providerIdentifier
+            ]
+            for account in accounts where syncableProviders.contains(ArchiveHandleNormalizer.normalize(account.providerID)) {
                 guard !Task.isCancelled else { return }
                 _ = try? await repo.triggerIncrementalSync(
                     accountID: account.accountID,

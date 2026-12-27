@@ -5,6 +5,7 @@ import Foundation
 import NotifdexArchive
 import NotifdexConnectors
 import NotifdexCore
+import NotifdexLocalCollectors
 import NotifdexMac
 import ServiceManagement
 import SwiftUI
@@ -140,6 +141,11 @@ final class AppModel: ObservableObject {
     @Published var archiveAccounts: [ConnectorAccount] = []
     @Published var syncingArchiveAccountIDs: Set<String> = []
     @Published var archiveThreadRefreshRevision: Int = 0
+    @Published var localCollectorSources: [MacLocalCollectorSourceState] = MacLocalCollectorSourceState.defaultSources()
+    @Published var localCollectorsHasFullDiskAccess: Bool = false
+    @Published var syncingLocalCollectorIDs: Set<String> = []
+    private var localCollectorLastSummaries: [String: LocalDBCollectionSummary] = [:]
+    private var localCollectorLastErrorCodes: [String: String] = [:]
     @Published var pendingAgentsWorkspaceRequestID = 0
     @Published var pendingPrivacyWorkspaceRequestID = 0
     @Published var privacyRuntimeStatus: PrivacyRuntimeStatus = PrivacyRuntimeStatus(platform: .macOS)
@@ -2174,6 +2180,138 @@ final class AppModel: ObservableObject {
         return account
     }
 
+    func connectLinearArchiveAccount(apiKey: String) async throws -> ConnectorAccount {
+        let account = try await archiveBackend.connectLinearWithAPIKey(apiKey)
+        await refreshArchiveAccountsAsync()
+        return account
+    }
+
+    @discardableResult
+    func importOfficialArchiveExport(
+        url: URL,
+        ownerHandleHint: String? = nil
+    ) async throws -> OfficialExportImportSummary {
+        let summary = try await archiveBackend.importOfficialExport(
+            url: url,
+            ownerHandleHint: ownerHandleHint
+        )
+        if summary.conversationsImported > 0 || summary.messagesImported > 0 {
+            let descriptors = await fetchRecentObservationDescriptorsReadOnly(limit: 200)
+            if !descriptors.isEmpty {
+                _ = try? await archiveBackend.reconcileObservations(descriptors)
+            }
+        }
+        await refreshArchiveAccountsAsync()
+        notifyArchiveThreadChanged()
+        return summary
+    }
+
+    // MARK: - Phase 3 Tier 2 Passive macOS Local DB Collectors
+
+    private static func localCollectorEnabledDefaultsKey(providerID: String) -> String {
+        "notifdex.macos.localCollector.\(ArchiveHandleNormalizer.normalize(providerID)).enabled"
+    }
+
+    func isLocalCollectorEnabled(providerID: String) -> Bool {
+        UserDefaults.standard.bool(forKey: Self.localCollectorEnabledDefaultsKey(providerID: providerID))
+    }
+
+    func refreshLocalCollectorsStatus() {
+        Task { [weak self] in
+            await self?.refreshLocalCollectorsStatusAsync()
+        }
+    }
+
+    func refreshLocalCollectorsStatusAsync() async {
+        let probe = await archiveBackend.probeLocalCollectors()
+        localCollectorsHasFullDiskAccess = probe.hasFDA
+
+        let descriptors: [(providerID: String, displayName: String, dbLabel: String)] = [
+            (MacLocalCollectorSourceState.messagesProviderID, "Apple Messages", "chat.db"),
+            (MacLocalCollectorSourceState.whatsAppLocalProviderID, "WhatsApp Desktop", "ChatStorage.sqlite")
+        ]
+
+        localCollectorSources = descriptors.map { item in
+            let availability = Self.mapLocalAvailability(probe.statuses[item.providerID] ?? .missingDatabase)
+            let summary = localCollectorLastSummaries[item.providerID]
+            let errorCode = localCollectorLastErrorCodes[item.providerID]
+            return MacLocalCollectorSourceState(
+                providerID: item.providerID,
+                displayName: item.displayName,
+                databaseLabel: item.dbLabel,
+                isEnabled: isLocalCollectorEnabled(providerID: item.providerID),
+                availability: availability,
+                lastSyncAt: summary?.collectedAt,
+                lastConversationsSynced: summary?.conversationsSynced,
+                lastMessagesIngested: summary?.messagesIngested,
+                lastHandoffsUpgraded: summary?.handoffsUpgraded,
+                lastErrorCode: errorCode
+            )
+        }
+    }
+
+    func setLocalCollectorEnabled(_ enabled: Bool, providerID: String) async throws {
+        let normalizedID = ArchiveHandleNormalizer.normalize(providerID)
+        UserDefaults.standard.set(enabled, forKey: Self.localCollectorEnabledDefaultsKey(providerID: normalizedID))
+        await refreshLocalCollectorsStatusAsync()
+        if enabled {
+            if let source = localCollectorSources.first(where: { $0.providerID == normalizedID }),
+               source.availability == .available {
+                _ = try await syncLocalCollector(providerID: normalizedID)
+            }
+        }
+    }
+
+    @discardableResult
+    func syncLocalCollector(providerID: String) async throws -> String? {
+        let normalizedID = ArchiveHandleNormalizer.normalize(providerID)
+        syncingLocalCollectorIDs.insert(normalizedID)
+        defer { syncingLocalCollectorIDs.remove(normalizedID) }
+
+        do {
+            let summary = try await archiveBackend.collectLocalSource(providerID: normalizedID, limit: 500)
+            localCollectorLastSummaries[normalizedID] = summary
+            localCollectorLastErrorCodes.removeValue(forKey: normalizedID)
+
+            if summary.conversationsSynced > 0 || summary.messagesIngested > 0 || summary.handoffsUpgraded > 0 {
+                let descriptors = await fetchRecentObservationDescriptorsReadOnly(limit: 200)
+                if !descriptors.isEmpty {
+                    _ = try? await archiveBackend.reconcileObservations(descriptors)
+                }
+            }
+
+            await refreshArchiveAccountsAsync()
+            await refreshLocalCollectorsStatusAsync()
+            notifyArchiveThreadChanged()
+
+            var parts: [String] = [
+                "\(summary.conversationsSynced) conversations",
+                "\(summary.messagesIngested) new messages"
+            ]
+            if summary.handoffsUpgraded > 0 {
+                parts.append("\(summary.handoffsUpgraded) handoffs confirmed")
+            }
+            return "Synced " + parts.joined(separator: " · ") + "."
+        } catch let error as LocalCollectorError {
+            localCollectorLastErrorCodes[normalizedID] = error.code.rawValue
+            await refreshLocalCollectorsStatusAsync()
+            throw error
+        } catch {
+            localCollectorLastErrorCodes[normalizedID] = LocalCollectorErrorCode.queryFailed.rawValue
+            await refreshLocalCollectorsStatusAsync()
+            throw error
+        }
+    }
+
+    private static func mapLocalAvailability(_ status: LocalDBAccessStatus) -> MacLocalCollectorAvailability {
+        switch status {
+        case .available: return .available
+        case .missingDatabase: return .missingDatabase
+        case .fullDiskAccessDenied: return .fullDiskAccessDenied
+        case .unreadable: return .unreadable
+        }
+    }
+
     func startGitHubArchiveDeviceAuth(clientID: String) async throws -> GitHubDeviceCodeResponse {
         try await archiveBackend.startGitHubDeviceAuth(clientID: clientID)
     }
@@ -2349,22 +2487,40 @@ final class AppModel: ObservableObject {
     }
 
     func scheduleDebouncedArchiveSyncIfDue(debounceSeconds: TimeInterval = 300) {
-        guard archiveBackend.databaseFileExists else { return }
+        let anyLocalEnabled = isLocalCollectorEnabled(providerID: MacLocalCollectorSourceState.messagesProviderID)
+            || isLocalCollectorEnabled(providerID: MacLocalCollectorSourceState.whatsAppLocalProviderID)
+        guard archiveBackend.databaseFileExists || anyLocalEnabled else { return }
         let now = Date()
         if let last = lastArchiveSyncAttemptAt, now.timeIntervalSince(last) < debounceSeconds {
             return
         }
         lastArchiveSyncAttemptAt = now
         let backend = archiveBackend
+        let messagesOptedIn = isLocalCollectorEnabled(providerID: MacLocalCollectorSourceState.messagesProviderID)
+        let whatsAppOptedIn = isLocalCollectorEnabled(providerID: MacLocalCollectorSourceState.whatsAppLocalProviderID)
         archiveSyncTask?.cancel()
         archiveSyncTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            guard let accounts = try? await backend.listAccountsIfDatabaseExists(), !accounts.isEmpty else {
-                return
+            if let accounts = try? await backend.listAccountsIfDatabaseExists(), !accounts.isEmpty {
+                let syncableProviders: Set<String> = [
+                    MacArchiveBackend.githubProviderID,
+                    MacArchiveBackend.linearProviderID
+                ]
+                for account in accounts where syncableProviders.contains(ArchiveHandleNormalizer.normalize(account.providerID)) {
+                    guard !Task.isCancelled else { return }
+                    try? await self?.syncArchiveAccount(accountID: account.accountID)
+                }
             }
-            for account in accounts {
-                guard !Task.isCancelled else { return }
-                try? await self?.syncArchiveAccount(accountID: account.accountID)
+            if messagesOptedIn || whatsAppOptedIn {
+                let probe = await backend.probeLocalCollectors()
+                if messagesOptedIn && probe.statuses[MacLocalCollectorSourceState.messagesProviderID] == .available {
+                    guard !Task.isCancelled else { return }
+                    _ = try? await self?.syncLocalCollector(providerID: MacLocalCollectorSourceState.messagesProviderID)
+                }
+                if whatsAppOptedIn && probe.statuses[MacLocalCollectorSourceState.whatsAppLocalProviderID] == .available {
+                    guard !Task.isCancelled else { return }
+                    _ = try? await self?.syncLocalCollector(providerID: MacLocalCollectorSourceState.whatsAppLocalProviderID)
+                }
             }
         }
     }
@@ -2403,13 +2559,18 @@ final class AppModel: ObservableObject {
 /// Never opens `archive.sqlite` on app startup and never touches `CaptureStore` or CloudKit.
 private final class MacArchiveBackend: @unchecked Sendable {
     static let githubProviderID = "github"
+    static let linearProviderID = LinearConnector.providerIdentifier
     static let cursorScope = "default"
 
     let databaseURL: URL
     private let tokenStore: KeychainTokenStore
     private let githubAuthClient: GitHubDeviceAuthClient
     private let githubConnector: GitHubConnector
+    private let linearConnector: LinearConnector
     private let githubReplyConnector: GitHubReplyConnector
+    private let exportImporter: ArchiveExportImporter
+    private let messagesReader: MessagesChatDBReader
+    private let whatsAppReader: WhatsAppDesktopDBReader
     private let replyRouter: ReplyRouter
     private let draftEngine: ReplyDraftEngine
     private let queue = DispatchQueue(
@@ -2429,8 +2590,15 @@ private final class MacArchiveBackend: @unchecked Sendable {
             tokenStore: store,
             configuration: GitHubConnectorConfiguration(cursorScope: Self.cursorScope)
         )
+        self.linearConnector = LinearConnector(
+            tokenStore: store,
+            configuration: LinearConnectorConfiguration(cursorScope: Self.cursorScope)
+        )
         let replyConnector = GitHubReplyConnector(tokenStore: store)
         self.githubReplyConnector = replyConnector
+        self.exportImporter = ArchiveExportImporter()
+        self.messagesReader = MessagesChatDBReader()
+        self.whatsAppReader = WhatsAppDesktopDBReader()
         var handoffProviders = ClosedAppsHandoffProvider.allProviders()
         handoffProviders[replyConnector.providerID] = replyConnector
         self.replyRouter = ReplyRouter(
@@ -2488,18 +2656,117 @@ private final class MacArchiveBackend: @unchecked Sendable {
         return try await persistConnectedGitHubAccount(user: user, accessToken: token.accessToken)
     }
 
+    func connectLinearWithAPIKey(_ apiKey: String) async throws -> ConnectorAccount {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ConnectorError(code: .tokenMissing, context: "macos_linear_api_key_empty")
+        }
+        let viewer = try await linearConnector.validateAPIKey(trimmed)
+        let normalizedHandle = viewer.normalizedHandle
+        let existing = try await performRead { store in
+            try store.account(providerID: Self.linearProviderID, accountHandle: normalizedHandle)
+        }
+        let accountID = existing?.accountID ?? "\(Self.linearProviderID):\(viewer.id)"
+        try tokenStore.saveToken(trimmed, forAccountID: accountID)
+
+        let capabilities = linearConnector.capabilities.sorted { $0.rawValue < $1.rawValue }
+        let account = ConnectorAccount(
+            accountID: accountID,
+            providerID: Self.linearProviderID,
+            accountHandle: normalizedHandle,
+            enabledCapabilities: capabilities,
+            lastSyncAt: existing?.lastSyncAt,
+            lastErrorCode: nil
+        )
+        do {
+            try await performWrite { store in
+                try store.upsertAccount(account)
+            }
+        } catch {
+            if existing == nil {
+                try? tokenStore.deleteToken(forAccountID: accountID)
+            }
+            throw error
+        }
+        return account
+    }
+
+    func importOfficialExport(
+        url: URL,
+        ownerHandleHint: String?
+    ) async throws -> OfficialExportImportSummary {
+        let importer = self.exportImporter
+        let trimmedHint = ownerHandleHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveHint = (trimmedHint?.isEmpty == false) ? trimmedHint : nil
+        return try await performWrite { store in
+            let didStartAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didStartAccess {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            return try importer.importFile(
+                at: url,
+                into: store,
+                ownerHandleHint: effectiveHint
+            )
+        }
+    }
+
+    func probeLocalCollectors() async -> (hasFDA: Bool, statuses: [String: LocalDBAccessStatus]) {
+        let messages = self.messagesReader
+        let whatsApp = self.whatsAppReader
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let messagesStatus = messages.accessStatus()
+                let whatsAppStatus = whatsApp.accessStatus()
+                let hasFDA = LocalDBAccessProbe.hasFullDiskAccess()
+                continuation.resume(returning: (
+                    hasFDA: hasFDA,
+                    statuses: [
+                        messages.providerID: messagesStatus,
+                        whatsApp.providerID: whatsAppStatus
+                    ]
+                ))
+            }
+        }
+    }
+
+    func collectLocalSource(providerID: String, limit: Int) async throws -> LocalDBCollectionSummary {
+        let normalized = ArchiveHandleNormalizer.normalize(providerID)
+        let collector: any LocalDBCollector
+        switch normalized {
+        case messagesReader.providerID:
+            collector = messagesReader
+        case whatsAppReader.providerID:
+            collector = whatsAppReader
+        default:
+            throw LocalCollectorError(code: .unsupportedPlatform, context: "unknown_local_collector")
+        }
+        return try await performWrite { store in
+            try collector.collectIncremental(into: store, limit: limit)
+        }
+    }
+
     func syncAccount(accountID: String) async throws -> HistorySyncBatch? {
         guard let account = try await performRead({ try $0.account(id: accountID) }) else {
             return nil
         }
-        guard ArchiveHandleNormalizer.normalize(account.providerID) == Self.githubProviderID else {
+        let normalizedProvider = ArchiveHandleNormalizer.normalize(account.providerID)
+        let connector: any HistorySyncConnector
+        switch normalizedProvider {
+        case Self.githubProviderID:
+            connector = githubConnector
+        case Self.linearProviderID:
+            connector = linearConnector
+        default:
             throw ConnectorError(code: .unsupportedCapability, context: "macos_connector_unavailable")
         }
         let existingCursor = try await performRead { store in
             try store.cursor(accountID: account.accountID, scope: Self.cursorScope)
         }
         do {
-            let batch = try await githubConnector.syncIncremental(
+            let batch = try await connector.syncIncremental(
                 accountID: account.accountID,
                 cursor: existingCursor
             )

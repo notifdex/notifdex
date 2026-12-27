@@ -265,6 +265,122 @@ class ArchivePlaneGuardrailsContractTests(unittest.TestCase):
                             violations.append(f"{rel}:{lineno}: {reason} -> {line.strip()}")
         self.assertEqual(violations, [], "\n".join(violations))
 
+    def test_local_collectors_strict_sandbox_isolation_from_ios_core_mcp_and_connectors(self):
+        # 1. Zero references to NotifdexLocalCollectors, chat.db, or ChatStorage.sqlite anywhere under ios/.
+        ios_dir = ROOT / "ios"
+        self.assertTrue(ios_dir.is_dir(), "Missing ios/ directory")
+        forbidden_ios_tokens = ("NotifdexLocalCollectors", "chat.db", "ChatStorage.sqlite")
+        ios_violations: list[str] = []
+        for path in sorted(ios_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            if path.suffix not in {".swift", ".pbxproj", ".plist", ".entitlements", ".xcconfig"}:
+                continue
+            rel = path.relative_to(ROOT)
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                for token in forbidden_ios_tokens:
+                    if token in line:
+                        ios_violations.append(f"{rel}:{lineno}: forbidden iOS local-collector reference '{token}'")
+        self.assertEqual(ios_violations, [], "\n".join(ios_violations))
+
+        # 2. Package.swift: NotifdexLocalCollectors MUST NEVER appear in products, NotifdexCore deps,
+        #    NotifdexMCP deps, or NotifdexConnectors deps, and MUST be excluded from NotifdexCore.
+        package_swift = (ROOT / "Package.swift").read_text(encoding="utf-8")
+
+        products_match = re.search(r"products:\s*\[(.*?)\]\s*,\s*targets:", package_swift, re.DOTALL)
+        self.assertIsNotNone(products_match, "Expected products block in Package.swift")
+        self.assertNotIn("NotifdexLocalCollectors", products_match.group(1))
+
+        core_match = re.search(
+            r'\.target\s*\(\s*name:\s*"NotifdexCore"\s*,\s*dependencies:\s*\[([^\]]*)\](.*?)\bsources:',
+            package_swift,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(core_match, "Expected NotifdexCore target in Package.swift")
+        self.assertNotIn("NotifdexLocalCollectors", core_match.group(1))
+        self.assertIn('"Sources/NotifdexLocalCollectors"', core_match.group(2))
+
+        for target_name in ("NotifdexMCP", "NotifdexConnectors"):
+            target_match = re.search(
+                rf'name:\s*"{target_name}"\s*,\s*dependencies:\s*\[([^\]]*)\]',
+                package_swift,
+                re.DOTALL,
+            )
+            self.assertIsNotNone(target_match, f"Expected {target_name} target in Package.swift")
+            self.assertNotIn(
+                "NotifdexLocalCollectors",
+                target_match.group(1),
+                f"{target_name} must never depend on NotifdexLocalCollectors",
+            )
+
+    def test_linear_connector_is_strictly_read_only_graphql_queries_only(self):
+        linear_dir = ROOT / "Sources" / "NotifdexConnectors" / "Providers" / "Linear"
+        self.assertTrue(linear_dir.is_dir(), "Missing Sources/NotifdexConnectors/Providers/Linear")
+        linear_files = sorted(linear_dir.rglob("*.swift"))
+        self.assertTrue(linear_files, "Expected Swift files in Providers/Linear")
+
+        mutation_re = re.compile(r"mutation", re.IGNORECASE)
+        forbidden_http_re = re.compile(r'"\s*(PATCH|PUT|DELETE)\s*"')
+        http_url_re = re.compile(r"https?://[^\s\"']+")
+        violations: list[str] = []
+        saw_graphql_endpoint = False
+
+        for swift_file in linear_files:
+            rel = swift_file.relative_to(ROOT)
+            for lineno, line in strip_line_comments(swift_file.read_text(encoding="utf-8")):
+                if mutation_re.search(line):
+                    violations.append(f"{rel}:{lineno}: GraphQL mutation reference forbidden in read-only Linear pilot -> {line.strip()}")
+                if forbidden_http_re.search(line):
+                    violations.append(f"{rel}:{lineno}: PATCH/PUT/DELETE forbidden in read-only Linear pilot -> {line.strip()}")
+                for url_match in http_url_re.finditer(line):
+                    url = url_match.group(0)
+                    if url.startswith("https://api.linear.app/graphql"):
+                        saw_graphql_endpoint = True
+                    elif not url.startswith("https://linear.app/"):
+                        violations.append(f"{rel}:{lineno}: unexpected non-GraphQL endpoint '{url}'")
+
+        self.assertTrue(saw_graphql_endpoint, "Expected https://api.linear.app/graphql endpoint in Linear provider")
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_local_collectors_strictly_macos_readonly_and_zero_pii(self):
+        local_dir = ROOT / "Sources" / "NotifdexLocalCollectors"
+        self.assertTrue(local_dir.is_dir(), "Missing Sources/NotifdexLocalCollectors")
+        swift_files = sorted(local_dir.rglob("*.swift"))
+        self.assertTrue(swift_files, "Expected Swift files in Sources/NotifdexLocalCollectors")
+
+        banned_patterns = [
+            (re.compile(r"\bSQLITE_OPEN_READWRITE\b"), "SQLITE_OPEN_READWRITE is forbidden in passive local collectors"),
+            (re.compile(r"\bSQLITE_OPEN_CREATE\b"), "SQLITE_OPEN_CREATE is forbidden in passive local collectors"),
+            (re.compile(r"\bNSLog\s*\("), "NSLog() is banned"),
+            (re.compile(r"\bos_log\s*\("), "os_log() is banned"),
+            (re.compile(r"\bdebugPrint\s*\("), "debugPrint() is banned"),
+            (re.compile(r"\bdump\s*\("), "dump() is banned"),
+            (re.compile(r"(?<![A-Za-z0-9_])print\s*\("), "print() is banned"),
+            (re.compile(r"privacy\s*:\s*\.public\b"), "privacy: .public is banned"),
+            (re.compile(r"\btry!"), "try! is banned"),
+            (re.compile(r"\bsqlite3_errmsg\b"), "raw sqlite3_errmsg() is banned"),
+            (re.compile(r"\bCloudKitSyncTransport\b"), "CloudKitSyncTransport is forbidden"),
+        ]
+        saw_readonly_flag = False
+        violations: list[str] = []
+
+        for swift_file in swift_files:
+            rel = swift_file.relative_to(ROOT)
+            src = swift_file.read_text(encoding="utf-8")
+            non_empty_lines = [ln.strip() for ln in src.splitlines() if ln.strip()]
+            if not non_empty_lines or non_empty_lines[0] != "#if os(macOS)" or non_empty_lines[-1] != "#endif":
+                violations.append(f"{rel}: every file in NotifdexLocalCollectors must be wrapped in #if os(macOS) ... #endif")
+            for lineno, line in strip_line_comments(src):
+                if "SQLITE_OPEN_READONLY" in line:
+                    saw_readonly_flag = True
+                for regex, reason in banned_patterns:
+                    if regex.search(line):
+                        violations.append(f"{rel}:{lineno}: {reason} -> {line.strip()}")
+
+        self.assertTrue(saw_readonly_flag, "Expected SQLITE_OPEN_READONLY in Sources/NotifdexLocalCollectors")
+        self.assertEqual(violations, [], "\n".join(violations))
+
 
 if __name__ == "__main__":
     unittest.main()

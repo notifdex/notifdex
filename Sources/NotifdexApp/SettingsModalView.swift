@@ -1,5 +1,6 @@
 #if os(macOS)
 import NotifdexArchive
+import NotifdexConnectors
 import NotifdexCore
 import SwiftUI
 
@@ -35,6 +36,7 @@ struct SettingsModalView: View {
             model.refreshStorageUsage()
             model.refreshAgentAccess()
             model.refreshArchiveAccounts()
+            model.refreshLocalCollectorsStatus()
         }
     }
 
@@ -223,7 +225,9 @@ struct SettingsModalView: View {
                     syncTab
                 case .accounts:
                     MacConnectedAccountsView(
-                        accounts: model.archiveAccounts,
+                        accounts: model.archiveAccounts.filter {
+                            ArchiveHandleNormalizer.normalize($0.providerID) == "github"
+                        },
                         syncingAccountIDs: model.syncingArchiveAccountIDs,
                         isMCPArchiveAccessEnabled: { model.isMCPArchiveAccessEnabled(forProvider: $0) },
                         onSetMCPArchiveAccess: { model.setMCPArchiveAccess($1, forProvider: $0) },
@@ -246,6 +250,56 @@ struct SettingsModalView: View {
                             try await model.disconnectArchiveAccount(accountID: accountID)
                         },
                         onRefreshAccounts: {
+                            await model.refreshArchiveAccountsAsync()
+                        }
+                    )
+                    MacLinearAccountSection(
+                        accounts: model.archiveAccounts.filter {
+                            ArchiveHandleNormalizer.normalize($0.providerID) == LinearConnector.providerIdentifier
+                        },
+                        syncingAccountIDs: model.syncingArchiveAccountIDs,
+                        isMCPArchiveAccessEnabled: { model.isMCPArchiveAccessEnabled(forProvider: $0) },
+                        onSetMCPArchiveAccess: { model.setMCPArchiveAccess($1, forProvider: $0) },
+                        onConnectLinearAPIKey: { apiKey in
+                            try await model.connectLinearArchiveAccount(apiKey: apiKey)
+                        },
+                        onSyncAccount: { accountID in
+                            try await model.syncArchiveAccount(accountID: accountID)
+                        },
+                        onDisconnectAccount: { accountID in
+                            try await model.disconnectArchiveAccount(accountID: accountID)
+                        },
+                        onRefreshAccounts: {
+                            await model.refreshArchiveAccountsAsync()
+                        }
+                    )
+                    MacLocalCollectorsSection(
+                        sources: model.localCollectorSources,
+                        hasFullDiskAccess: model.localCollectorsHasFullDiskAccess,
+                        syncingProviderIDs: model.syncingLocalCollectorIDs,
+                        isMCPArchiveAccessEnabled: { model.isMCPArchiveAccessEnabled(forProvider: $0) },
+                        onSetSourceEnabled: { providerID, enabled in
+                            try await model.setLocalCollectorEnabled(enabled, providerID: providerID)
+                        },
+                        onSyncSource: { providerID in
+                            try await model.syncLocalCollector(providerID: providerID)
+                        },
+                        onSetMCPArchiveAccess: { model.setMCPArchiveAccess($1, forProvider: $0) },
+                        onOpenFullDiskAccessSettings: {
+                            model.requestOpenFullDiskAccessSettings()
+                        },
+                        onRefresh: {
+                            await model.refreshLocalCollectorsStatusAsync()
+                            await model.refreshArchiveAccountsAsync()
+                        }
+                    )
+                    MacExportImportView(
+                        isMCPArchiveAccessEnabled: { model.isMCPArchiveAccessEnabled(forProvider: $0) },
+                        onSetMCPArchiveAccess: { model.setMCPArchiveAccess($1, forProvider: $0) },
+                        onImportExportFile: { url, ownerHandleHint in
+                            try await model.importOfficialArchiveExport(url: url, ownerHandleHint: ownerHandleHint)
+                        },
+                        onRefresh: {
                             await model.refreshArchiveAccountsAsync()
                         }
                     )

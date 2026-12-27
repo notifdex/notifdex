@@ -106,14 +106,24 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
     @Published var customAppInput: String = ""
     @Published var combinator: CustomHideRuleCombinator
     @Published var conditions: [CustomHideRuleCondition]
+    @Published var chipDraftInputs: [String: String] = [:]
+    @Published var contactsAuthState: AppleContactsAuthorizationState
+    @Published var quickPickContacts: [String]
     @Published var enabled: Bool
     @Published var preview: CustomHideRulePreview?
     @Published var validationError: String?
     let availableApps: [String]
 
     var previewCount: Int? { preview?.count }
+    var usesContactsCondition: Bool {
+        conditions.contains { $0.op.usesContactsLookup }
+    }
 
-    init(rule: CustomHideRule? = nil, availableApps: [String] = []) {
+    init(
+        rule: CustomHideRule? = nil,
+        availableApps: [String] = [],
+        quickPickContacts: [String] = []
+    ) {
         if let rule {
             self.id = rule.id
             self.isEditing = true
@@ -132,12 +142,18 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
             self.conditions = [CustomHideRuleCondition(field: .any, op: .contains, value: "")]
             self.enabled = true
         }
+        self.contactsAuthState = MacAppleContactsAdapter.authorizationStatus()
+        self.quickPickContacts = quickPickContacts
         var mergedApps = Set(availableApps)
         mergedApps.formUnion(rule?.apps ?? [])
         self.availableApps = CustomHideRule.normalizeApps(Array(mergedApps))
     }
 
-    init(prefilledFrom entry: InboxEntry, availableApps: [String] = []) {
+    init(
+        prefilledFrom entry: InboxEntry,
+        availableApps: [String] = [],
+        quickPickContacts: [String] = []
+    ) {
         self.id = UUID().uuidString.lowercased()
         self.isEditing = false
         let validApp = entry.app != "Unknown app" && !entry.app.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -153,9 +169,60 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
         } else {
             self.conditions = [CustomHideRuleCondition(field: .any, op: .contains, value: "")]
         }
+        self.contactsAuthState = MacAppleContactsAdapter.authorizationStatus()
+        self.quickPickContacts = quickPickContacts
         self.enabled = true
         var mergedApps = Set(availableApps)
         if validApp { mergedApps.insert(entry.app) }
+        self.availableApps = CustomHideRule.normalizeApps(Array(mergedApps))
+    }
+
+    init(
+        prefilledFrom entries: [InboxEntry],
+        availableApps: [String] = [],
+        quickPickContacts: [String] = []
+    ) {
+        self.id = UUID().uuidString.lowercased()
+        self.isEditing = false
+        let validApps = CustomHideRule.normalizeApps(entries.map(\.app))
+        self.allApps = validApps.isEmpty
+        self.selectedApps = validApps
+        self.combinator = .all
+
+        var seenSenders = Set<String>()
+        var uniqueSenders: [String] = []
+        for entry in entries {
+            let trimmed = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seenSenders.insert(key).inserted {
+                uniqueSenders.append(trimmed)
+            }
+        }
+
+        if uniqueSenders.count > 1 {
+            self.conditions = [
+                CustomHideRuleCondition(field: .sender, op: .isOneOf, value: "", values: uniqueSenders)
+            ]
+        } else if let singleSender = uniqueSenders.first {
+            self.conditions = [
+                CustomHideRuleCondition(field: .title, op: .contains, value: singleSender)
+            ]
+        } else if let firstBody = entries.first?.body.trimmingCharacters(in: .whitespacesAndNewlines), !firstBody.isEmpty {
+            self.conditions = [
+                CustomHideRuleCondition(field: .body, op: .contains, value: firstBody)
+            ]
+        } else {
+            self.conditions = [
+                CustomHideRuleCondition(field: .any, op: .contains, value: "")
+            ]
+        }
+
+        self.contactsAuthState = MacAppleContactsAdapter.authorizationStatus()
+        self.quickPickContacts = quickPickContacts
+        self.enabled = true
+        var mergedApps = Set(availableApps)
+        mergedApps.formUnion(validApps)
         self.availableApps = CustomHideRule.normalizeApps(Array(mergedApps))
     }
 
@@ -181,23 +248,78 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
         conditions.append(CustomHideRuleCondition(field: nextField, op: .contains, value: ""))
     }
 
+    func addContactsCondition() {
+        conditions.append(CustomHideRuleCondition(field: .sender, op: .notInContacts, value: ""))
+    }
+
+    func addSenderListCondition() {
+        conditions.append(CustomHideRuleCondition(field: .sender, op: .isOneOf, value: "", values: []))
+    }
+
     func removeCondition(id: String) {
         conditions.removeAll { $0.id == id }
+        chipDraftInputs.removeValue(forKey: id)
     }
 
     func updateConditionField(id: String, field: CustomHideRuleConditionField) {
         guard let idx = conditions.firstIndex(where: { $0.id == id }) else { return }
         conditions[idx].field = field
+        if !field.supportedOperators.contains(conditions[idx].op) {
+            conditions[idx].op = field.defaultOperator
+        }
+        if conditions[idx].op.usesContactsLookup {
+            conditions[idx].value = ""
+            conditions[idx].values = []
+        } else if !conditions[idx].op.requiresValueList {
+            conditions[idx].values = []
+        }
     }
 
     func updateConditionOperator(id: String, op: CustomHideRuleConditionOperator) {
         guard let idx = conditions.firstIndex(where: { $0.id == id }) else { return }
+        let prevValue = conditions[idx].trimmedValue
+        let prevValues = conditions[idx].normalizedValues
         conditions[idx].op = op
+        if op.usesContactsLookup {
+            conditions[idx].value = ""
+            conditions[idx].values = []
+        } else if op.requiresValueList {
+            conditions[idx].value = ""
+            if prevValues.isEmpty && !prevValue.isEmpty {
+                conditions[idx].values = [prevValue]
+            }
+        } else if op.requiresValue {
+            conditions[idx].values = []
+            if prevValue.isEmpty, let first = prevValues.first {
+                conditions[idx].value = first
+            }
+        }
     }
 
     func updateConditionValue(id: String, value: String) {
         guard let idx = conditions.firstIndex(where: { $0.id == id }) else { return }
         conditions[idx].value = value
+    }
+
+    func addChip(conditionID: String, value: String) {
+        guard let idx = conditions.firstIndex(where: { $0.id == conditionID }) else { return }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let existingLower = Set(conditions[idx].values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        guard !existingLower.contains(trimmed.lowercased()) else { return }
+        conditions[idx].values.append(trimmed)
+    }
+
+    func addChipFromDraft(conditionID: String) {
+        let draft = (chipDraftInputs[conditionID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !draft.isEmpty else { return }
+        addChip(conditionID: conditionID, value: draft)
+        chipDraftInputs[conditionID] = ""
+    }
+
+    func removeChip(conditionID: String, value: String) {
+        guard let idx = conditions.firstIndex(where: { $0.id == conditionID }) else { return }
+        conditions[idx].values.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame }
     }
 
     func buildRule() -> CustomHideRule {
@@ -215,7 +337,13 @@ final class CustomHideRuleEditorModel: ObservableObject, Identifiable {
             )
         }
         let cleaned = conditions.map {
-            CustomHideRuleCondition(id: $0.id, field: $0.field, op: $0.op, value: $0.trimmedValue)
+            CustomHideRuleCondition(
+                id: $0.id,
+                field: $0.field,
+                op: $0.op,
+                value: $0.trimmedValue,
+                values: $0.normalizedValues
+            )
         }
         return CustomHideRule(
             id: id,
@@ -435,6 +563,8 @@ final class WorkflowModel: ObservableObject {
     @Published var appleContactAvatars: [String: Data] = [:]
     @Published var appleContactsSyncStatus: AppleContactsSyncStatus = AppleContactsSyncStatus()
     @Published var appleContactsSyncSheetModel: MacAppleContactsSyncSheetModel?
+    @Published private(set) var contactsLookupAuthState: ContactsLookupAuthorizationState = MacAppleContactsAdapter.authorizationStatus().lookupAuthState
+    @Published private(set) var quickPickContactNames: [String] = []
     @Published var personPendingMerge: PersonRecord?
     @Published var mergeTargetSelectionID: String = ""
     @Published var dismissedMergeSuggestionPersonIDs: Set<String> = []
@@ -442,6 +572,7 @@ final class WorkflowModel: ObservableObject {
     private let worker: CaptureWorker
     private let defaults: UserDefaults
     private let onLocalChange: (() -> Void)?
+    private var contactsStoreObserver: NSObjectProtocol?
     private var generation = 0
     private var hasLoadedMetadata = false
     private var unreadRetention = UnreadSessionRetention()
@@ -457,6 +588,18 @@ final class WorkflowModel: ObservableObject {
         self.todayPresentation = InboxPresentation(order: todayPrefs.groupOrder)
         self.todayOrder = todayPrefs.sortOrder
         self.peopleDirectoryOrder = PeopleDirectoryOrder.load(from: defaults)
+        self.contactsStoreObserver = MacAppleContactsAdapter.observeStoreChanges { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.refreshContactsLookupIndex()
+            }
+        }
+        refreshContactsLookupIndex()
+    }
+
+    deinit {
+        if let observer = contactsStoreObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     private func persistInboxSortPreferences() {
@@ -1456,21 +1599,127 @@ final class WorkflowModel: ObservableObject {
         }
     }
 
+    func mergedQuickPickContactNames() -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in quickPickContactNames + people.map(\.name) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if seen.insert(trimmed.lowercased()).inserted {
+                result.append(trimmed)
+            }
+            if result.count >= 24 { break }
+        }
+        return result
+    }
+
+    func refreshContactsLookupIndex(completion: (() -> Void)? = nil) {
+        let auth = MacAppleContactsAdapter.authorizationStatus()
+        contactsLookupAuthState = auth.lookupAuthState
+        customRuleEditor?.contactsAuthState = auth
+
+        if auth.canReadContacts {
+            Task.detached(priority: .utility) { [weak self] in
+                let contacts = (try? MacAppleContactsAdapter.fetchLookupContacts()) ?? []
+                let names = contacts
+                    .map(\.resolvedDisplayName)
+                    .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.quickPickContactNames = names
+                    if let editor = self.customRuleEditor {
+                        editor.quickPickContacts = self.mergedQuickPickContactNames()
+                    }
+                    self.worker.withStore({
+                        try $0.replaceAppleContactsLookupIndex(
+                            contacts: contacts,
+                            authState: auth.lookupAuthState
+                        )
+                    }) { [weak self] _ in
+                        if let self {
+                            self.load(query: self.query, reloadMetadata: false)
+                        }
+                        completion?()
+                    }
+                }
+            }
+        } else {
+            worker.withStore({
+                try $0.setAppleContactsLookupAuthState(auth.lookupAuthState)
+            }) { _ in
+                completion?()
+            }
+        }
+    }
+
+    func requestContactsAccessForHideRules() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let next = await MacAppleContactsAdapter.requestAccess()
+            self.contactsLookupAuthState = next.lookupAuthState
+            self.customRuleEditor?.contactsAuthState = next
+            self.refreshContactsLookupIndex { [weak self] in
+                guard let self, let editor = self.customRuleEditor else { return }
+                self.refreshCustomRulePreview(for: editor)
+            }
+        }
+    }
+
+    func openContactsPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func openHideRulesManager() {
         hideRulesSearch = ""
+        refreshContactsLookupIndex()
         showingHideRulesSheet = true
     }
 
     func openNewCustomHideRule(prefilledFrom entry: InboxEntry? = nil, knownApps: [String] = []) {
-        let editor = entry.map { CustomHideRuleEditorModel(prefilledFrom: $0, availableApps: knownApps) }
-            ?? CustomHideRuleEditorModel(rule: nil, availableApps: knownApps)
+        let quickPicks = mergedQuickPickContactNames()
+        let editor = entry.map {
+            CustomHideRuleEditorModel(prefilledFrom: $0, availableApps: knownApps, quickPickContacts: quickPicks)
+        } ?? CustomHideRuleEditorModel(rule: nil, availableApps: knownApps, quickPickContacts: quickPicks)
         customRuleEditor = editor
+        refreshContactsLookupIndex { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            self.refreshCustomRulePreview(for: editor)
+        }
+        refreshCustomRulePreview(for: editor)
+    }
+
+    func openNewCustomHideRule(prefilledFrom entries: [InboxEntry], knownApps: [String] = []) {
+        if entries.count <= 1 {
+            openNewCustomHideRule(prefilledFrom: entries.first, knownApps: knownApps)
+            return
+        }
+        let quickPicks = mergedQuickPickContactNames()
+        let editor = CustomHideRuleEditorModel(
+            prefilledFrom: entries,
+            availableApps: knownApps,
+            quickPickContacts: quickPicks
+        )
+        customRuleEditor = editor
+        refreshContactsLookupIndex { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            self.refreshCustomRulePreview(for: editor)
+        }
         refreshCustomRulePreview(for: editor)
     }
 
     func openEditCustomHideRule(_ rule: CustomHideRule, knownApps: [String] = []) {
-        let editor = CustomHideRuleEditorModel(rule: rule, availableApps: knownApps)
+        let editor = CustomHideRuleEditorModel(
+            rule: rule,
+            availableApps: knownApps,
+            quickPickContacts: mergedQuickPickContactNames()
+        )
         customRuleEditor = editor
+        refreshContactsLookupIndex { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            self.refreshCustomRulePreview(for: editor)
+        }
         refreshCustomRulePreview(for: editor)
     }
 

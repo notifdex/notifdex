@@ -309,6 +309,33 @@ public final class InboxRepository: @unchecked Sendable {
         changeBus.publish([.inbox, .rules])
     }
 
+    // MARK: - Device-Local Contacts Lookup Index
+
+    public func replaceAppleContactsLookupIndex(
+        contacts: [AppleContactRecord],
+        authState: ContactsLookupAuthorizationState
+    ) async throws {
+        try await coordinator.write { store, _ in
+            try store.replaceAppleContactsLookupIndex(contacts: contacts, authState: authState)
+        }
+        changeBus.publish([.inbox, .rules])
+    }
+
+    public func setAppleContactsLookupAuthState(
+        _ authState: ContactsLookupAuthorizationState
+    ) async throws {
+        try await coordinator.write { store, _ in
+            try store.setAppleContactsLookupAuthState(authState)
+        }
+        changeBus.publish([.inbox, .rules])
+    }
+
+    public func fetchAppleContactsLookupStatus() async throws -> ContactsLookupStatus {
+        try await coordinator.read(domain: .inbox) { store in
+            try store.appleContactsLookupStatus()
+        }
+    }
+
     // MARK: - Internal Pagination Helper
 
     static func scopeWithoutAppFilter(_ scope: InboxQuery.Scope) -> InboxQuery.Scope {

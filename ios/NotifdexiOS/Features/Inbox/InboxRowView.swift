@@ -146,6 +146,8 @@ struct InboxRowContextMenu: View {
     let onToggleSelection: () -> Void
     let onOpenApp: () -> Void
     let onRequestDelete: () -> Void
+    var onCreateHideRule: (() -> Void)? = nil
+    var onManageHideRules: (() -> Void)? = nil
 
     var body: some View {
         let entry = item.primary
@@ -223,6 +225,11 @@ struct InboxRowContextMenu: View {
             } label: {
                 Label("Restore Alert", systemImage: "arrow.uturn.backward")
             }
+            if entry.customRuleFiltered, let onManageHideRules {
+                Button(action: onManageHideRules) {
+                    Label("Manage Hide Rules…", systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
         } else {
             Button {
                 store.hideAlert(entry)
@@ -241,6 +248,19 @@ struct InboxRowContextMenu: View {
                     store.addHideRules(summary.bodyHideRules)
                 } label: {
                     Label(summary.hideByBodyTitle, systemImage: "line.3.horizontal.decrease.circle")
+                }
+            }
+            if onCreateHideRule != nil || onManageHideRules != nil {
+                Divider()
+            }
+            if let onCreateHideRule {
+                Button(action: onCreateHideRule) {
+                    Label("Create Hide Rule…", systemImage: "plus.circle")
+                }
+            }
+            if let onManageHideRules {
+                Button(action: onManageHideRules) {
+                    Label("Manage Hide Rules…", systemImage: "line.3.horizontal.decrease.circle")
                 }
             }
         }

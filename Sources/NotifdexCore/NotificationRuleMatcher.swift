@@ -105,6 +105,7 @@ public enum CustomHideRuleCombinator: String, Codable, CaseIterable, Identifiabl
 /// Notification text field targeted by a single structured condition row.
 public enum CustomHideRuleConditionField: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
     case any = "any"
+    case sender = "sender"
     case title = "title"
     case subtitle = "subtitle"
     case body = "body"
@@ -114,9 +115,26 @@ public enum CustomHideRuleConditionField: String, Codable, CaseIterable, Identif
     public var displayLabel: String {
         switch self {
         case .any: return "Any text"
+        case .sender: return "Sender"
         case .title: return "Title"
         case .subtitle: return "Subtitle"
         case .body: return "Body"
+        }
+    }
+
+    public var supportedOperators: [CustomHideRuleConditionOperator] {
+        switch self {
+        case .sender:
+            return [.inContacts, .notInContacts, .isOneOf, .isNotOneOf, .contains, .equals, .regex]
+        case .any, .title, .subtitle, .body:
+            return [.contains, .equals, .regex]
+        }
+    }
+
+    public var defaultOperator: CustomHideRuleConditionOperator {
+        switch self {
+        case .sender: return .notInContacts
+        case .any, .title, .subtitle, .body: return .contains
         }
     }
 }
@@ -126,6 +144,10 @@ public enum CustomHideRuleConditionOperator: String, Codable, CaseIterable, Iden
     case contains = "contains"
     case equals = "equals"
     case regex = "regex"
+    case inContacts = "in_contacts"
+    case notInContacts = "not_in_contacts"
+    case isOneOf = "is_one_of"
+    case isNotOneOf = "is_not_one_of"
 
     public var id: String { rawValue }
 
@@ -134,6 +156,10 @@ public enum CustomHideRuleConditionOperator: String, Codable, CaseIterable, Iden
         case .contains: return "contains"
         case .equals: return "equals"
         case .regex: return "matches regex"
+        case .inContacts: return "is in Contacts"
+        case .notInContacts: return "is not in Contacts"
+        case .isOneOf: return "is one of"
+        case .isNotOneOf: return "is not one of"
         }
     }
 
@@ -142,35 +168,115 @@ public enum CustomHideRuleConditionOperator: String, Codable, CaseIterable, Iden
         case .contains: return "e.g. Weekly Digest"
         case .equals: return "e.g. Marketing"
         case .regex: return #"e.g. \b(promo|deal)\s+\d+%"#
+        case .inContacts, .notInContacts: return ""
+        case .isOneOf, .isNotOneOf: return "Add name or number…"
         }
+    }
+
+    /// True when the operator evaluates a single text pattern in `condition.value`.
+    public var requiresValue: Bool {
+        switch self {
+        case .contains, .equals, .regex: return true
+        case .inContacts, .notInContacts, .isOneOf, .isNotOneOf: return false
+        }
+    }
+
+    /// True when the operator evaluates a list of names/numbers in `condition.values`.
+    public var requiresValueList: Bool {
+        self == .isOneOf || self == .isNotOneOf
+    }
+
+    /// True when the operator checks device-local Apple Contacts membership.
+    public var usesContactsLookup: Bool {
+        self == .inContacts || self == .notInContacts
     }
 }
 
-/// A single structured `[Field] [Operator] [Value]` row in a custom hide rule.
+/// A single structured `[Field] [Operator] [Value / Values]` row in a custom hide rule.
 public struct CustomHideRuleCondition: Identifiable, Codable, Equatable, Hashable, Sendable {
     public let id: String
     public var field: CustomHideRuleConditionField
     public var op: CustomHideRuleConditionOperator
     public var value: String
+    public var values: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, field, op, value, values
+    }
 
     public init(
         id: String = UUID().uuidString.lowercased(),
         field: CustomHideRuleConditionField = .any,
         op: CustomHideRuleConditionOperator = .contains,
-        value: String = ""
+        value: String = "",
+        values: [String] = []
     ) {
         self.id = id
         self.field = field
         self.op = op
         self.value = value
+        self.values = values
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.field = try c.decode(CustomHideRuleConditionField.self, forKey: .field)
+        self.op = try c.decode(CustomHideRuleConditionOperator.self, forKey: .op)
+        self.value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        self.values = try c.decodeIfPresent([String].self, forKey: .values) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(field, forKey: .field)
+        try c.encode(op, forKey: .op)
+        try c.encode(value, forKey: .value)
+        if !values.isEmpty {
+            try c.encode(values, forKey: .values)
+        }
     }
 
     public var trimmedValue: String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    public var normalizedValues: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in values {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    /// True when this condition uses #440 Sender / Contacts / list capabilities that older
+    /// pre-#440 clients cannot decode in `SyncBatch.customHideRules`.
+    public var requiresV2SyncEncoding: Bool {
+        field == .sender
+            || op.usesContactsLookup
+            || op.requiresValueList
+            || !normalizedValues.isEmpty
+    }
+
     public var summary: String {
-        "\(field.displayLabel) \(op.displayLabel) \"\(trimmedValue)\""
+        if op.usesContactsLookup {
+            return "\(field.displayLabel) \(op.displayLabel)"
+        }
+        if op.requiresValueList {
+            let items = normalizedValues
+            if items.count <= 2 {
+                return "\(field.displayLabel) \(op.displayLabel) [\(items.joined(separator: ", "))]"
+            }
+            return "\(field.displayLabel) \(op.displayLabel) [\(items[0]), \(items[1]) +\(items.count - 2)]"
+        }
+        return "\(field.displayLabel) \(op.displayLabel) \"\(trimmedValue)\""
     }
 }
 
@@ -259,6 +365,17 @@ public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendab
         !conditions.isEmpty
     }
 
+    /// True if any condition row checks Apple Contacts membership (`inContacts` / `notInContacts`).
+    public var usesContactsCondition: Bool {
+        conditions.contains { $0.op.usesContactsLookup }
+    }
+
+    /// True when this rule uses #440 Sender / Contacts / list conditions and must be carried in
+    /// `SyncBatch.extendedHideRules` so pre-#440 clients continue decoding `customHideRules` cleanly.
+    public var requiresV2SyncEncoding: Bool {
+        conditions.contains { $0.requiresV2SyncEncoding }
+    }
+
     public var appliesToAllApps: Bool {
         apps.isEmpty
     }
@@ -296,6 +413,7 @@ public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendab
                     $0.field.displayLabel.localizedCaseInsensitiveContains(query)
                         || $0.op.displayLabel.localizedCaseInsensitiveContains(query)
                         || $0.value.localizedCaseInsensitiveContains(query)
+                        || $0.normalizedValues.contains { $0.localizedCaseInsensitiveContains(query) }
                 }
         }
         return pattern.localizedCaseInsensitiveContains(query)
@@ -348,7 +466,14 @@ public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendab
     public var canonicalPayloadSignature: String {
         let joinedApps = apps.sorted().joined(separator: "\u{001E}")
         let joinedConditions = conditions
-            .map { "\($0.field.rawValue)\u{001D}\($0.op.rawValue)\u{001D}\($0.trimmedValue)" }
+            .map { condition -> String in
+                let base = "\(condition.field.rawValue)\u{001D}\(condition.op.rawValue)\u{001D}\(condition.trimmedValue)"
+                let list = condition.normalizedValues
+                if list.isEmpty { return base }
+                let joinedList = list.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                    .joined(separator: "\u{001C}")
+                return "\(base)\u{001D}\(joinedList)"
+            }
             .joined(separator: "\u{001E}")
         return "\(joinedApps)\u{001F}\(field.rawValue)\u{001F}\(matchMode.rawValue)\u{001F}\(pattern)\u{001F}\(combinator.rawValue)\u{001F}\(joinedConditions)"
     }
@@ -370,6 +495,8 @@ public struct CustomHideRule: Identifiable, Codable, Equatable, Hashable, Sendab
 
 public enum CustomHideRuleValidationError: Error, LocalizedError, Equatable, Sendable {
     case emptyPattern
+    case emptyValueList
+    case unsupportedOperatorForField
     case appFieldRequiresApps
     case regexTooLong(max: Int)
     case invalidRegex(String)
@@ -378,6 +505,10 @@ public enum CustomHideRuleValidationError: Error, LocalizedError, Equatable, Sen
         switch self {
         case .emptyPattern:
             return "Enter a value for every condition."
+        case .emptyValueList:
+            return "Add at least one name or number."
+        case .unsupportedOperatorForField:
+            return "This operator is only supported for Sender conditions."
         case .appFieldRequiresApps:
             return "Select at least one app when hiding all alerts from an app."
         case .regexTooLong(let max):
@@ -413,6 +544,18 @@ public enum NotificationRuleMatcher {
     public static func validate(_ rule: CustomHideRule) throws {
         if !rule.conditions.isEmpty {
             for condition in rule.conditions {
+                guard condition.field.supportedOperators.contains(condition.op) else {
+                    throw CustomHideRuleValidationError.unsupportedOperatorForField
+                }
+                if condition.op.usesContactsLookup {
+                    continue
+                }
+                if condition.op.requiresValueList {
+                    guard !condition.normalizedValues.isEmpty else {
+                        throw CustomHideRuleValidationError.emptyValueList
+                    }
+                    continue
+                }
                 let trimmed = condition.trimmedValue
                 guard !trimmed.isEmpty else {
                     throw CustomHideRuleValidationError.emptyPattern
@@ -511,19 +654,37 @@ public enum NotificationRuleMatcher {
     }
 
     /// Evaluates a single structured `CustomHideRuleCondition` against notification text fields.
+    /// Contact-membership operators fail open (`false`) when `contactsIndex.isAvailable == false`.
     public static func matchesCondition(
         _ condition: CustomHideRuleCondition,
         title: String,
         subtitle: String,
         body: String,
-        compiledRegex: NSRegularExpression? = nil
+        compiledRegex: NSRegularExpression? = nil,
+        contactsIndex: ContactsLookupIndex = .unavailable
     ) -> Bool {
+        if condition.op.usesContactsLookup {
+            guard condition.field == .sender, contactsIndex.isAvailable else {
+                return false
+            }
+            let inContacts = contactsIndex.isSenderInContacts(title)
+            return condition.op == .inContacts ? inContacts : !inContacts
+        }
+
+        if condition.op.requiresValueList {
+            guard condition.field == .sender else { return false }
+            let items = condition.normalizedValues
+            guard !items.isEmpty else { return false }
+            let matched = items.contains { ContactsLookupIndex.senderMatchesItem(title, item: $0) }
+            return condition.op == .isOneOf ? matched : !matched
+        }
+
         let trimmedValue = condition.trimmedValue
         guard !trimmedValue.isEmpty else { return false }
 
         let target: String
         switch condition.field {
-        case .title: target = title
+        case .sender, .title: target = title
         case .subtitle: target = subtitle
         case .body: target = body
         case .any: target = "\(title) \(subtitle) \(body)"
@@ -540,6 +701,8 @@ public enum NotificationRuleMatcher {
             guard let regex else { return false }
             let range = NSRange(target.startIndex..<target.endIndex, in: target)
             return regex.firstMatch(in: target, range: range) != nil
+        case .inContacts, .notInContacts, .isOneOf, .isNotOneOf:
+            return false
         }
     }
 
@@ -550,7 +713,8 @@ public enum NotificationRuleMatcher {
         title: String,
         subtitle: String,
         body: String,
-        compiledRegex: NSRegularExpression? = nil
+        compiledRegex: NSRegularExpression? = nil,
+        contactsIndex: ContactsLookupIndex = .unavailable
     ) -> Bool {
         if !rule.apps.isEmpty {
             let canonicalApp = SyncLogicalKey.canonicalAppName(app)
@@ -560,11 +724,11 @@ public enum NotificationRuleMatcher {
             switch rule.combinator {
             case .all:
                 return rule.conditions.allSatisfy {
-                    matchesCondition($0, title: title, subtitle: subtitle, body: body)
+                    matchesCondition($0, title: title, subtitle: subtitle, body: body, contactsIndex: contactsIndex)
                 }
             case .any:
                 return rule.conditions.contains {
-                    matchesCondition($0, title: title, subtitle: subtitle, body: body)
+                    matchesCondition($0, title: title, subtitle: subtitle, body: body, contactsIndex: contactsIndex)
                 }
             }
         }
@@ -653,13 +817,19 @@ public struct CompiledCustomHideCondition: Sendable {
         }
     }
 
-    public func matches(title: String, subtitle: String, body: String) -> Bool {
+    public func matches(
+        title: String,
+        subtitle: String,
+        body: String,
+        contactsIndex: ContactsLookupIndex = .unavailable
+    ) -> Bool {
         NotificationRuleMatcher.matchesCondition(
             condition,
             title: title,
             subtitle: subtitle,
             body: body,
-            compiledRegex: compiledRegex
+            compiledRegex: compiledRegex,
+            contactsIndex: contactsIndex
         )
     }
 }
@@ -688,16 +858,26 @@ public struct CompiledCustomHideRule: Sendable {
         }
     }
 
-    public func matches(app: String, title: String, subtitle: String, body: String) -> Bool {
+    public func matches(
+        app: String,
+        title: String,
+        subtitle: String,
+        body: String,
+        contactsIndex: ContactsLookupIndex = .unavailable
+    ) -> Bool {
         if !canonicalApps.isEmpty {
             guard canonicalApps.contains(SyncLogicalKey.canonicalAppName(app)) else { return false }
         }
         if !compiledConditions.isEmpty {
             switch rule.combinator {
             case .all:
-                return compiledConditions.allSatisfy { $0.matches(title: title, subtitle: subtitle, body: body) }
+                return compiledConditions.allSatisfy {
+                    $0.matches(title: title, subtitle: subtitle, body: body, contactsIndex: contactsIndex)
+                }
             case .any:
-                return compiledConditions.contains { $0.matches(title: title, subtitle: subtitle, body: body) }
+                return compiledConditions.contains {
+                    $0.matches(title: title, subtitle: subtitle, body: body, contactsIndex: contactsIndex)
+                }
             }
         }
         switch rule.field {
@@ -716,5 +896,244 @@ public struct CompiledCustomHideRule: Sendable {
             let combined = "\(title) \(subtitle) \(body)"
             return NotificationRuleMatcher.matchesText(combined, pattern: rule.pattern, mode: rule.matchMode, compiledRegex: compiledRegex)
         }
+    }
+}
+
+// MARK: - Device-Local Contacts Lookup Index (Issue #440)
+
+/// Device-local Apple Contacts authorization state tracked for contact-based hide rules.
+/// Never synced to CloudKit; each device evaluates contact rules against its own local grant.
+public enum ContactsLookupAuthorizationState: String, Codable, Equatable, Hashable, Sendable {
+    case notDetermined = "not_determined"
+    case authorized = "authorized"
+    case limited = "limited"
+    case denied = "denied"
+    case restricted = "restricted"
+
+    /// True when the OS has granted full or limited Contacts access on this device.
+    public var isAccessible: Bool {
+        self == .authorized || self == .limited
+    }
+}
+
+/// Summary of the device-local Apple Contacts lookup index stored in `CaptureStore`.
+public struct ContactsLookupStatus: Equatable, Sendable {
+    public let authState: ContactsLookupAuthorizationState
+    public let keyCount: Int
+    public let updatedAt: Double?
+
+    public var isAvailable: Bool {
+        authState.isAccessible
+    }
+
+    public init(
+        authState: ContactsLookupAuthorizationState = .notDetermined,
+        keyCount: Int = 0,
+        updatedAt: Double? = nil
+    ) {
+        self.authState = authState
+        self.keyCount = keyCount
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Fast, in-memory, device-local lookup index for evaluating `Sender is in Contacts` and
+/// `Sender is not in Contacts` custom hide rule conditions inside SQLite UDFs and live previews.
+///
+/// Privacy & safety invariants:
+/// - Built strictly from device-local `AppleContactRecord` snapshots (never synced to CloudKit).
+/// - Fail-open: when `isAvailable == false` (permission `.notDetermined`, `.denied`, `.restricted`),
+///   contact-membership conditions evaluate to `false` so hide rules never silently drop alerts.
+public struct ContactsLookupIndex: Equatable, Sendable {
+    public let authState: ContactsLookupAuthorizationState
+    public let phones: Set<String>
+    public let emails: Set<String>
+    public let names: Set<String>
+    public let handles: Set<String>
+
+    /// True when Contacts access is granted (`.authorized` or `.limited`) on this device.
+    public var isAvailable: Bool {
+        authState.isAccessible
+    }
+
+    public static let unavailable = ContactsLookupIndex(authState: .notDetermined)
+
+    private static let nonContactLabels: Set<String> = [
+        "unknown",
+        "no caller id",
+        "spam risk",
+        "scam likely",
+        "potential spam",
+        "blocked",
+        "private number",
+        "restricted",
+        "anonymous",
+        "caller id blocked"
+    ]
+
+    public init(
+        authState: ContactsLookupAuthorizationState,
+        phones: Set<String> = [],
+        emails: Set<String> = [],
+        names: Set<String> = [],
+        handles: Set<String> = []
+    ) {
+        self.authState = authState
+        self.phones = phones
+        self.emails = emails
+        self.names = names
+        self.handles = handles
+    }
+
+    /// Builds a normalized lookup index from device-local Apple Contacts records.
+    public init(
+        authState: ContactsLookupAuthorizationState,
+        contacts: [AppleContactRecord]
+    ) {
+        self.authState = authState
+        guard authState.isAccessible else {
+            self.phones = []
+            self.emails = []
+            self.names = []
+            self.handles = []
+            return
+        }
+
+        var phones = Set<String>()
+        var emails = Set<String>()
+        var names = Set<String>()
+        var handles = Set<String>()
+
+        for contact in contacts {
+            let displayName = Self.normalizeNameKey(contact.displayName)
+            if !displayName.isEmpty {
+                names.insert(displayName)
+            }
+            let orgName = Self.normalizeNameKey(contact.organizationName)
+            if !orgName.isEmpty {
+                names.insert(orgName)
+            }
+            for phone in contact.normalizedPhoneKeys where !phone.isEmpty {
+                phones.insert(phone)
+            }
+            for email in contact.normalizedEmailKeys where !email.isEmpty {
+                emails.insert(email)
+            }
+            for profile in contact.socialProfiles {
+                let handle = Self.normalizeHandleKey(profile.handle)
+                if !handle.isEmpty {
+                    handles.insert(handle)
+                }
+            }
+        }
+
+        self.phones = phones
+        self.emails = emails
+        self.names = names
+        self.handles = handles
+    }
+
+    /// Strips Unicode directional formatting characters and collapses surrounding/internal whitespace.
+    public static func cleanSender(_ raw: String) -> String {
+        let stripped = String(raw.unicodeScalars.filter { scalar in
+            switch scalar.value {
+            case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
+                return false
+            default:
+                return true
+            }
+        })
+        return stripped
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
+    public static func normalizeNameKey(_ raw: String) -> String {
+        cleanSender(raw).lowercased()
+    }
+
+    public static func normalizeHandleKey(_ raw: String) -> String {
+        let cleaned = cleanSender(raw)
+        let withoutAt = cleaned.hasPrefix("@") ? String(cleaned.dropFirst()) : cleaned
+        return withoutAt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public static func looksLikePhone(_ text: String) -> Bool {
+        let allowed = CharacterSet(charactersIn: "+0123456789 ()-.")
+        guard !text.isEmpty, text.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            return false
+        }
+        let digits = text.filter(\.isNumber)
+        return (7...15).contains(digits.count)
+    }
+
+    /// Returns true if `sender` resolves to a known contact in this device-local index.
+    /// Explicitly rejects Siri Suggestions (`"Maybe: ..."`) and generic unknown/spam caller labels.
+    public func isSenderInContacts(_ sender: String) -> Bool {
+        guard isAvailable else { return false }
+        let cleaned = Self.cleanSender(sender)
+        guard !cleaned.isEmpty else { return false }
+
+        let lower = cleaned.lowercased()
+        if lower.hasPrefix("maybe:") || Self.nonContactLabels.contains(lower) {
+            return false
+        }
+
+        if Self.looksLikePhone(cleaned) {
+            let phoneKey = AppleContactsNormalization.normalizePhoneKey(cleaned)
+            if !phoneKey.isEmpty, phones.contains(phoneKey) {
+                return true
+            }
+        }
+
+        if cleaned.contains("@") {
+            let emailKey = AppleContactsNormalization.normalizeEmailKey(cleaned)
+            if !emailKey.isEmpty, emails.contains(emailKey) {
+                return true
+            }
+        }
+
+        if names.contains(lower) {
+            return true
+        }
+
+        if cleaned.hasPrefix("@") {
+            let handleKey = Self.normalizeHandleKey(cleaned)
+            if !handleKey.isEmpty, handles.contains(handleKey) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /// Compares an observed notification sender against a single user-entered name/number/handle chip
+    /// for `isOneOf` / `isNotOneOf` conditions.
+    public static func senderMatchesItem(_ sender: String, item: String) -> Bool {
+        let cleanSender = Self.cleanSender(sender)
+        let cleanItem = Self.cleanSender(item)
+        guard !cleanSender.isEmpty, !cleanItem.isEmpty else { return false }
+
+        if cleanSender.lowercased() == cleanItem.lowercased() {
+            return true
+        }
+
+        if looksLikePhone(cleanSender) && looksLikePhone(cleanItem) {
+            let sKey = AppleContactsNormalization.normalizePhoneKey(cleanSender)
+            let iKey = AppleContactsNormalization.normalizePhoneKey(cleanItem)
+            if !sKey.isEmpty, sKey == iKey {
+                return true
+            }
+        }
+
+        if cleanSender.hasPrefix("@") || cleanItem.hasPrefix("@") {
+            let sHandle = normalizeHandleKey(cleanSender)
+            let iHandle = normalizeHandleKey(cleanItem)
+            if !sHandle.isEmpty, sHandle == iHandle {
+                return true
+            }
+        }
+
+        return false
     }
 }

@@ -235,4 +235,29 @@ extension InboxStore {
             return .failure(error)
         }
     }
+
+    // MARK: - Contacts Lookup Index
+
+    func refreshContactsLookupIndex() async {
+        let auth = IOSAppleContactsService.authorizationStatus()
+        let repo = repository
+        if auth.canReadContacts {
+            let contacts: [AppleContactRecord] = await Task.detached(priority: .utility) {
+                (try? IOSAppleContactsService.fetchLookupContacts()) ?? []
+            }.value
+            try? await repo.replaceAppleContactsLookupIndex(
+                contacts: contacts,
+                authState: auth.lookupAuthorizationState
+            )
+        } else {
+            try? await repo.setAppleContactsLookupAuthState(auth.lookupAuthorizationState)
+        }
+    }
+
+    @discardableResult
+    func requestContactsAccessAndRefreshIndex() async -> IOSContactsAuthorizationState {
+        let next = await IOSAppleContactsService.requestAccess()
+        await refreshContactsLookupIndex()
+        return next
+    }
 }

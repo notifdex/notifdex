@@ -288,7 +288,10 @@ extension WorkflowView {
                         }
                         Divider()
                         Button("Create hide rule…") {
-                            model.openNewCustomHideRule(prefilledFrom: alert)
+                            model.openNewCustomHideRule(prefilledFrom: alert, knownApps: apps)
+                        }
+                        Button("Manage hide rules…") {
+                            model.openHideRulesManager()
                         }
                     } label: {
                         Label("Hide", systemImage: "eye.slash")

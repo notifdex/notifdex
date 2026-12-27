@@ -164,6 +164,7 @@ public final class CaptureStore {
     internal var hasMatchModeColumn: Bool = false
     internal var hasCustomHideRulesTable: Bool = false
     internal var hasCustomHideRuleConditionsColumns: Bool = false
+    internal var hasAppleContactsLookupTable: Bool = false
     internal var hasPeopleSourceColumns: Bool = false
     private let customHideRuleCache = CustomHideRuleCache()
     private var lastCustomRulesDataVersion: Int = -1
@@ -196,7 +197,7 @@ public final class CaptureStore {
             try execute("PRAGMA query_only = ON")
             try execute("PRAGMA foreign_keys = ON")
             let version = try scalar("PRAGMA user_version")
-            guard (12...19).contains(version) else {
+            guard (12...20).contains(version) else {
                 throw StoreError(
                     description: "Unsupported or uninitialized read-only database version \(version)",
                     operation: "open_readonly_database"
@@ -206,6 +207,7 @@ public final class CaptureStore {
             self.hasCustomHideRulesTable = try tableExists("custom_hide_rules")
             self.hasCustomHideRuleConditionsColumns = try self.hasCustomHideRulesTable
                 && tableHasColumn("custom_hide_rules", column: "conditions_json")
+            self.hasAppleContactsLookupTable = try tableExists("apple_contacts_lookup_keys")
             self.hasPeopleSourceColumns = try tableHasColumn("people", column: "source")
             registerCustomHideRuleFunction()
             registerPersonRuleMatchFunction()
@@ -262,14 +264,14 @@ public final class CaptureStore {
             try execute("PRAGMA synchronous = FULL")
             #endif
             let version = try scalar("PRAGMA user_version")
-            guard (0...19).contains(version) else {
+            guard (0...20).contains(version) else {
                 throw StoreError(description: "Unsupported database version \(version)")
             }
-            if version < 19 {
+            if version < 20 {
                 try transaction {
                     // Recheck under the write lock if another process opened concurrently.
                     let current = try scalar("PRAGMA user_version")
-                    guard (0...19).contains(current) else {
+                    guard (0...20).contains(current) else {
                         throw StoreError(description: "Unsupported database version \(current)")
                     }
                     if current == 0 {
@@ -328,16 +330,21 @@ public final class CaptureStore {
                     }
                     if current < 19 {
                         try migrateToV19InTransaction()
-                        try execute("PRAGMA user_version = 19")
+                    }
+                    if current < 20 {
+                        try migrateToV20InTransaction()
+                        try execute("PRAGMA user_version = 20")
                     }
                 }
             }
             try ensureWatchPlatformAllowedInSyncDevices()
             try ensureAppleContactsSchema()
             try ensureCustomHideRuleConditionsSchema()
+            try ensureAppleContactsLookupSchema()
             self.hasMatchModeColumn = true
             self.hasCustomHideRulesTable = true
             self.hasCustomHideRuleConditionsColumns = true
+            self.hasAppleContactsLookupTable = true
             self.hasPeopleSourceColumns = true
             registerCustomHideRuleFunction()
             registerPersonRuleMatchFunction()
@@ -546,12 +553,13 @@ public final class CaptureStore {
     }
 
     internal func reloadCustomHideRulesCache() throws {
+        let contactsIndex = (try? contactsLookupIndex()) ?? .unavailable
         guard hasCustomHideRulesTable else {
-            customHideRuleCache.update([])
+            customHideRuleCache.update([], contactsIndex: contactsIndex)
             return
         }
         let rules = try readCustomHideRulesRows(enabledOnly: true)
-        customHideRuleCache.update(rules.map(CompiledCustomHideRule.init))
+        customHideRuleCache.update(rules.map(CompiledCustomHideRule.init), contactsIndex: contactsIndex)
         if let dv = try? scalar("PRAGMA data_version") {
             lastCustomRulesDataVersion = dv
         }
@@ -559,10 +567,8 @@ public final class CaptureStore {
 
     internal func refreshCustomHideRulesCacheIfNeeded() {
         guard hasCustomHideRulesTable else { return }
-        if isReadOnly {
-            if let dv = try? scalar("PRAGMA data_version"), dv != lastCustomRulesDataVersion {
-                try? reloadCustomHideRulesCache()
-            }
+        if let dv = try? scalar("PRAGMA data_version"), dv != lastCustomRulesDataVersion {
+            try? reloadCustomHideRulesCache()
         }
     }
 
@@ -671,6 +677,23 @@ public final class CaptureStore {
         if !(try tableHasColumn("custom_hide_rules", column: "conditions_json")) {
             try execute("ALTER TABLE custom_hide_rules ADD COLUMN conditions_json TEXT NOT NULL DEFAULT '[]';")
         }
+    }
+
+    private func ensureAppleContactsLookupSchema() throws {
+        guard !(try tableExists("apple_contacts_lookup_keys")) else { return }
+        try transaction {
+            try migrateToV20InTransaction()
+        }
+    }
+
+    private func migrateToV20InTransaction() throws {
+        try execute("""
+            CREATE TABLE IF NOT EXISTS apple_contacts_lookup_keys (
+                kind TEXT NOT NULL CHECK (kind IN ('phone', 'email', 'name', 'handle')),
+                normalized_key TEXT NOT NULL CHECK (length(normalized_key) > 0),
+                PRIMARY KEY (kind, normalized_key)
+            );
+            """)
     }
 
     private func ensureAppleContactsSchema() throws {
@@ -2033,9 +2056,14 @@ public extension CaptureStore {
         try previewCustomHideRuleDetails(rule, sampleLimit: 0).count
     }
 
-    func previewCustomHideRuleDetails(_ rule: CustomHideRule, sampleLimit: Int = 5) throws -> CustomHideRulePreview {
+    func previewCustomHideRuleDetails(
+        _ rule: CustomHideRule,
+        sampleLimit: Int = 5,
+        contactsIndexOverride: ContactsLookupIndex? = nil
+    ) throws -> CustomHideRulePreview {
         try NotificationRuleMatcher.validate(rule)
         let compiled = CompiledCustomHideRule(rule)
+        let contactsIndex = contactsIndexOverride ?? ((try? contactsLookupIndex()) ?? .unavailable)
         let rows = try readRows("""
             SELECT \(Self.appCategory), o.title, o.subtitle, o.body
             FROM observations o
@@ -2051,7 +2079,13 @@ public extension CaptureStore {
         var count = 0
         var samples: [CustomHideRulePreviewSample] = []
         for row in rows {
-            if compiled.matches(app: row.app, title: row.title, subtitle: row.subtitle, body: row.body) {
+            if compiled.matches(
+                app: row.app,
+                title: row.title,
+                subtitle: row.subtitle,
+                body: row.body,
+                contactsIndex: contactsIndex
+            ) {
                 count += 1
                 if samples.count < sampleLimit {
                     samples.append(CustomHideRulePreviewSample(
@@ -2068,8 +2102,14 @@ public extension CaptureStore {
 
     func saveCustomHideRule(_ rule: CustomHideRule, at time: Double = Date().timeIntervalSince1970) throws {
         try NotificationRuleMatcher.validate(rule)
-        let normalizedConditions = rule.conditions.map {
-            CustomHideRuleCondition(id: $0.id, field: $0.field, op: $0.op, value: $0.trimmedValue)
+        let normalizedConditions = rule.conditions.map { condition -> CustomHideRuleCondition in
+            CustomHideRuleCondition(
+                id: condition.id,
+                field: condition.field,
+                op: condition.op,
+                value: condition.op.requiresValue ? condition.trimmedValue : "",
+                values: condition.op.requiresValueList ? condition.normalizedValues : []
+            )
         }
         let normalized = CustomHideRule(
             id: rule.id,
@@ -2142,15 +2182,123 @@ public extension CaptureStore {
     func matchingCustomHideRules(for entry: InboxEntry) throws -> [CustomHideRule] {
         guard hasCustomHideRulesTable else { return [] }
         let active = try readCustomHideRulesRows(enabledOnly: true)
+        let contactsIndex = (try? contactsLookupIndex()) ?? .unavailable
         return active.filter { rule in
             NotificationRuleMatcher.matchesRule(
                 rule,
                 app: entry.app,
                 title: entry.title,
                 subtitle: entry.subtitle,
-                body: entry.body
+                body: entry.body,
+                contactsIndex: contactsIndex
             )
         }
+    }
+
+    // MARK: - Device-Local Apple Contacts Lookup Index (Issue #440)
+
+    /// Atomically replaces the device-local Apple Contacts lookup index used by `Sender is in Contacts`
+    /// and `Sender is not in Contacts` hide rules. Never synced to CloudKit.
+    /// When `authState.isAccessible == false`, clears all cached keys so contact rules fail open.
+    func replaceAppleContactsLookupIndex(
+        contacts: [AppleContactRecord],
+        authState: ContactsLookupAuthorizationState,
+        at time: Double = Date().timeIntervalSince1970
+    ) throws {
+        guard hasAppleContactsLookupTable else { return }
+        let index = ContactsLookupIndex(authState: authState, contacts: contacts)
+        try transaction(operation: "replace_apple_contacts_lookup_index") {
+            try execute("DELETE FROM apple_contacts_lookup_keys")
+            if index.isAvailable {
+                for key in index.phones {
+                    try execute(
+                        "INSERT OR IGNORE INTO apple_contacts_lookup_keys (kind, normalized_key) VALUES ('phone', ?)",
+                        strings: [key]
+                    )
+                }
+                for key in index.emails {
+                    try execute(
+                        "INSERT OR IGNORE INTO apple_contacts_lookup_keys (kind, normalized_key) VALUES ('email', ?)",
+                        strings: [key]
+                    )
+                }
+                for key in index.names {
+                    try execute(
+                        "INSERT OR IGNORE INTO apple_contacts_lookup_keys (kind, normalized_key) VALUES ('name', ?)",
+                        strings: [key]
+                    )
+                }
+                for key in index.handles {
+                    try execute(
+                        "INSERT OR IGNORE INTO apple_contacts_lookup_keys (kind, normalized_key) VALUES ('handle', ?)",
+                        strings: [key]
+                    )
+                }
+            }
+            try setSyncStateValue(authState.rawValue, for: "apple_contacts_index_auth_state")
+            try setSyncStateValue(String(time), for: "apple_contacts_index_updated_at")
+        }
+        try reloadCustomHideRulesCache()
+    }
+
+    /// Updates the device-local Contacts authorization state without fetching contacts.
+    /// When `authState.isAccessible == false`, clears cached lookup keys so contact rules fail open immediately.
+    func setAppleContactsLookupAuthState(
+        _ authState: ContactsLookupAuthorizationState,
+        at time: Double = Date().timeIntervalSince1970
+    ) throws {
+        guard hasAppleContactsLookupTable else { return }
+        try transaction(operation: "set_apple_contacts_lookup_auth_state") {
+            if !authState.isAccessible {
+                try execute("DELETE FROM apple_contacts_lookup_keys")
+            }
+            try setSyncStateValue(authState.rawValue, for: "apple_contacts_index_auth_state")
+            try setSyncStateValue(String(time), for: "apple_contacts_index_updated_at")
+        }
+        try reloadCustomHideRulesCache()
+    }
+
+    /// Returns the current status of the device-local Apple Contacts lookup index.
+    func appleContactsLookupStatus() throws -> ContactsLookupStatus {
+        guard hasAppleContactsLookupTable else { return ContactsLookupStatus() }
+        let rawAuth = (try? syncStateValue(for: "apple_contacts_index_auth_state")) ?? nil
+        let authState = rawAuth.flatMap(ContactsLookupAuthorizationState.init(rawValue:)) ?? .notDetermined
+        let updatedAt = (try? syncStateValue(for: "apple_contacts_index_updated_at"))?.flatMap(Double.init)
+        let keyCount = Int(try scalar("SELECT count(*) FROM apple_contacts_lookup_keys"))
+        return ContactsLookupStatus(authState: authState, keyCount: keyCount, updatedAt: updatedAt)
+    }
+
+    /// Loads the current device-local `ContactsLookupIndex` from SQLite.
+    func contactsLookupIndex() throws -> ContactsLookupIndex {
+        guard hasAppleContactsLookupTable else { return .unavailable }
+        let rawAuth = (try? syncStateValue(for: "apple_contacts_index_auth_state")) ?? nil
+        let authState = rawAuth.flatMap(ContactsLookupAuthorizationState.init(rawValue:)) ?? .notDetermined
+        guard authState.isAccessible else {
+            return ContactsLookupIndex(authState: authState)
+        }
+        var phones = Set<String>()
+        var emails = Set<String>()
+        var names = Set<String>()
+        var handles = Set<String>()
+        let rows = try readRows("SELECT kind, normalized_key FROM apple_contacts_lookup_keys") { row in
+            (kind: columnString(row, 0), key: columnString(row, 1))
+        }
+        for row in rows {
+            switch row.kind {
+            case "phone": phones.insert(row.key)
+            case "email": emails.insert(row.key)
+            case "name": names.insert(row.key)
+            case "handle": handles.insert(row.key)
+            default: break
+            }
+        }
+        return ContactsLookupIndex(
+            authState: authState,
+            phones: phones,
+            emails: emails,
+            names: names,
+            handles: handles
+        )
     }
 
     internal static func encodeCustomRuleApps(_ apps: [String]) -> String {
@@ -2912,20 +3060,23 @@ public extension CaptureStore {
 private final class CustomHideRuleCache: @unchecked Sendable {
     private let lock = NSLock()
     private var compiledRules: [CompiledCustomHideRule] = []
+    private var contactsIndex: ContactsLookupIndex = .unavailable
 
-    func update(_ rules: [CompiledCustomHideRule]) {
+    func update(_ rules: [CompiledCustomHideRule], contactsIndex: ContactsLookupIndex = .unavailable) {
         lock.lock()
         compiledRules = rules
+        self.contactsIndex = contactsIndex
         lock.unlock()
     }
 
     func matches(app: String, title: String, subtitle: String, body: String) -> Bool {
         lock.lock()
         let snapshot = compiledRules
+        let index = contactsIndex
         lock.unlock()
         guard !snapshot.isEmpty else { return false }
         for rule in snapshot {
-            if rule.matches(app: app, title: title, subtitle: subtitle, body: body) {
+            if rule.matches(app: app, title: title, subtitle: subtitle, body: body, contactsIndex: index) {
                 return true
             }
         }

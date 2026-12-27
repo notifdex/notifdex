@@ -4,9 +4,11 @@ import SwiftUI
 struct HideRulesSheet: View {
     let store: InboxStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var searchText = ""
     @State private var editingRule: CustomHideRule?
     @State private var showingNewRule = false
+    @State private var contactsAuth: IOSContactsAuthorizationState = IOSAppleContactsService.authorizationStatus()
 
     private var filteredCustomRules: [CustomHideRule] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,6 +81,14 @@ struct HideRulesSheet: View {
             .sheet(item: $editingRule) { rule in
                 CustomHideRuleEditorSheet(store: store, existingRule: rule)
             }
+            .onAppear {
+                contactsAuth = IOSAppleContactsService.authorizationStatus()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    contactsAuth = IOSAppleContactsService.authorizationStatus()
+                }
+            }
         }
     }
 
@@ -116,6 +126,23 @@ struct HideRulesSheet: View {
                             Text("Paused")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(NotifdexTheme.sienna)
+                        }
+                        if rule.usesContactsCondition {
+                            if !contactsAuth.canReadContacts {
+                                Text("Contacts access needed")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(NotifdexTheme.sienna.opacity(0.16)))
+                                    .foregroundStyle(NotifdexTheme.sienna)
+                            } else if contactsAuth == .limited {
+                                Text("Limited Contacts")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(NotifdexTheme.sienna.opacity(0.14)))
+                                    .foregroundStyle(NotifdexTheme.sienna)
+                            }
                         }
                     }
                     Text(rule.ruleSummary)

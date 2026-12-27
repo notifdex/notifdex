@@ -13,6 +13,7 @@ struct InboxScreen: View {
     @State private var inspectedItem: HybridInboxItem?
     @State private var itemsPendingDelete: [HybridInboxItem] = []
     @State private var showingHideRules = false
+    @State private var hideRulePrefillRequest: CustomHideRulePrefillRequest?
     @State private var selectedIDs: Set<Int64> = []
     @State private var isSelecting = false
     @State private var isScopeBarCollapsed = false
@@ -163,7 +164,13 @@ struct InboxScreen: View {
                         onRequestDelete: { targets in
                             itemsPendingDelete = targets
                         },
-                        onClearSelection: clearSelection
+                        onClearSelection: clearSelection,
+                        onCreateHideRule: { targets in
+                            hideRulePrefillRequest = CustomHideRulePrefillRequest(entries: targets)
+                        },
+                        onManageHideRules: {
+                            showingHideRules = true
+                        }
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -235,6 +242,9 @@ struct InboxScreen: View {
             }
             .sheet(isPresented: $showingHideRules) {
                 HideRulesSheet(store: store)
+            }
+            .sheet(item: $hideRulePrefillRequest) { request in
+                CustomHideRuleEditorSheet(store: store, existingRule: nil, prefilledFrom: request.entries)
             }
             .confirmationDialog(
                 itemsPendingDelete.count == 1 ? "Delete alert permanently?" : "Delete \(itemsPendingDelete.count) alerts permanently?",
@@ -359,7 +369,13 @@ struct InboxScreen: View {
                     canOpenApp: dependencies.canOpenAlertApp(item.primary.app),
                     onToggleSelection: { toggleRowSelection(item.id) },
                     onOpenApp: { dependencies.openAlertApp(item.primary.app) },
-                    onRequestDelete: { itemsPendingDelete = [item] }
+                    onRequestDelete: { itemsPendingDelete = [item] },
+                    onCreateHideRule: {
+                        hideRulePrefillRequest = CustomHideRulePrefillRequest(entries: [item.primary])
+                    },
+                    onManageHideRules: {
+                        showingHideRules = true
+                    }
                 )
             }
         }

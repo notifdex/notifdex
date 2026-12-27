@@ -82,11 +82,12 @@ struct InboxOverflowMenu: View {
 
             Divider()
 
-            if !store.hideRules.isEmpty || !store.customHideRules.isEmpty {
-                Button(action: onOpenHideRules) {
-                    let count = store.hideRules.count + store.customHideRules.count
-                    Label("Hide Rules (\(count))", systemImage: "line.3.horizontal.decrease.circle")
-                }
+            Button(action: onOpenHideRules) {
+                let count = store.hideRules.count + store.customHideRules.count
+                Label(
+                    count > 0 ? "Hide Rules (\(count))" : "Hide Rules",
+                    systemImage: "line.3.horizontal.decrease.circle"
+                )
             }
 
             Button {
@@ -212,9 +213,13 @@ struct InboxEmptyStateView: View {
                     Button("Try Sample Alerts", action: onLoadSamples)
                         .buttonStyle(.bordered)
                 }
-            } else if store.filter == .hidden && !store.hideRules.isEmpty {
-                Button("View Synced Hide Rules (\(store.hideRules.count))", action: onOpenHideRules)
-                    .buttonStyle(.borderedProminent)
+            } else if store.filter == .hidden {
+                let totalRules = store.hideRules.count + store.customHideRules.count
+                Button(
+                    totalRules > 0 ? "Manage Hide Rules (\(totalRules))" : "Create Hide Rule",
+                    action: onOpenHideRules
+                )
+                .buttonStyle(.borderedProminent)
             } else {
                 Button("Reset Filters") {
                     store.resetFilters()

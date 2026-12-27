@@ -1190,7 +1190,17 @@ public extension CaptureStore {
                     )
                     try recordSyncTombstone(entityType: "inbox_filter", entityID: filter.match.canonicalSyncKey, at: now)
                 }
-                return existing.count
+                var customCount = 0
+                if hasCustomHideRulesTable {
+                    let customIDs = try readRows("SELECT id FROM custom_hide_rules") { columnString($0, 0) }
+                    for id in customIDs {
+                        try execute("DELETE FROM custom_hide_rules WHERE id = ?", strings: [id])
+                        try recordSyncTombstone(entityType: "custom_hide_rule", entityID: id, at: now)
+                    }
+                    customCount = customIDs.count
+                    try reloadCustomHideRulesCache()
+                }
+                return existing.count + customCount
 
             case .people:
                 let personIDs = try readRows("SELECT id FROM people") { columnString($0, 0) }

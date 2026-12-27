@@ -107,8 +107,78 @@
         <button type="button" class="updates-filter-btn" data-updates-platform="ios" aria-pressed="false">iOS</button>
         <button type="button" class="updates-filter-btn" data-updates-platform="watchos" aria-pressed="false">watchOS</button>
       </div>
-      <span id="updates-filter-count" class="updates-filter-count">Showing all 28 releases</span>
+      <span id="updates-filter-count" class="updates-filter-count">Showing all 29 releases</span>
     </div>
+
+    <article class="release-entry" data-platforms="macos ios watchos">
+      <div class="release-meta">
+        <a class="release-tag" href="https://github.com/notifdex/notifdex/releases/tag/v0.8.0" rel="noopener">v0.8.0</a>
+        <span class="platform-pill platform-macos">macOS</span>
+        <span class="platform-pill platform-ios">iOS</span>
+        <span class="platform-pill platform-watchos">watchOS</span>
+        <span>December 27, 2026</span>
+      </div>
+      <h2>Zero-Ban Archive Plane, Unified Reply &amp; On-Device Drafts, Local DB Collectors, and Export Importers</h2>
+      <div class="release-platform-group" data-platform="macos ios watchos">
+        <h3>macOS, iOS &amp; watchOS</h3>
+        <ul>
+          <li>
+            <strong>Zero-Ban Archive Plane:</strong> Added a dedicated local WAL SQLite cache
+            (<code>archive.sqlite</code>, excluded from CloudKit sync) with Keychain-only connector
+            credentials, read-only <strong>GitHub</strong> and <strong>Linear</strong> API
+            connectors, non-destructive conversation thread linking, and unified 2-way timelines on
+            <strong>People</strong> profiles.
+          </li>
+          <li>
+            <strong>Unified Action &amp; Reply Plane:</strong> Added opt-in <strong>GitHub</strong>
+            in-app replies backed by an idempotent outbox, 100% on-device grounded reply drafts
+            with global and per-person writing style notes, quick-call actions, and privacy-safe
+            deep-link handoffs that never place captured message text in URLs.
+          </li>
+          <li>
+            <strong>Official export importers:</strong> Import official, user-exported conversation
+            history from <strong>LinkedIn</strong>, <strong>Instagram</strong>,
+            <strong>WhatsApp</strong>, and <strong>Discord</strong> directly into your local
+            archive on macOS and iOS without unofficial scraping or third-party relays.
+          </li>
+          <li>
+            <strong>Reliability &amp; filtering upgrades:</strong> Resolved
+            <code>SQLITE_BUSY</code> capture contention with busy retries, WAL suspension guards,
+            and fallback spooling; added CloudKit <code>CKAsset</code> overflow handling and
+            cached O(1) People matching; and introduced <strong>Sender Contacts</strong> and
+            name-list hide rules across Inbox and Sync.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="macos">
+        <h3>macOS</h3>
+        <ul>
+          <li>
+            <strong>Read-only local Mac database collectors:</strong> Opt-in, read-only local
+            collectors for <strong>Apple Messages</strong> (<code>chat.db</code>) and
+            <strong>WhatsApp Desktop</strong> (<code>ChatStorage.sqlite</code>) keep local
+            conversation history up to date with automatic handoff confirmation and zero cloud
+            uploading.
+          </li>
+          <li>
+            <strong>Fail-closed archive MCP tools:</strong> Extended the read-only
+            <code>notifdex-mcp</code> server with <code>list_conversations</code> and
+            <code>get_conversation_thread</code> tools—disabled by default, strictly read-only,
+            protected by secret/OTP redaction, and recorded in the local MCP audit log.
+          </li>
+        </ul>
+      </div>
+      <div class="release-platform-group" data-platform="ios">
+        <h3>iOS</h3>
+        <ul>
+          <li>
+            <strong>Apple Phone Shortcuts defaults:</strong> Included <strong>Apple Phone</strong>
+            in the default iOS Shortcuts link and <strong>Setup Capture</strong> defaults, and
+            added tap-to-top scrolling on the <strong>Setup</strong> tab.
+          </li>
+        </ul>
+      </div>
+    </article>
 
     <article class="release-entry" data-platforms="macos ios watchos">
       <div class="release-meta">

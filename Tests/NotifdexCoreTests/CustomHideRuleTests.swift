@@ -439,4 +439,226 @@ final class CustomHideRuleTests: XCTestCase {
         XCTAssertEqual(projected.combinator, .any)
         XCTAssertEqual(projected.conditions.map(\.value), ["sale", "promo"])
     }
+
+    // MARK: - Sender, Contacts & Name-List Conditions (Issue #440)
+
+    func testSenderContactsAndNameListMatchingAndFailOpen() throws {
+        let contacts = [
+            AppleContactRecord(
+                id: "c1",
+                displayName: "Jane Doe",
+                phoneNumbers: ["+1 (415) 555-0100"],
+                emailAddresses: ["jane@example.com"]
+            ),
+            AppleContactRecord(
+                id: "c2",
+                displayName: "Front Desk",
+                organizationName: "Acme HQ",
+                phoneNumbers: ["415-555-0123"]
+            )
+        ]
+        let authorizedIndex = ContactsLookupIndex(authState: .authorized, contacts: contacts)
+        let deniedIndex = ContactsLookupIndex(authState: .denied, contacts: [])
+
+        // Example A: Phone Contacts allowlist ("Hide when Sender is not in Contacts")
+        let phoneContactsRule = CustomHideRule(
+            id: "phone-contacts-only",
+            apps: ["Phone"],
+            combinator: .all,
+            conditions: [
+                CustomHideRuleCondition(field: .sender, op: .notInContacts)
+            ]
+        )
+        XCTAssertNoThrow(try NotificationRuleMatcher.validate(phoneContactsRule))
+        XCTAssertTrue(phoneContactsRule.usesContactsCondition)
+        XCTAssertTrue(phoneContactsRule.requiresV2SyncEncoding)
+
+        // Known contact by resolved name or raw phone number -> NOT hidden
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            phoneContactsRule, app: "Phone", title: "Jane Doe", subtitle: "", body: "Missed Call",
+            contactsIndex: authorizedIndex
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            phoneContactsRule, app: "Phone", title: "\u{200E}415-555-0100", subtitle: "", body: "Missed Call",
+            contactsIndex: authorizedIndex
+        ))
+        // Unknown caller, Siri suggestion ("Maybe: Jane Doe"), and Spam Risk -> HIDDEN
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            phoneContactsRule, app: "Phone", title: "+1 (415) 555-0199", subtitle: "", body: "Missed Call",
+            contactsIndex: authorizedIndex
+        ))
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            phoneContactsRule, app: "Phone", title: "Maybe: Jane Doe", subtitle: "", body: "Missed Call",
+            contactsIndex: authorizedIndex
+        ))
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            phoneContactsRule, app: "Phone", title: "Spam Risk", subtitle: "", body: "Missed Call",
+            contactsIndex: authorizedIndex
+        ))
+
+        // Fail-open when Contacts access is unavailable/denied: NEVER hides
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            phoneContactsRule, app: "Phone", title: "+1 (415) 555-0199", subtitle: "", body: "Missed Call",
+            contactsIndex: deniedIndex
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            phoneContactsRule, app: "Phone", title: "Jane Doe", subtitle: "", body: "Missed Call",
+            contactsIndex: .unavailable
+        ))
+
+        // Example B: Messages from Contacts minus banned names (Any: not in Contacts OR is one of [Front Desk, Work Bot])
+        let messagesBannedRule = CustomHideRule(
+            id: "messages-contacts-minus-banned",
+            apps: ["Messages"],
+            combinator: .any,
+            conditions: [
+                CustomHideRuleCondition(field: .sender, op: .notInContacts),
+                CustomHideRuleCondition(field: .sender, op: .isOneOf, values: ["Front Desk", "Work Bot"])
+            ]
+        )
+        XCTAssertNoThrow(try NotificationRuleMatcher.validate(messagesBannedRule))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            messagesBannedRule, app: "Messages", title: "Jane Doe", subtitle: "", body: "Hey!",
+            contactsIndex: authorizedIndex
+        ))
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            messagesBannedRule, app: "Messages", title: "Front Desk", subtitle: "", body: "Package arrived",
+            contactsIndex: authorizedIndex
+        ))
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            messagesBannedRule, app: "Messages", title: "+1 (415) 555-0199", subtitle: "", body: "Promo code",
+            contactsIndex: authorizedIndex
+        ))
+        // Even when Contacts is denied, explicit banned sender still hides while unknown fails open!
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            messagesBannedRule, app: "Messages", title: "Front Desk", subtitle: "", body: "Package arrived",
+            contactsIndex: deniedIndex
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            messagesBannedRule, app: "Messages", title: "+1 (415) 555-0199", subtitle: "", body: "Promo code",
+            contactsIndex: deniedIndex
+        ))
+
+        // Example C: Phone Contacts + approved VIP exceptions (All: not in Contacts AND is not one of [Delivery Gate, +1 415-555-0888])
+        let phoneVipRule = CustomHideRule(
+            id: "phone-contacts-plus-vip",
+            apps: ["Phone"],
+            combinator: .all,
+            conditions: [
+                CustomHideRuleCondition(field: .sender, op: .notInContacts),
+                CustomHideRuleCondition(field: .sender, op: .isNotOneOf, values: ["Delivery Gate", "+1 415-555-0888"])
+            ]
+        )
+        XCTAssertNoThrow(try NotificationRuleMatcher.validate(phoneVipRule))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            phoneVipRule, app: "Phone", title: "Delivery Gate", subtitle: "", body: "Buzzing in",
+            contactsIndex: authorizedIndex
+        ))
+        XCTAssertFalse(NotificationRuleMatcher.matchesRule(
+            phoneVipRule, app: "Phone", title: "4155550888", subtitle: "", body: "On-call alert",
+            contactsIndex: authorizedIndex
+        ))
+        XCTAssertTrue(NotificationRuleMatcher.matchesRule(
+            phoneVipRule, app: "Phone", title: "+1 (415) 555-0199", subtitle: "", body: "Unknown call",
+            contactsIndex: authorizedIndex
+        ))
+
+        // Validation rejects empty value list for isOneOf / isNotOneOf and sender-only operators on text fields
+        let emptyListRule = CustomHideRule(
+            apps: ["Phone"],
+            combinator: .all,
+            conditions: [CustomHideRuleCondition(field: .sender, op: .isOneOf, values: ["  "])]
+        )
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(emptyListRule))
+
+        let invalidFieldOpRule = CustomHideRule(
+            apps: ["Phone"],
+            combinator: .all,
+            conditions: [CustomHideRuleCondition(field: .body, op: .notInContacts)]
+        )
+        XCTAssertThrowsError(try NotificationRuleMatcher.validate(invalidFieldOpRule))
+    }
+
+    func testContactsLookupIndexPersistenceFailOpenAndBackwardCompatibleSync() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let macPath = dir.appendingPathComponent("mac.db").path
+        let iosPath = dir.appendingPathComponent("ios.db").path
+        let macStore = try CaptureStore(path: macPath)
+        let iosStore = try CaptureStore(path: iosPath)
+        try macStore.pairDevice(deviceID: "mac-1", displayName: "Mac", platform: .mac, at: 100)
+        try iosStore.pairDevice(deviceID: "ios-1", displayName: "iPhone", platform: .iphone, at: 100)
+
+        let run = try macStore.startRun(at: 200)
+        _ = try macStore.record(
+            Observation(sourceID: "mac-local", sourceEventID: "p1", capturedAt: 201, description: "Phone, Jane Doe, Missed Call", title: "Jane Doe", subtitle: "", body: "Missed Call", explicitAppLabel: "Phone"),
+            runID: run
+        )
+        _ = try macStore.record(
+            Observation(sourceID: "mac-local", sourceEventID: "p2", capturedAt: 202, description: "Phone, +1 (415) 555-0199, Missed Call", title: "+1 (415) 555-0199", subtitle: "", body: "Missed Call", explicitAppLabel: "Phone"),
+            runID: run
+        )
+
+        let senderRule = CustomHideRule(
+            id: "sender-rule-1",
+            apps: ["Phone"],
+            combinator: .all,
+            conditions: [CustomHideRuleCondition(field: .sender, op: .notInContacts)]
+        )
+        let legacyRule = CustomHideRule(
+            id: "legacy-rule-1",
+            apps: ["Mail"],
+            combinator: .all,
+            conditions: [CustomHideRuleCondition(field: .body, op: .contains, value: "unsubscribe")]
+        )
+        try macStore.saveCustomHideRule(senderRule, at: 210)
+        try macStore.saveCustomHideRule(legacyRule, at: 211)
+
+        // Before Contacts access is granted: fail-open (both Phone alerts stay visible)
+        let beforeGrant = try macStore.inbox(InboxQuery(scope: .inbox(app: "Phone", saved: false), limit: 50))
+        XCTAssertEqual(beforeGrant.count, 2)
+
+        // Populate device-local Contacts lookup index with authorized state
+        try macStore.replaceAppleContactsLookupIndex(
+            contacts: [AppleContactRecord(id: "c1", displayName: "Jane Doe", phoneNumbers: ["+1 415-555-0100"])],
+            authState: .authorized,
+            at: 220
+        )
+        let status = try macStore.appleContactsLookupStatus()
+        XCTAssertEqual(status.authState, .authorized)
+        XCTAssertTrue(status.isAvailable)
+        XCTAssertGreaterThanOrEqual(status.keyCount, 2)
+
+        // Now only Jane Doe stays visible; unknown caller is hidden
+        let afterGrant = try macStore.inbox(InboxQuery(scope: .inbox(app: "Phone", saved: false), limit: 50))
+        XCTAssertEqual(afterGrant.map(\.title), ["Jane Doe"])
+
+        // Read-only connection sees the same SQLite-backed Contacts index
+        let readOnlyStore = try CaptureStore(readOnlyPath: macPath)
+        let roVisible = try readOnlyStore.inbox(InboxQuery(scope: .inbox(app: "Phone", saved: false), limit: 50))
+        XCTAssertEqual(roVisible.map(\.title), ["Jane Doe"])
+
+        // Backward-compatible CloudKit sync:
+        // - customHideRules contains ONLY legacy-compatible rules (older clients won't fail decoding)
+        // - extendedHideRules contains sender/contacts rules
+        // - Device-local Contacts lookup keys NEVER leak into SyncBatch
+        let batch = try macStore.exportSyncBatch(deviceID: "mac-1", at: 230)
+        XCTAssertEqual(batch.customHideRules.map(\.id), ["legacy-rule-1"])
+        XCTAssertEqual(batch.extendedHideRules.map(\.id), ["sender-rule-1"])
+
+        _ = try iosStore.applySyncBatch(batch, localDeviceID: "ios-1", at: 231)
+        let iosRuleIDs = Set(try iosStore.customHideRules().map(\.id))
+        XCTAssertEqual(iosRuleIDs, Set(["legacy-rule-1", "sender-rule-1"]))
+        // iOS device has NOT granted Contacts access yet -> lookup index remains unavailable (never synced)
+        XCTAssertEqual(try iosStore.appleContactsLookupStatus().authState, .notDetermined)
+        XCTAssertEqual(try iosStore.appleContactsLookupStatus().keyCount, 0)
+
+        // Revoking Contacts access on Mac clears keys and reverts to fail-open immediately
+        try macStore.setAppleContactsLookupAuthState(.denied, at: 240)
+        let afterRevoke = try macStore.inbox(InboxQuery(scope: .inbox(app: "Phone", saved: false), limit: 50))
+        XCTAssertEqual(afterRevoke.count, 2)
+        XCTAssertEqual(try macStore.appleContactsLookupStatus().keyCount, 0)
+    }
 }

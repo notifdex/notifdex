@@ -58,7 +58,7 @@ class NotificationHideRuleContractTests(unittest.TestCase):
         self.assertIn("CustomHideRuleEditorSheet", mac_sheet)
         self.assertIn("CustomHideRuleCombinator", mac_sheet)
         self.assertIn("CustomHideRuleConditionField", mac_sheet)
-        self.assertIn("CustomHideRuleConditionOperator", mac_sheet)
+        self.assertIn("supportedOperators", mac_sheet)
         self.assertIn("Add condition", mac_sheet)
 
         ios_inbox = "\n".join(
@@ -75,3 +75,34 @@ class NotificationHideRuleContractTests(unittest.TestCase):
         self.assertIn("CustomHideRuleConditionField", ios_inbox)
         self.assertIn("CustomHideRuleConditionOperator", ios_inbox)
         self.assertIn("Add Condition", ios_inbox)
+
+    def test_sender_contacts_and_name_list_hide_rules_wire_core_macos_and_ios(self):
+        matcher = (SCHEMAS / "NotificationRuleMatcher.swift").read_text(encoding="utf-8")
+        for token in (
+            "case sender = \"sender\"",
+            "case inContacts = \"in_contacts\"",
+            "case notInContacts = \"not_in_contacts\"",
+            "case isOneOf = \"is_one_of\"",
+            "case isNotOneOf = \"is_not_one_of\"",
+            "ContactsLookupIndex",
+            "ContactsLookupAuthorizationState",
+            "requiresV2SyncEncoding",
+        ):
+            self.assertIn(token, matcher)
+
+        hybrid_sync = (SCHEMAS / "HybridSync.swift").read_text(encoding="utf-8")
+        self.assertIn("extendedHideRules", hybrid_sync)
+
+        mac_sheet = (ROOT / "Sources" / "NotifdexApp" / "CustomHideRulesSheet.swift").read_text(encoding="utf-8")
+        self.assertIn("supportedOperators", mac_sheet)
+        self.assertIn("usesContactsLookup", mac_sheet)
+        self.assertIn("requiresValueList", mac_sheet)
+
+        mac_list = (ROOT / "Sources" / "NotifdexApp" / "InboxListView.swift").read_text(encoding="utf-8")
+        self.assertIn("Create hide rule", mac_list)
+
+        ios_editor = (ROOT / "ios" / "NotifdexiOS" / "Features" / "Inbox" / "CustomHideRuleEditorSheet.swift").read_text(encoding="utf-8")
+        self.assertIn("supportedOperators", ios_editor)
+        self.assertIn("usesContactsLookup", ios_editor)
+        self.assertIn("requiresValueList", ios_editor)
+        self.assertIn("SenderContactPickerSheet", ios_editor)

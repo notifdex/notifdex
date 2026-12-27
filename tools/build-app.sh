@@ -101,7 +101,7 @@ cat > "$notifdex_app_dir/Contents/Info.plist" <<PLIST
     <key>NSCalendarsUsageDescription</key><string>Notifdex reads your calendars on-device so you can view upcoming iCloud, Google, and Outlook events alongside your follow-ups.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>NSContactsUsageDescription</key><string>Notifdex optionally syncs contacts you choose into People to match notifications and keep contact details up to date locally.</string>
+    <key>NSContactsUsageDescription</key><string>Notifdex optionally reads Apple Contacts locally to sync chosen contacts into People and evaluate contact-based notification hide rules.</string>
 </dict></plist>
 PLIST
 

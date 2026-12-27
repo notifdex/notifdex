@@ -654,13 +654,21 @@ extension WorkflowView {
                                     model.reviewHideRules(summary.bodyHideRules)
                                 }
                             }
+                            Divider()
+                            Button("Create hide rule…") {
+                                let selectedEntries = model.visibleEntries.filter { model.selectedIDs.contains($0.id) }
+                                model.openNewCustomHideRule(prefilledFrom: selectedEntries, knownApps: apps)
+                            }
+                            Button("Manage hide rules…") {
+                                model.openHideRulesManager()
+                            }
                         } label: {
                             Label("Hide", systemImage: "eye.slash")
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
-                        .help("Hide selected alerts or create hide rules by title or body")
+                        .help("Hide selected alerts or create a custom hide rule")
                         .disabled(!ready || model.busy || summary.isEmpty)
                     }
 
@@ -1342,6 +1350,9 @@ private struct InboxRowView: View, Equatable {
             Divider()
             Button("Create hide rule…") {
                 model.openNewCustomHideRule(prefilledFrom: entry)
+            }
+            Button("Manage hide rules…") {
+                model.openHideRulesManager()
             }
         } label: {
             Image(systemName: "eye.slash")

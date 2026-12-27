@@ -54,6 +54,8 @@ final class AppDependencies {
     @ObservationIgnored private let archiveDatabaseURL: URL
     @ObservationIgnored private var isSceneActive: Bool = false
     @ObservationIgnored private var darwinRegistered: Bool = false
+    @ObservationIgnored private var contactsStoreObserver: NSObjectProtocol?
+    @ObservationIgnored private var contactsIndexRefreshTask: Task<Void, Never>?
     @ObservationIgnored private(set) var lastConfiguredAutoSync: (paired: Bool, autoEnabled: Bool)?
     @ObservationIgnored private(set) var triggeredAutoSyncReasons: [AutoSyncTrigger] = []
 
@@ -184,6 +186,11 @@ final class AppDependencies {
         if !isScreenshotDemo {
             setupAutoSyncEngine()
             registerDarwinObserver()
+            contactsStoreObserver = IOSAppleContactsService.observeStoreChanges { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.scheduleContactsLookupIndexRefresh()
+                }
+            }
         }
     }
 
@@ -193,6 +200,10 @@ final class AppDependencies {
         spoolDrainTask?.cancel()
         backgroundSuspensionTask?.cancel()
         archiveSyncTask?.cancel()
+        contactsIndexRefreshTask?.cancel()
+        if let contactsStoreObserver {
+            NotificationCenter.default.removeObserver(contactsStoreObserver)
+        }
         archiveRepository.closeStore()
         if let engine = autoSyncEngine {
             Task { await engine.stop() }
@@ -305,7 +316,21 @@ final class AppDependencies {
         Task { @MainActor [weak self] in
             await self?.settingsStore.runAutomaticCleanupIfDue(afterSyncSettle: true)
         }
+        scheduleContactsLookupIndexRefresh()
         scheduleDebouncedArchiveSyncIfDue()
+    }
+
+    func scheduleContactsLookupIndexRefresh() {
+        guard !isScreenshotDemo else { return }
+        let auth = IOSAppleContactsService.authorizationStatus()
+        guard auth.canReadContacts || inboxStore.customHideRules.contains(where: \.usesContactsCondition) else {
+            return
+        }
+        contactsIndexRefreshTask?.cancel()
+        let store = inboxStore
+        contactsIndexRefreshTask = Task { @MainActor in
+            await store.refreshContactsLookupIndex()
+        }
     }
 
     /// Triggers an off-main-actor incremental archive sync at most once per 5 minutes when

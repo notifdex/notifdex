@@ -969,6 +969,9 @@ public struct SyncBatch: Codable, Equatable, Sendable {
     public var tombstones: [SyncTombstoneRecord]
     public var hideRules: [SyncedHideRuleRecord]
     public var customHideRules: [CustomHideRule]
+    /// Rules using #440 Sender / Contacts / list conditions, separated from `customHideRules`
+    /// so older pre-#440 clients can still decode `SyncBatch` without errors or misreads.
+    public var extendedHideRules: [CustomHideRule]
     public var hiddenAlerts: [SyncedHiddenAlertRecord]
     public var identities: [SyncedIdentityRecord]
     public var personMatchRules: [SyncedPersonMatchRuleRecord]
@@ -992,6 +995,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         tombstones: [SyncTombstoneRecord] = [],
         hideRules: [SyncedHideRuleRecord] = [],
         customHideRules: [CustomHideRule] = [],
+        extendedHideRules: [CustomHideRule] = [],
         hiddenAlerts: [SyncedHiddenAlertRecord] = [],
         identities: [SyncedIdentityRecord] = [],
         personMatchRules: [SyncedPersonMatchRuleRecord] = [],
@@ -1014,6 +1018,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         self.tombstones = tombstones
         self.hideRules = hideRules
         self.customHideRules = customHideRules
+        self.extendedHideRules = extendedHideRules
         self.hiddenAlerts = hiddenAlerts
         self.identities = identities
         self.personMatchRules = personMatchRules
@@ -1039,6 +1044,7 @@ public struct SyncBatch: Codable, Equatable, Sendable {
         tombstones = try c.decodeIfPresent([SyncTombstoneRecord].self, forKey: .tombstones) ?? []
         hideRules = try c.decodeIfPresent([SyncedHideRuleRecord].self, forKey: .hideRules) ?? []
         customHideRules = try c.decodeIfPresent([CustomHideRule].self, forKey: .customHideRules) ?? []
+        extendedHideRules = try c.decodeIfPresent([CustomHideRule].self, forKey: .extendedHideRules) ?? []
         hiddenAlerts = try c.decodeIfPresent([SyncedHiddenAlertRecord].self, forKey: .hiddenAlerts) ?? []
         identities = try c.decodeIfPresent([SyncedIdentityRecord].self, forKey: .identities) ?? []
         personMatchRules = try c.decodeIfPresent([SyncedPersonMatchRuleRecord].self, forKey: .personMatchRules) ?? []
@@ -1305,7 +1311,9 @@ public struct HybridSyncCoordinator {
             }
             pushedObs = snapshot.outgoing.observations.count
             pushedWF = snapshot.outgoing.workflows.count
-            pushedRules = snapshot.outgoing.hideRules.count + snapshot.outgoing.customHideRules.count
+            pushedRules = snapshot.outgoing.hideRules.count
+                + snapshot.outgoing.customHideRules.count
+                + snapshot.outgoing.extendedHideRules.count
         } else {
             try await storeExecutor.performStoreWork { store in
                 try store.markDeviceSynced(localDeviceID, at: time)

@@ -779,7 +779,9 @@ public extension CaptureStore {
                 )
             }.compactMap { $0 }
 
-            let customHideRules = try readCustomHideRulesRows(enabledOnly: false)
+            let allCustomHideRules = try readCustomHideRulesRows(enabledOnly: false)
+            let customHideRules = allCustomHideRules.filter { !$0.requiresV2SyncEncoding }
+            let extendedHideRules = allCustomHideRules.filter { $0.requiresV2SyncEncoding }
 
             let syncedPeople = try readRows("""
                 SELECT p.id, p.display_name, p.updated_at,
@@ -941,6 +943,7 @@ public extension CaptureStore {
                 tombstones: tombstones,
                 hideRules: hideRules,
                 customHideRules: customHideRules,
+                extendedHideRules: extendedHideRules,
                 hiddenAlerts: hiddenAlerts,
                 identities: syncedIdentities,
                 personMatchRules: syncedMatchRules,
@@ -1160,7 +1163,7 @@ public extension CaptureStore {
             }
 
             if hasCustomHideRulesTable {
-                for rule in batch.customHideRules {
+                for rule in batch.customHideRules + batch.extendedHideRules {
                     if let tombAt = tombstoneTime["custom_hide_rule"]?[rule.id], rule.updatedAt <= tombAt {
                         continue
                     }

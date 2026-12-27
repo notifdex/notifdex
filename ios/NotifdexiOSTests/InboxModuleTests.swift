@@ -409,4 +409,106 @@ final class InboxModuleTests: XCTestCase {
             .empty
         )
     }
+
+    // MARK: - 7. Issue #440 Sender Contacts & Name List Hide Rules on iOS
+
+    func testSenderContactsHideRuleFailOpenAndActiveMatchingThroughRepository() async throws {
+        let service = try makeService()
+        let baseTimestamp = 1_766_100_000.0
+        for (offset, title) in ["Jane Doe", "+1 (415) 555-0199", "Maybe: Alex Chen"].enumerated() {
+            _ = try service.coreStore.recordDirectObservation(
+                sourceID: "ios-test-source",
+                originDeviceID: "ios-test-device",
+                appLabel: "Phone",
+                title: title,
+                subtitle: "",
+                body: "Missed Call",
+                capturedAt: baseTimestamp + Double(offset * 10),
+                origin: .iphone,
+                channel: .iosShortcuts,
+                dedupWindowSeconds: 0
+            )
+        }
+
+        let phoneNotInContacts = CustomHideRule(
+            apps: ["Phone"],
+            combinator: .all,
+            conditions: [CustomHideRuleCondition(field: .sender, op: .notInContacts)]
+        )
+        try await service.inboxRepository.saveCustomHideRule(phoneNotInContacts)
+
+        // Before Contacts access is granted, rule must fail open (all 3 remain visible).
+        try await service.inboxRepository.setAppleContactsLookupAuthState(.denied)
+        let deniedPage = try await service.inboxRepository.fetchPage()
+        XCTAssertEqual(deniedPage.items.count, 3)
+
+        // Once Contacts lookup index is populated with Jane Doe, unknown number & Siri suggestion hide.
+        let jane = AppleContactRecord(
+            id: "c-jane",
+            displayName: "Jane Doe",
+            phoneNumbers: ["+1 (415) 555-0100"]
+        )
+        try await service.inboxRepository.replaceAppleContactsLookupIndex(
+            contacts: [jane],
+            authState: .authorized
+        )
+
+        let activePage = try await service.inboxRepository.fetchPage()
+        XCTAssertEqual(activePage.items.map(\.primary.title), ["Jane Doe"])
+
+        let hiddenPage = try await service.inboxRepository.fetchPage(scope: .hidden(app: nil))
+        XCTAssertEqual(Set(hiddenPage.items.map(\.primary.title)), Set(["+1 (415) 555-0199", "Maybe: Alex Chen"]))
+
+        // Verify Sender isNotOneOf exception composes with AND (Phone Contacts + approved VIP).
+        let phoneWithVIP = CustomHideRule(
+            id: phoneNotInContacts.id,
+            apps: ["Phone"],
+            combinator: .all,
+            conditions: [
+                CustomHideRuleCondition(field: .sender, op: .notInContacts),
+                CustomHideRuleCondition(field: .sender, op: .isNotOneOf, values: ["+1 (415) 555-0199"]),
+            ]
+        )
+        try await service.inboxRepository.saveCustomHideRule(phoneWithVIP)
+
+        let vipPage = try await service.inboxRepository.fetchPage()
+        XCTAssertEqual(Set(vipPage.items.map(\.primary.title)), Set(["Jane Doe", "+1 (415) 555-0199"]))
+    }
+
+    func testCustomHideRulePrefillFromSingleAndMultipleEntries() async throws {
+        let service = try makeService()
+        let baseTimestamp = 1_766_200_000.0
+        for (offset, pair) in [("+1 (415) 555-0199", "Missed Call"), ("Spam Risk", "Voicemail")].enumerated() {
+            _ = try service.coreStore.recordDirectObservation(
+                sourceID: "ios-test-source",
+                originDeviceID: "ios-test-device",
+                appLabel: "Phone",
+                title: pair.0,
+                subtitle: "",
+                body: pair.1,
+                capturedAt: baseTimestamp + Double(offset * 10),
+                origin: .iphone,
+                channel: .iosShortcuts,
+                dedupWindowSeconds: 0
+            )
+        }
+
+        let page = try await service.inboxRepository.fetchPage(order: .oldestFirst)
+        XCTAssertEqual(page.items.count, 2)
+        let first = page.items[0].primary
+        let second = page.items[1].primary
+
+        let singlePrefill = CustomHideRuleEditorSheet.prefillAppsAndConditions(from: [first])
+        XCTAssertEqual(singlePrefill.apps, ["Phone"])
+        XCTAssertEqual(singlePrefill.conditions.count, 1)
+        XCTAssertEqual(singlePrefill.conditions[0].field, CustomHideRuleConditionField.title)
+        XCTAssertEqual(singlePrefill.conditions[0].value, "+1 (415) 555-0199")
+
+        let multiPrefill = CustomHideRuleEditorSheet.prefillAppsAndConditions(from: [first, second, first])
+        XCTAssertEqual(multiPrefill.apps, ["Phone"])
+        XCTAssertEqual(multiPrefill.conditions.count, 1)
+        XCTAssertEqual(multiPrefill.conditions[0].field, CustomHideRuleConditionField.sender)
+        XCTAssertEqual(multiPrefill.conditions[0].op, CustomHideRuleConditionOperator.isOneOf)
+        XCTAssertEqual(multiPrefill.conditions[0].values, ["+1 (415) 555-0199", "Spam Risk"])
+    }
 }

@@ -123,7 +123,7 @@ struct HideRulesManagerSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 580)
+        .frame(width: 620)
     }
 
     private func customRuleRow(_ rule: CustomHideRule) -> some View {
@@ -157,6 +157,18 @@ struct HideRulesManagerSheet: View {
                         Text("Paused")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.orange)
+                    }
+                    if rule.usesContactsCondition && !model.contactsLookupAuthState.isAccessible {
+                        Button {
+                            model.showingHideRulesSheet = false
+                            model.openEditCustomHideRule(rule, knownApps: knownApps)
+                        } label: {
+                            Label("Contacts access needed", systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Apple Contacts access is required on this Mac to evaluate this rule.")
                     }
                 }
                 Text(verbatim: rule.ruleSummary)
@@ -374,17 +386,43 @@ struct CustomHideRuleEditorSheet: View {
                             }
                         }
                     }
-                    .frame(maxHeight: 210)
+                    .frame(maxHeight: 260)
                 }
 
-                Button {
-                    editor.addCondition()
-                    model.refreshCustomRulePreview(for: editor)
-                } label: {
-                    Label("Add condition", systemImage: "plus.circle")
-                        .font(.callout.weight(.medium))
+                if editor.usesContactsCondition {
+                    contactsPermissionCallout
                 }
-                .buttonStyle(.borderless)
+
+                HStack(spacing: 14) {
+                    Button {
+                        editor.addCondition()
+                        model.refreshCustomRulePreview(for: editor)
+                    } label: {
+                        Label("Add condition", systemImage: "plus.circle")
+                            .font(.callout.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+
+                    Button {
+                        editor.addContactsCondition()
+                        model.refreshCustomRulePreview(for: editor)
+                    } label: {
+                        Label("Sender not in Contacts", systemImage: "person.crop.circle.badge.xmark")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+
+                    Button {
+                        editor.addSenderListCondition()
+                        model.refreshCustomRulePreview(for: editor)
+                    } label: {
+                        Label("Sender is one of…", systemImage: "person.2")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
 
             // Live validation, match count & sample alerts preview
@@ -439,63 +477,227 @@ struct CustomHideRuleEditorSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 580)
+        .frame(width: 620)
+    }
+
+    private var contactsPermissionCallout: some View {
+        HStack(alignment: .center, spacing: 10) {
+            switch editor.contactsAuthState {
+            case .authorized:
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Apple Contacts connected — checked locally on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            case .limited:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Limited Contacts access")
+                        .font(.caption.weight(.semibold))
+                    Text("Only selected contacts will match Contacts conditions on this Mac.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Open Settings…") {
+                    model.openContactsPrivacySettings()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            case .notDetermined:
+                Image(systemName: "person.crop.circle.badge.questionmark")
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Contacts access needed for this condition")
+                        .font(.caption.weight(.semibold))
+                    Text("Checked locally on this Mac. Until granted, Contacts conditions fail open so calls aren't silently hidden.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Allow Contacts Access…") {
+                    model.requestContactsAccessForHideRules()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            case .denied, .restricted:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Contacts access is turned off")
+                        .font(.caption.weight(.semibold))
+                    Text("You can still save this rule, but it fails open on this Mac until enabled in System Settings → Privacy & Security → Contacts.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Open Settings…") {
+                    model.openContactsPrivacySettings()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func conditionRow(_ condition: CustomHideRuleCondition) -> some View {
-        HStack(spacing: 8) {
-            Picker("Field", selection: Binding(
-                get: { condition.field },
-                set: { newField in
-                    editor.updateConditionField(id: condition.id, field: newField)
-                    model.refreshCustomRulePreview(for: editor)
-                }
-            )) {
-                ForEach(CustomHideRuleConditionField.allCases) { field in
-                    Text(field.displayLabel).tag(field)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 96)
-
-            Picker("Operator", selection: Binding(
-                get: { condition.op },
-                set: { newOp in
-                    editor.updateConditionOperator(id: condition.id, op: newOp)
-                    model.refreshCustomRulePreview(for: editor)
-                }
-            )) {
-                ForEach(CustomHideRuleConditionOperator.allCases) { op in
-                    Text(op.displayLabel).tag(op)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 122)
-
-            TextField(
-                condition.op.placeholder,
-                text: Binding(
-                    get: { condition.value },
-                    set: { newValue in
-                        editor.updateConditionValue(id: condition.id, value: newValue)
+        let supportedOps = condition.field.supportedOperators
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Picker("Field", selection: Binding(
+                    get: { condition.field },
+                    set: { newField in
+                        editor.updateConditionField(id: condition.id, field: newField)
                         model.refreshCustomRulePreview(for: editor)
                     }
-                )
-            )
-            .textFieldStyle(.roundedBorder)
-            .font(condition.op == .regex ? .callout.monospaced() : .callout)
+                )) {
+                    ForEach(CustomHideRuleConditionField.allCases) { field in
+                        Text(field.displayLabel).tag(field)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 96)
 
-            Button {
-                editor.removeCondition(id: condition.id)
-                model.refreshCustomRulePreview(for: editor)
-            } label: {
-                Image(systemName: "minus.circle")
-                    .foregroundStyle(.secondary)
+                Picker("Operator", selection: Binding(
+                    get: { condition.op },
+                    set: { newOp in
+                        editor.updateConditionOperator(id: condition.id, op: newOp)
+                        model.refreshCustomRulePreview(for: editor)
+                    }
+                )) {
+                    ForEach(supportedOps) { op in
+                        Text(op.displayLabel).tag(op)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 148)
+
+                if condition.op.usesContactsLookup {
+                    Text("Checked locally against Apple Contacts")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if condition.op.requiresValueList {
+                    let count = condition.normalizedValues.count
+                    Text(count == 0 ? "Add names or numbers below" : "\(count) in list")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    TextField(
+                        condition.op.placeholder,
+                        text: Binding(
+                            get: { condition.value },
+                            set: { newValue in
+                                editor.updateConditionValue(id: condition.id, value: newValue)
+                                model.refreshCustomRulePreview(for: editor)
+                            }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(condition.op == .regex ? .callout.monospaced() : .callout)
+                }
+
+                Button {
+                    editor.removeCondition(id: condition.id)
+                    model.refreshCustomRulePreview(for: editor)
+                } label: {
+                    Image(systemName: "minus.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Remove condition")
             }
-            .buttonStyle(.borderless)
-            .help("Remove condition")
+
+            if condition.op.requiresValueList {
+                senderListChipPicker(for: condition)
+            }
         }
         .padding(8)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func senderListChipPicker(for condition: CustomHideRuleCondition) -> some View {
+        let currentValues = condition.normalizedValues
+        let existingLower = Set(currentValues.map { $0.lowercased() })
+        let suggestions = editor.quickPickContacts
+            .filter { !existingLower.contains($0.lowercased()) }
+            .prefix(8)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if !currentValues.isEmpty {
+                WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(currentValues, id: \.self) { name in
+                        HStack(spacing: 4) {
+                            Text(verbatim: name)
+                                .font(.caption.weight(.medium))
+                            Button {
+                                editor.removeChip(conditionID: condition.id, value: name)
+                                model.refreshCustomRulePreview(for: editor)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Remove \(name)")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField(
+                    "Add contact name, phone number, or handle…",
+                    text: Binding(
+                        get: { editor.chipDraftInputs[condition.id] ?? "" },
+                        set: { editor.chipDraftInputs[condition.id] = $0 }
+                    )
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(.callout)
+                .onSubmit {
+                    editor.addChipFromDraft(conditionID: condition.id)
+                    model.refreshCustomRulePreview(for: editor)
+                }
+
+                Button("Add") {
+                    editor.addChipFromDraft(conditionID: condition.id)
+                    model.refreshCustomRulePreview(for: editor)
+                }
+                .disabled((editor.chipDraftInputs[condition.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if !suggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        Text("Contacts:")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        ForEach(Array(suggestions), id: \.self) { name in
+                            Button {
+                                editor.addChip(conditionID: condition.id, value: name)
+                                model.refreshCustomRulePreview(for: editor)
+                            } label: {
+                                Text("+ \(name)")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.primary.opacity(0.07), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, 2)
     }
 }

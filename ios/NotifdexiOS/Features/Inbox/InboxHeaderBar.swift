@@ -39,7 +39,7 @@ struct InboxHeaderBar: View {
                 || (store.filter == .unread && store.scopedUnreadCount > 0) {
                 filterBar
             }
-            if store.filter == .hidden && !store.hideRules.isEmpty {
+            if store.filter == .hidden {
                 hideRulesBanner
             }
             if !store.items.isEmpty {
@@ -49,13 +49,22 @@ struct InboxHeaderBar: View {
     }
 
     private var hideRulesBanner: some View {
-        Button {
+        let totalCount = store.hideRules.count + store.customHideRules.count
+        let activeCount = store.hideRules.filter(\.enabled).count + store.customHideRules.filter(\.enabled).count
+        let summaryText: String = {
+            if totalCount == 0 {
+                return "No hide rules yet"
+            }
+            let ruleWord = totalCount == 1 ? "hide rule" : "hide rules"
+            return "\(activeCount) active \(ruleWord) (\(totalCount) total)"
+        }()
+        return Button {
             onOpenHideRules()
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "line.3.horizontal.decrease.circle.fill")
                     .foregroundStyle(NotifdexTheme.prussian)
-                Text("\(store.hideRules.filter(\.enabled).count) active hide rules (\(store.hideRules.count) total)")
+                Text(summaryText)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.primary)
                 Spacer()

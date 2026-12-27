@@ -20,6 +20,8 @@ struct AlertDetailSheet: View {
     @State private var openAppFailureTask: Task<Void, Never>?
     @State private var showingScheduleEventSheet = false
     @State private var showingLinkEventSheet = false
+    @State private var showingCreateHideRuleSheet = false
+    @State private var showingHideRulesSheet = false
     @State private var calendarLinks: [CalendarEventLink] = []
 
     init(item: HybridInboxItem, dependencies: AppDependencies) {
@@ -72,7 +74,9 @@ struct AlertDetailSheet: View {
                     entry: entry,
                     isHiddenScope: isHiddenScope,
                     store: store,
-                    onDismiss: { dismiss() }
+                    onDismiss: { dismiss() },
+                    onCreateHideRule: { showingCreateHideRuleSheet = true },
+                    onManageHideRules: { showingHideRulesSheet = true }
                 )
                 AlertDetailPersonSection(
                     entry: entry,
@@ -153,6 +157,12 @@ struct AlertDetailSheet: View {
                         store: dependencies.peopleStore
                     )
                 }
+            }
+            .sheet(isPresented: $showingCreateHideRuleSheet) {
+                CustomHideRuleEditorSheet(store: store, existingRule: nil, prefilledFrom: [entry])
+            }
+            .sheet(isPresented: $showingHideRulesSheet) {
+                HideRulesSheet(store: store)
             }
             .confirmationDialog(
                 "Delete alert permanently?",

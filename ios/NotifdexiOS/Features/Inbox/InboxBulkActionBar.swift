@@ -8,6 +8,8 @@ struct InboxBulkActionBar: View {
     let selectedItems: [HybridInboxItem]
     let onRequestDelete: ([HybridInboxItem]) -> Void
     let onClearSelection: () -> Void
+    var onCreateHideRule: (([InboxEntry]) -> Void)? = nil
+    var onManageHideRules: (() -> Void)? = nil
 
     private var summary: InboxBulkActionSummary {
         InboxBulkActionSummary(entries: selectedEntries)
@@ -118,6 +120,26 @@ struct InboxBulkActionBar: View {
                             onClearSelection()
                         } label: {
                             Label(currentSummary.hideByBodyTitle, systemImage: "line.3.horizontal.decrease.circle")
+                        }
+                    }
+                    if onCreateHideRule != nil || onManageHideRules != nil {
+                        Divider()
+                    }
+                    if let onCreateHideRule {
+                        Button {
+                            let targets = selectedEntries
+                            onClearSelection()
+                            onCreateHideRule(targets)
+                        } label: {
+                            Label("Create Hide Rule…", systemImage: "plus.circle")
+                        }
+                    }
+                    if let onManageHideRules {
+                        Button {
+                            onClearSelection()
+                            onManageHideRules()
+                        } label: {
+                            Label("Manage Hide Rules…", systemImage: "line.3.horizontal.decrease.circle")
                         }
                     }
                 } label: {

@@ -27,6 +27,7 @@ public final class ArchiveRepository: @unchecked Sendable {
     private var openedStore: ArchiveStore?
     private var connectorsByProvider: [String: any HistorySyncConnector]
     private var onSyncBatchReconcile: (@Sendable (HistorySyncBatch) async -> Void)?
+    private var onExportImportReconcile: (@Sendable (OfficialExportImportSummary) async -> Void)?
     private var pendingDeviceCodes: [String: GitHubDeviceCodeResponse] = [:]
 
     /// Resolves the default local-only `archive.sqlite` path alongside `notifdex-core.db`.
@@ -90,6 +91,25 @@ public final class ArchiveRepository: @unchecked Sendable {
     public func setReconcileHandler(_ handler: (@Sendable (HistorySyncBatch) async -> Void)?) {
         stateLock.withLock {
             onSyncBatchReconcile = handler
+        }
+    }
+
+    /// Installs or replaces the optional read-only reconciliation hook invoked after an official export import succeeds.
+    public func setExportImportReconcileHandler(
+        _ handler: (@Sendable (OfficialExportImportSummary) async -> Void)?
+    ) {
+        stateLock.withLock {
+            onExportImportReconcile = handler
+        }
+    }
+
+    func runExportImportReconcileIfConfigured(summary: OfficialExportImportSummary) async {
+        guard summary.conversationsImported > 0 || summary.messagesImported > 0 else { return }
+        let hook: (@Sendable (OfficialExportImportSummary) async -> Void)? = stateLock.withLock {
+            onExportImportReconcile
+        }
+        if let hook {
+            await hook(summary)
         }
     }
 

@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import NotifdexCore
+import NotifdexLocalCollectors
 import SwiftUI
 
 /// Read accessibility state rendered for a Tier 2 passive local Mac database source.
@@ -358,8 +359,9 @@ struct MacLocalCollectorsSection: View {
             await onRefresh?()
             uiState.statusNotice = notice ?? "Synced \(source.displayName) local archive."
         } catch {
+            let errorCode = LocalCollectorError.nonPIIErrorCode(from: error)
             await onRefresh?()
-            uiState.inlineErrorMessage = nonPIIErrorMessage(forCode: source.lastErrorCode)
+            uiState.inlineErrorMessage = nonPIIErrorMessage(forCode: errorCode)
         }
     }
 

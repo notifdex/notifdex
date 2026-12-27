@@ -97,6 +97,7 @@ extension ArchiveRepository {
             return try importer(url, store, effectiveHint)
         }
 
+        await runExportImportReconcileIfConfigured(summary: summary)
         changeBus.publish([.archive])
         return summary
     }

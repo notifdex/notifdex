@@ -111,10 +111,11 @@ final class AppDependencies {
             draftEngine: ReplyDraftEngine.makeOnDeviceGroundedEngine()
         )
 
-        // Wire read-only post-sync reconciliation without touching CaptureStore or opening SQLite eagerly.
+        // Wire read-only post-sync and post-export-import reconciliation without touching
+        // CaptureStore or opening SQLite eagerly.
         let inboxRepoForReconcile = service.inboxRepository
-        repo.setReconcileHandler { [weak repo] batch in
-            guard let repo, !batch.conversations.isEmpty || !batch.messages.isEmpty else { return }
+        let reconcileRecentObservations: @Sendable () async -> Void = { [weak repo] in
+            guard let repo else { return }
             do {
                 let page = try await inboxRepoForReconcile.fetchPage(
                     scope: .inbox(app: nil, saved: false),
@@ -144,6 +145,14 @@ final class AppDependencies {
             } catch {
                 // Reconciliation is best-effort and must never fail or log PII.
             }
+        }
+        repo.setReconcileHandler { batch in
+            guard !batch.conversations.isEmpty || !batch.messages.isEmpty else { return }
+            await reconcileRecentObservations()
+        }
+        repo.setExportImportReconcileHandler { summary in
+            guard summary.conversationsImported > 0 || summary.messagesImported > 0 else { return }
+            await reconcileRecentObservations()
         }
 
         // Create stores with zero eager SQLite queries — each store loads lazily when its tab becomes active.

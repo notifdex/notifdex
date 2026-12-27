@@ -9,14 +9,14 @@ import NotifdexMac
 extension WorkflowView {
     @ViewBuilder var detail: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if model.isMultiSelecting {
-                multiSelectionDetail(model.selectedBulkSummary)
-            } else if let alert = model.alert {
+            if let alert = model.alert {
                 alertDetail(alert)
                 if model.mode != .people, let id = alert.personID {
                     Divider()
                     personCard(id: id, name: alert.personName, showRecentActivity: true)
                 }
+            } else if model.isMultiSelecting {
+                multiSelectionDetail(model.selectedBulkSummary)
             } else if model.mode == .people {
                 if let card = model.visiblePeople.first(where: { $0.id == model.person }) {
                     personCard(id: card.id, name: card.name, showRecentActivity: false)

@@ -443,7 +443,7 @@ final class WorkflowModel: ObservableObject {
     @Published var showingNewWorkspace = false
     @Published var workspaceName = ""
     @Published var selectedIDs: Set<Int64> = []
-    @Published var isCheckboxSelectionMode = false
+    @Published var checkedIDs: Set<Int64> = []
     @Published var lastCheckedAnchorID: Int64?
     @Published var inspectorPane = InspectorPaneState()
     @Published var inboxDetailWidth: CGFloat?
@@ -714,40 +714,61 @@ final class WorkflowModel: ObservableObject {
         return loadedQuery?.workspaceID == workspaceID ? workspacePeople : []
     }
 
+    var isCheckboxSelectionMode: Bool {
+        !checkedIDs.isEmpty
+    }
+
     var selected: Int64? {
         get {
             InboxSelectionState.autoMarkReadID(
                 for: selectedIDs,
-                isCheckboxSelectionMode: isCheckboxSelectionMode
+                isCheckboxSelectionMode: false
             )
         }
         set {
-            isCheckboxSelectionMode = false
             selectedIDs = newValue.map { [$0] } ?? []
         }
     }
 
+    var bulkSelectionIDs: Set<Int64> {
+        InboxSelectionState.activeBulkSelectionIDs(
+            checkedIDs: checkedIDs,
+            listSelectionIDs: selectedIDs
+        )
+    }
+
     var isMultiSelecting: Bool {
-        selectedIDs.count > 1 || (isCheckboxSelectionMode && !selectedIDs.isEmpty)
+        !bulkSelectionIDs.isEmpty
+    }
+
+    func isRowChecked(_ id: Int64) -> Bool {
+        bulkSelectionIDs.contains(id)
     }
 
     var selectedEntries: [InboxEntry] {
-        InboxSelectionState.resolveTargets(ids: selectedIDs, visibleEntries: visibleEntries)
+        let targetIDs = bulkSelectionIDs.isEmpty ? selectedIDs : bulkSelectionIDs
+        return InboxSelectionState.resolveTargets(ids: targetIDs, visibleEntries: visibleEntries)
     }
 
     var selectedBulkSummary: InboxBulkActionSummary {
         InboxBulkActionSummary(entries: selectedEntries)
     }
 
-    func clearSelection() {
-        isCheckboxSelectionMode = false
+    func clearCheckedSelection() {
+        checkedIDs.removeAll()
         lastCheckedAnchorID = nil
-        selectedIDs.removeAll()
+    }
+
+    func clearSelection() {
+        clearCheckedSelection()
+        if selectedIDs.count > 1 {
+            selectedIDs.removeAll()
+        }
     }
 
     func toggleRowChecked(_ id: Int64, extendingRange: Bool = false) {
         let orderedIDs = visibleEntries.prefix(limit).map(\.id)
-        let baseSelection: Set<Int64> = (isCheckboxSelectionMode || selectedIDs.count > 1) ? selectedIDs : []
+        let baseSelection = bulkSelectionIDs
         let result = InboxSelectionState.toggledCheckboxSelection(
             current: baseSelection,
             clickedID: id,
@@ -755,9 +776,11 @@ final class WorkflowModel: ObservableObject {
             orderedIDs: orderedIDs,
             extendingRange: extendingRange
         )
-        selectedIDs = result.selection
+        checkedIDs = result.selection
         lastCheckedAnchorID = result.nextAnchor
-        isCheckboxSelectionMode = !result.selection.isEmpty
+        if selectedIDs.count > 1 {
+            selectedIDs.removeAll()
+        }
     }
 
     func selectByPreset(_ preset: InboxSelectionPreset) {
@@ -767,20 +790,24 @@ final class WorkflowModel: ObservableObject {
             clearSelection()
             return
         }
-        isCheckboxSelectionMode = true
+        checkedIDs = matched
         lastCheckedAnchorID = nil
-        selectedIDs = matched
+        if selectedIDs.count > 1 {
+            selectedIDs.removeAll()
+        }
     }
 
     func toggleSelectAllVisible() {
         let visibleIDs = Set(visibleEntries.prefix(limit).map(\.id))
-        let next = InboxSelectionState.toggledSelectAll(current: selectedIDs, visibleIDs: visibleIDs)
+        let next = InboxSelectionState.toggledSelectAll(current: bulkSelectionIDs, visibleIDs: visibleIDs)
         if next.isEmpty {
             clearSelection()
         } else {
-            isCheckboxSelectionMode = true
+            checkedIDs = next
             lastCheckedAnchorID = nil
-            selectedIDs = next
+            if selectedIDs.count > 1 {
+                selectedIDs.removeAll()
+            }
         }
     }
 
@@ -803,8 +830,7 @@ final class WorkflowModel: ObservableObject {
     }
 
     func dismissInspector() {
-        isCheckboxSelectionMode = false
-        lastCheckedAnchorID = nil
+        clearCheckedSelection()
         let nextSelection = inspectorPane.dismiss(
             isPeopleMode: mode == .people,
             currentSelection: selectedIDs
@@ -828,7 +854,11 @@ final class WorkflowModel: ObservableObject {
     }
 
     func selectAllVisible() {
-        selectedIDs = Set(visibleEntries.prefix(limit).map(\.id))
+        checkedIDs = Set(visibleEntries.prefix(limit).map(\.id))
+        lastCheckedAnchorID = nil
+        if selectedIDs.count > 1 {
+            selectedIDs.removeAll()
+        }
     }
 
     var alert: InboxEntry? {
@@ -842,6 +872,7 @@ final class WorkflowModel: ObservableObject {
             unreadRetention.clear()
             load(query: query, reloadMetadata: false)
         } else {
+            clearCheckedSelection()
             unreadRetention.clear()
             readFilter = filter
         }
@@ -1001,8 +1032,7 @@ final class WorkflowModel: ObservableObject {
                 if isPeople, query.workspaceID != nil, selected != nil, value.8 == nil { self.selected = nil }
                 if keepsOpenDetail, selected != nil, value.8 == nil { self.selected = nil }
                 if (!keepsOpenDetail && !self.selectedIDs.isEmpty)
-                    || self.selectedIDs.count > 1
-                    || self.isCheckboxSelectionMode {
+                    || self.selectedIDs.count > 1 {
                     let liveIDs = Set(value.0.map(\.id))
                     let pruned = InboxSelectionState.pruningUnavailable(
                         selection: self.selectedIDs,
@@ -1010,8 +1040,14 @@ final class WorkflowModel: ObservableObject {
                     )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
                 }
-                if self.selectedIDs.isEmpty, self.isCheckboxSelectionMode {
-                    self.isCheckboxSelectionMode = false
+                if !self.checkedIDs.isEmpty {
+                    let liveIDs = Set(value.0.map(\.id))
+                    let prunedChecked = InboxSelectionState.pruningUnavailable(
+                        selection: self.checkedIDs,
+                        visibleIDs: liveIDs
+                    )
+                    if prunedChecked != self.checkedIDs { self.checkedIDs = prunedChecked }
+                    if self.checkedIDs.isEmpty { self.lastCheckedAnchorID = nil }
                 }
             case .failure(let error): self.error = String(describing: error)
             }
@@ -1030,6 +1066,13 @@ final class WorkflowModel: ObservableObject {
     func clearSelectionIfCollapsed() {
         guard mode.hasTriageControls || mode == .today else { return }
         let presentation = activePresentation
+        let prunedChecked = InboxSelectionState.pruningCollapsed(
+            selection: checkedIDs,
+            entries: entries,
+            presentation: presentation
+        )
+        if prunedChecked != checkedIDs { checkedIDs = prunedChecked }
+        if checkedIDs.isEmpty { lastCheckedAnchorID = nil }
         if let app = alert?.app, !presentation.isExpanded(app) {
             selected = nil
             return
@@ -1296,7 +1339,14 @@ final class WorkflowModel: ObservableObject {
                         retainedIDs: retainedIDs
                     )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
-                    if self.selectedIDs.isEmpty { self.isCheckboxSelectionMode = false }
+                    let prunedChecked = InboxSelectionState.pruningAfterMarkingRead(
+                        selection: self.checkedIDs,
+                        markedReadIDs: transitioned,
+                        readFilter: activeReadFilter,
+                        retainedIDs: retainedIDs
+                    )
+                    if prunedChecked != self.checkedIDs { self.checkedIDs = prunedChecked }
+                    if self.checkedIDs.isEmpty { self.lastCheckedAnchorID = nil }
                     if ids.count > 1 || (activeReadFilter == .unread && !retainedIDs.isSuperset(of: transitioned)) {
                         self.lastBulkRead = InboxBulkReadUndo(
                             transitionedIDs: transitioned,
@@ -1342,8 +1392,14 @@ final class WorkflowModel: ObservableObject {
                         retainedIDs: retainedIDs
                     )
                     if pruned != self.selectedIDs { self.selectedIDs = pruned }
-                    if self.selectedIDs.isEmpty {
-                        self.isCheckboxSelectionMode = false
+                    let prunedChecked = InboxSelectionState.pruningAfterMarkingRead(
+                        selection: self.checkedIDs,
+                        markedReadIDs: transitioned,
+                        readFilter: activeReadFilter,
+                        retainedIDs: retainedIDs
+                    )
+                    if prunedChecked != self.checkedIDs { self.checkedIDs = prunedChecked }
+                    if self.checkedIDs.isEmpty {
                         self.lastCheckedAnchorID = nil
                     }
                     if !retainedIDs.contains(entry.id) {
@@ -1403,7 +1459,13 @@ final class WorkflowModel: ObservableObject {
                     readFilter: activeReadFilter
                 )
                 if pruned != self.selectedIDs { self.selectedIDs = pruned }
-                if self.selectedIDs.isEmpty { self.isCheckboxSelectionMode = false }
+                let prunedChecked = InboxSelectionState.pruningAfterMarkingRead(
+                    selection: self.checkedIDs,
+                    markedReadIDs: transitioned,
+                    readFilter: activeReadFilter
+                )
+                if prunedChecked != self.checkedIDs { self.checkedIDs = prunedChecked }
+                if self.checkedIDs.isEmpty { self.lastCheckedAnchorID = nil }
                 if let open = self.loadedAlert, transitioned.contains(open.id), activeReadFilter == .unread {
                     self.loadedAlert = nil
                 }
@@ -1465,7 +1527,13 @@ final class WorkflowModel: ObservableObject {
                     readFilter: activeReadFilter
                 )
                 if pruned != self.selectedIDs { self.selectedIDs = pruned }
-                if self.selectedIDs.isEmpty { self.isCheckboxSelectionMode = false }
+                let prunedChecked = InboxSelectionState.pruningAfterMarkingRead(
+                    selection: self.checkedIDs,
+                    markedReadIDs: value.1,
+                    readFilter: activeReadFilter
+                )
+                if prunedChecked != self.checkedIDs { self.checkedIDs = prunedChecked }
+                if self.checkedIDs.isEmpty { self.lastCheckedAnchorID = nil }
                 if let open = self.loadedAlert, value.1.contains(open.id), activeReadFilter == .unread {
                     self.loadedAlert = nil
                 }
@@ -1524,6 +1592,8 @@ final class WorkflowModel: ObservableObject {
             guard let self else { return }
             if self.mode == .today {
                 self.selectedIDs.subtract(ids)
+                self.checkedIDs.subtract(ids)
+                if self.checkedIDs.isEmpty { self.lastCheckedAnchorID = nil }
             }
         }
     }
@@ -1553,6 +1623,8 @@ final class WorkflowModel: ObservableObject {
         edit({ try action.apply(to: $0) }) { [weak self] in
             self?.lastHide = action
             self?.selectedIDs.subtract(ids)
+            self?.checkedIDs.subtract(ids)
+            if self?.checkedIDs.isEmpty == true { self?.lastCheckedAnchorID = nil }
         }
     }
 
@@ -1562,6 +1634,8 @@ final class WorkflowModel: ObservableObject {
         edit({ try action.remove(from: $0) }) { [weak self] in
             if self?.lastHide == action { self?.lastHide = nil }
             self?.selectedIDs.subtract(ids)
+            self?.checkedIDs.subtract(ids)
+            if self?.checkedIDs.isEmpty == true { self?.lastCheckedAnchorID = nil }
         }
     }
 

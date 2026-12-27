@@ -412,8 +412,16 @@ class AppCenterLayoutContractTests(unittest.TestCase):
         alert_detail = (APP_DIR / "AlertDetailView.swift").read_text(encoding="utf-8")
 
         # Clicking a row in single-selection mode keeps row quick actions visible without requiring checkbox selection.
-        self.assertIn("isSelected: selected && !isMultiSelectUI", inbox_list)
+        self.assertIn("isSelected: selected && !checked", inbox_list)
         self.assertIn("if isHovered || isSelected {", inbox_list)
+
+        # Persistent Gmail-style checkbox selection decouples checkedIDs from List(selection:) clicks
+        # and expands the checkbox hit target without altering visual density (#453).
+        self.assertIn("@Published var checkedIDs: Set<Int64> = []", inbox_model)
+        self.assertIn("InboxSelectionState.reconciledListClick(", inbox_list)
+        self.assertIn("InboxSelectionState.contextMenuTargetIDs(", inbox_list)
+        self.assertIn(".frame(width: 24, height: 24)", inbox_list)
+        self.assertIn(".contentShape(Rectangle())", inbox_list)
 
         # Single-alert detail pane exposes direct Flag, Save, and Hide actions (not just in multi-select mode).
         detail_start = alert_detail.index("func alertDetail(_ alert: InboxEntry)")

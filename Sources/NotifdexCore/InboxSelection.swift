@@ -333,6 +333,58 @@ public enum InboxSelectionState {
         return "Mark all read (\(unreadCount))"
     }
 
+    /// Returns the active bulk-action target IDs: persistent checkbox selections
+    /// take priority over `List` focus; when no rows are checked, multi-row `List`
+    /// selections (e.g., Cmd/Shift+Click) remain active for bulk actions.
+    public static func activeBulkSelectionIDs(
+        checkedIDs: Set<Int64>,
+        listSelectionIDs: Set<Int64>
+    ) -> Set<Int64> {
+        if !checkedIDs.isEmpty {
+            return checkedIDs
+        }
+        return listSelectionIDs.count > 1 ? listSelectionIDs : []
+    }
+
+    /// Resolves right-click context menu targets: when checkboxes are checked,
+    /// right-clicking any row targets the checked batch; right-clicking empty list
+    /// space returns empty; when nothing is checked, falls back to `clickedIDs`.
+    public static func contextMenuTargetIDs(
+        clickedIDs: Set<Int64>,
+        checkedIDs: Set<Int64>
+    ) -> Set<Int64> {
+        guard !clickedIDs.isEmpty else { return [] }
+        if !checkedIDs.isEmpty {
+            return checkedIDs
+        }
+        return clickedIDs
+    }
+
+    /// Reconciles a SwiftUI `List(selection:)` update against persistent `checkedIDs`.
+    /// Non-checkbox clicks (single-row clicks, misclicks, or empty-space clicks) update
+    /// `listSelection` without ever wiping `checkedIDs`. `Cmd+A` on a multi-row list
+    /// while items are already checked promotes all visible rows into `checkedIDs`.
+    public static func reconciledListClick(
+        currentChecked: Set<Int64>,
+        currentListSelection: Set<Int64>,
+        proposedListSelection: Set<Int64>,
+        visibleIDs: Set<Int64>,
+        retainsSingleMissingRow: Bool
+    ) -> (checked: Set<Int64>, listSelection: Set<Int64>) {
+        if !currentChecked.isEmpty,
+           proposedListSelection.count > 1,
+           proposedListSelection == visibleIDs {
+            return (checked: visibleIDs, listSelection: currentListSelection)
+        }
+        let nextListSelection = reconciledSelection(
+            current: currentListSelection,
+            proposed: proposedListSelection,
+            visibleIDs: visibleIDs,
+            retainsSingleMissingRow: retainsSingleMissingRow
+        )
+        return (checked: currentChecked, listSelection: nextListSelection)
+    }
+
     /// Preserves the open single-alert detail in Inbox/Flagged when SwiftUI
     /// clears selection because that row just left the filtered list (e.g., an
     /// unread alert marked read under the Unread filter). Explicit clears while

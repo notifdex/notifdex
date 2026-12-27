@@ -71,6 +71,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             model.person = nil
             model.search = ""
         case .alert(let id):
+            model.clearCheckedSelection()
             model.mode = .inbox
             model.app = nil
             model.readFilter = .all
@@ -119,6 +120,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                                     ready: ready,
                                     total: total,
                                     onOpenAlert: { alertID in
+                                        model.clearCheckedSelection()
                                         model.mode = .inbox
                                         model.app = nil
                                         model.readFilter = .all
@@ -355,13 +357,9 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             model.addHandleCreateMatchRule = false
             model.inlineMatchAlsoSaveHandle = true
             model.cancelRename()
-            if newSelection.isEmpty {
-                model.isCheckboxSelectionMode = false
-                model.lastCheckedAnchorID = nil
-            }
             if InboxSelectionState.autoMarkReadID(
                 for: newSelection,
-                isCheckboxSelectionMode: model.isCheckboxSelectionMode
+                isCheckboxSelectionMode: false
             ) != nil {
                 if let alert = model.alert {
                     model.identityApp = ContactSuggestions.defaultPlatform(for: alert.app)
@@ -407,8 +405,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
             model.clearUnreadRetention()
             model.inspectorPane.resetForModeChange()
             appModel.inspectorAvailable = !next.isLibrary
-            model.isCheckboxSelectionMode = false
-            model.lastCheckedAnchorID = nil
+            model.clearCheckedSelection()
             model.selected = nil
             model.search = ""
             model.identifier = ""
@@ -965,7 +962,7 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
 
     private func inspector(compact: Bool) -> some View {
         let headerTitle: String = {
-            if model.isMultiSelecting { return "Selection" }
+            if model.alert == nil, model.isMultiSelecting { return "Selection" }
             if model.mode == .people { return "Person" }
             return "Details"
         }()

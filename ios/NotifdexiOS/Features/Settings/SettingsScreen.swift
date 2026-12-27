@@ -83,6 +83,21 @@ struct SettingsScreen<CommunitySection: View>: View {
                         archiveRepository: archiveRepository,
                         onToast: onToast
                     )
+                    LinearConnectSection(
+                        archiveRepository: archiveRepository,
+                        onToast: onToast
+                    )
+                    ArchiveExportImportSection(
+                        archiveRepository: archiveRepository,
+                        importer: { url, store, owner in
+                            try ArchiveExportImporter().importFile(
+                                at: url,
+                                into: store,
+                                ownerHandleHint: owner
+                            )
+                        },
+                        onToast: onToast
+                    )
                 }
                 if let replyCoordinator {
                     WritingStyleSection(

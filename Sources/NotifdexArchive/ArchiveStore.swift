@@ -1280,6 +1280,193 @@ public final class ArchiveStore: @unchecked Sendable {
         }
     }
 
+    /// Upgrades a previously journaled `.outboundHandoffUnconfirmed` message into a confirmed
+    /// `.outbound` / `.synced` / `.localBridge` message when a passive local collector or export
+    /// observes the real sent turn within `±windowSeconds`.
+    ///
+    /// Matching criteria:
+    /// - Existing `archive_messages` row has `direction = 'outbound_handoff_unconfirmed'`
+    /// - `ABS(sent_at - sentAt) <= windowSeconds`
+    /// - Normalized trimmed/whitespace-collapsed `body_plain` matches
+    /// - Owning conversation's `app_id` matches `appID` (case-insensitive)
+    /// - Either `conversation_id == confirmedConversationID` OR the handoff conversation's
+    ///   `archive_participants` overlaps `participantHandles` (normalized via `ArchiveHandleNormalizer`)
+    ///
+    /// Handles `UNIQUE (conversation_id, provider_message_id)` collisions cleanly by migrating
+    /// `observation_archive_links` onto the existing canonical message and deleting the superseded
+    /// unconfirmed handoff row. Removes now-empty synthetic `handoff::` conversations safely.
+    @discardableResult
+    public func upgradeHandoffMessageIfMatched(
+        appID: String,
+        participantHandles: [String],
+        bodyPlain: String,
+        confirmedProviderMessageID: String,
+        confirmedConversationID: String,
+        sentAt: Date,
+        windowSeconds: TimeInterval = 600
+    ) throws -> Bool {
+        let trimmedAppID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProviderMessageID = confirmedProviderMessageID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedConfirmedConvID = confirmedConversationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedTargetBody = Self.normalizeHandoffBody(bodyPlain)
+
+        guard !trimmedAppID.isEmpty,
+              !trimmedProviderMessageID.isEmpty,
+              !trimmedConfirmedConvID.isEmpty,
+              !normalizedTargetBody.isEmpty,
+              windowSeconds >= 0 else {
+            return false
+        }
+
+        let inputHandleKeys = Self.participantMatchKeys(from: participantHandles)
+        let confirmedEpoch = sentAt.timeIntervalSince1970
+
+        return try database.write(operation: "upgrade_handoff_message") { db in
+            guard try Self.loadConversation(db: db, conversationID: trimmedConfirmedConvID) != nil else {
+                return false
+            }
+
+            let querySQL = """
+            SELECT
+                m.message_id, m.conversation_id, m.provider_message_id, m.source_tier, m.direction,
+                m.sender_handle, m.body_plain, m.body_html_ref, m.sent_at, m.send_state
+            FROM archive_messages m
+            INNER JOIN archive_conversations c ON c.conversation_id = m.conversation_id
+            WHERE m.direction = 'outbound_handoff_unconfirmed'
+              AND lower(c.app_id) = lower(?)
+              AND ABS(m.sent_at - ?) <= ?
+            ORDER BY ABS(m.sent_at - ?) ASC, m.sent_at DESC, m.message_id ASC
+            """
+            let stmt = try ArchiveDatabase.prepare(db, sql: querySQL, operation: "find_handoff_candidates")
+            defer { sqlite3_finalize(stmt) }
+            ArchiveDatabase.bindText(stmt, index: 1, value: trimmedAppID)
+            sqlite3_bind_double(stmt, 2, confirmedEpoch)
+            sqlite3_bind_double(stmt, 3, windowSeconds)
+            sqlite3_bind_double(stmt, 4, confirmedEpoch)
+
+            var bodyMatchedCandidates: [ArchiveMessage] = []
+            while true {
+                let rc = sqlite3_step(stmt)
+                if rc == SQLITE_ROW {
+                    let candidate = Self.decodeMessageRow(stmt, offset: 0)
+                    if Self.normalizeHandoffBody(candidate.bodyPlain) == normalizedTargetBody {
+                        bodyMatchedCandidates.append(candidate)
+                    }
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw ArchiveDatabaseError.stepFailed(
+                        operation: "find_handoff_candidates",
+                        sqliteCode: sqlite3_errcode(db),
+                        extendedCode: sqlite3_extended_errcode(db)
+                    )
+                }
+            }
+
+            guard !bodyMatchedCandidates.isEmpty else {
+                return false
+            }
+
+            let candidateConvIDs = Array(Set(bodyMatchedCandidates.map(\.conversationID)))
+            let participantsByConv = try Self.loadParticipantsByConversation(db: db, conversationIDs: candidateConvIDs)
+
+            var matched: ArchiveMessage?
+            for candidate in bodyMatchedCandidates {
+                if candidate.conversationID == trimmedConfirmedConvID {
+                    matched = candidate
+                    break
+                }
+                if !inputHandleKeys.isEmpty {
+                    let storedHandles = (participantsByConv[candidate.conversationID] ?? []).map(\.normalizedHandle)
+                    let storedKeys = Self.participantMatchKeys(from: storedHandles)
+                    if !storedKeys.isDisjoint(with: inputHandleKeys) {
+                        matched = candidate
+                        break
+                    }
+                }
+            }
+
+            guard let matched else {
+                return false
+            }
+
+            let oldConversationID = matched.conversationID
+
+            // Handle UNIQUE (conversation_id, provider_message_id) cleanly if canonical row already exists.
+            if let existingCanonical = try Self.loadMessage(
+                db: db,
+                conversationID: trimmedConfirmedConvID,
+                providerMessageID: trimmedProviderMessageID
+            ), existingCanonical.messageID != matched.messageID {
+                let existingLinks = try Self.loadObservationLinks(db: db, archiveMessageID: matched.messageID)
+                for link in existingLinks {
+                    let migrated = ObservationArchiveLink(
+                        observationID: link.observationID,
+                        archiveMessageID: existingCanonical.messageID,
+                        conversationID: trimmedConfirmedConvID,
+                        matchMethod: link.matchMethod,
+                        confidence: link.confidence
+                    )
+                    try Self.upsertObservationLinkPreservingMaxConfidenceInTx(db: db, link: migrated)
+                }
+
+                let deleteSQL = "DELETE FROM archive_messages WHERE message_id = ?"
+                let deleteStmt = try ArchiveDatabase.prepare(db, sql: deleteSQL, operation: "delete_superseded_handoff")
+                defer { sqlite3_finalize(deleteStmt) }
+                ArchiveDatabase.bindText(deleteStmt, index: 1, value: matched.messageID)
+                try ArchiveDatabase.stepDone(db, statement: deleteStmt, operation: "delete_superseded_handoff")
+
+                try Self.bumpConversationLastMessageAtInTx(
+                    db: db,
+                    conversationID: trimmedConfirmedConvID,
+                    epoch: max(confirmedEpoch, existingCanonical.sentAt.timeIntervalSince1970)
+                )
+            } else {
+                let updateMsgSQL = """
+                UPDATE archive_messages
+                SET conversation_id = ?,
+                    provider_message_id = ?,
+                    direction = 'outbound',
+                    send_state = 'synced',
+                    source_tier = 'local_bridge',
+                    sent_at = ?
+                WHERE message_id = ?
+                """
+                let updateMsgStmt = try ArchiveDatabase.prepare(db, sql: updateMsgSQL, operation: "upgrade_handoff_row")
+                defer { sqlite3_finalize(updateMsgStmt) }
+                ArchiveDatabase.bindText(updateMsgStmt, index: 1, value: trimmedConfirmedConvID)
+                ArchiveDatabase.bindText(updateMsgStmt, index: 2, value: trimmedProviderMessageID)
+                sqlite3_bind_double(updateMsgStmt, 3, confirmedEpoch)
+                ArchiveDatabase.bindText(updateMsgStmt, index: 4, value: matched.messageID)
+                try ArchiveDatabase.stepDone(db, statement: updateMsgStmt, operation: "upgrade_handoff_row")
+
+                let updateLinksSQL = """
+                UPDATE observation_archive_links
+                SET conversation_id = ?
+                WHERE archive_message_id = ?
+                """
+                let updateLinksStmt = try ArchiveDatabase.prepare(db, sql: updateLinksSQL, operation: "repoint_handoff_links")
+                defer { sqlite3_finalize(updateLinksStmt) }
+                ArchiveDatabase.bindText(updateLinksStmt, index: 1, value: trimmedConfirmedConvID)
+                ArchiveDatabase.bindText(updateLinksStmt, index: 2, value: matched.messageID)
+                try ArchiveDatabase.stepDone(db, statement: updateLinksStmt, operation: "repoint_handoff_links")
+
+                try Self.bumpConversationLastMessageAtInTx(
+                    db: db,
+                    conversationID: trimmedConfirmedConvID,
+                    epoch: confirmedEpoch
+                )
+            }
+
+            // Safely remove now-empty synthetic `handoff::` conversation so no orphan stub remains.
+            if oldConversationID != trimmedConfirmedConvID && oldConversationID.hasPrefix("handoff::") {
+                try Self.cleanupEmptySyntheticHandoffConversationInTx(db: db, conversationID: oldConversationID)
+            }
+
+            return true
+        }
+    }
+
     // MARK: - Private Transaction & Query Helpers
 
     private static func loadAccount(db: OpaquePointer, accountID: String) throws -> ConnectorAccount? {
@@ -1858,5 +2045,122 @@ public final class ArchiveStore: @unchecked Sendable {
             createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 7)),
             updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
         )
+    }
+
+    private static func normalizeHandoffBody(_ body: String) -> String {
+        body
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private static func participantMatchKeys(from handles: [String]) -> Set<String> {
+        var keys = Set<String>()
+        for raw in handles {
+            let normalized = ArchiveHandleNormalizer.normalize(raw)
+            guard !normalized.isEmpty else { continue }
+            keys.insert(normalized)
+            if let colonIdx = normalized.firstIndex(of: ":") {
+                var bare = String(normalized[normalized.index(after: colonIdx)...])
+                if bare.hasPrefix("@") {
+                    bare.removeFirst()
+                }
+                if !bare.isEmpty {
+                    keys.insert(bare)
+                }
+            } else if normalized.hasPrefix("@") {
+                let bare = String(normalized.dropFirst())
+                if !bare.isEmpty {
+                    keys.insert(bare)
+                }
+            }
+        }
+        return keys
+    }
+
+    private static func loadObservationLinks(
+        db: OpaquePointer,
+        archiveMessageID: String
+    ) throws -> [ObservationArchiveLink] {
+        let sql = """
+        SELECT observation_id, archive_message_id, conversation_id, match_method, confidence
+        FROM observation_archive_links
+        WHERE archive_message_id = ?
+        ORDER BY observation_id ASC
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "load_links_by_message")
+        defer { sqlite3_finalize(stmt) }
+        ArchiveDatabase.bindText(stmt, index: 1, value: archiveMessageID)
+
+        var links: [ObservationArchiveLink] = []
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                links.append(decodeLinkRow(stmt))
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw ArchiveDatabaseError.stepFailed(
+                    operation: "load_links_by_message",
+                    sqliteCode: sqlite3_errcode(db),
+                    extendedCode: sqlite3_extended_errcode(db)
+                )
+            }
+        }
+        return links
+    }
+
+    private static func upsertObservationLinkPreservingMaxConfidenceInTx(
+        db: OpaquePointer,
+        link: ObservationArchiveLink
+    ) throws {
+        let sql = """
+        INSERT INTO observation_archive_links (
+            observation_id, archive_message_id, conversation_id, match_method, confidence
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(observation_id, archive_message_id) DO UPDATE SET
+            conversation_id = excluded.conversation_id,
+            confidence = MAX(observation_archive_links.confidence, excluded.confidence)
+        """
+        let stmt = try ArchiveDatabase.prepare(db, sql: sql, operation: "migrate_observation_link")
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, link.observationID)
+        ArchiveDatabase.bindText(stmt, index: 2, value: link.archiveMessageID)
+        ArchiveDatabase.bindText(stmt, index: 3, value: link.conversationID)
+        ArchiveDatabase.bindText(stmt, index: 4, value: link.matchMethod.rawValue)
+        sqlite3_bind_double(stmt, 5, link.confidence.score)
+        try ArchiveDatabase.stepDone(db, statement: stmt, operation: "migrate_observation_link")
+    }
+
+    private static func cleanupEmptySyntheticHandoffConversationInTx(
+        db: OpaquePointer,
+        conversationID: String
+    ) throws {
+        let countSQL = """
+        SELECT
+            (SELECT COUNT(*) FROM archive_messages WHERE conversation_id = ?) +
+            (SELECT COUNT(*) FROM observation_archive_links WHERE conversation_id = ?)
+        """
+        let countStmt = try ArchiveDatabase.prepare(db, sql: countSQL, operation: "count_synthetic_handoff_refs")
+        defer { sqlite3_finalize(countStmt) }
+        ArchiveDatabase.bindText(countStmt, index: 1, value: conversationID)
+        ArchiveDatabase.bindText(countStmt, index: 2, value: conversationID)
+        let rc = sqlite3_step(countStmt)
+        guard rc == SQLITE_ROW else {
+            throw ArchiveDatabaseError.stepFailed(
+                operation: "count_synthetic_handoff_refs",
+                sqliteCode: sqlite3_errcode(db),
+                extendedCode: sqlite3_extended_errcode(db)
+            )
+        }
+        let remaining = sqlite3_column_int64(countStmt, 0)
+        guard remaining == 0 else { return }
+
+        let deleteSQL = "DELETE FROM archive_conversations WHERE conversation_id = ?"
+        let deleteStmt = try ArchiveDatabase.prepare(db, sql: deleteSQL, operation: "delete_empty_synthetic_handoff")
+        defer { sqlite3_finalize(deleteStmt) }
+        ArchiveDatabase.bindText(deleteStmt, index: 1, value: conversationID)
+        try ArchiveDatabase.stepDone(db, statement: deleteStmt, operation: "delete_empty_synthetic_handoff")
     }
 }

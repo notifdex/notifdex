@@ -19,6 +19,8 @@ struct TodayScreen: View {
     @Bindable var store: TodayCalendarStore
     let dependencies: AppDependencies
     var scrollToTopToken: Int = 0
+    var captureSetupIncomplete: Bool = false
+    var onOpenUtility: ((GlobalUtilityDestination) -> Void)? = nil
 
     @State private var segment: TodayDisplaySegment = .followUps
     @State private var inspectedItem: HybridInboxItem?
@@ -29,11 +31,15 @@ struct TodayScreen: View {
     init(
         store: TodayCalendarStore,
         dependencies: AppDependencies,
-        scrollToTopToken: Int = 0
+        scrollToTopToken: Int = 0,
+        captureSetupIncomplete: Bool = false,
+        onOpenUtility: ((GlobalUtilityDestination) -> Void)? = nil
     ) {
         self.store = store
         self.dependencies = dependencies
         self.scrollToTopToken = scrollToTopToken
+        self.captureSetupIncomplete = captureSetupIncomplete
+        self.onOpenUtility = onOpenUtility
     }
 
     static func followUpsTopScrollTarget(
@@ -250,50 +256,63 @@ struct TodayScreen: View {
         }
     }
 
+    static func showsFollowUpMenuActions(for segment: TodayDisplaySegment) -> Bool {
+        segment == .followUps
+    }
+
     private var todayOverflowMenu: some View {
         @Bindable var bindableStore = store
         return Menu {
-            if !store.followUps.isEmpty {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.snappy(duration: 0.18)) {
-                        isSelecting = true
+            if Self.showsFollowUpMenuActions(for: segment) {
+                if !store.followUps.isEmpty {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.snappy(duration: 0.18)) {
+                            isSelecting = true
+                        }
+                    } label: {
+                        Label("Select Follow-ups", systemImage: "checkmark.circle")
                     }
-                } label: {
-                    Label("Select Follow-ups", systemImage: "checkmark.circle")
                 }
-            }
 
-            Menu {
-                Picker("Group by", selection: $bindableStore.presentation.order) {
-                    Text("None").tag(InboxPresentation.Order.recent)
-                    Text("App").tag(InboxPresentation.Order.byApp)
-                }
-                Picker("Sort", selection: $bindableStore.sortOrder) {
-                    Text("Soonest due first").tag(InboxQuery.Order.oldestFirst)
-                    Text("Latest due first").tag(InboxQuery.Order.newestFirst)
-                }
-                if store.presentation.order == .byApp && !store.followUps.isEmpty {
-                    Divider()
-                    if store.presentation.hasCollapsedApps {
-                        Button("Expand All App Groups") {
-                            store.expandAllAppSections()
+                Menu {
+                    Picker("Group by", selection: $bindableStore.presentation.order) {
+                        Text("None").tag(InboxPresentation.Order.recent)
+                        Text("App").tag(InboxPresentation.Order.byApp)
+                    }
+                    Picker("Sort", selection: $bindableStore.sortOrder) {
+                        Text("Soonest due first").tag(InboxQuery.Order.oldestFirst)
+                        Text("Latest due first").tag(InboxQuery.Order.newestFirst)
+                    }
+                    if store.presentation.order == .byApp && !store.followUps.isEmpty {
+                        Divider()
+                        if store.presentation.hasCollapsedApps {
+                            Button("Expand All App Groups") {
+                                store.expandAllAppSections()
+                            }
+                        }
+                        Button("Collapse All App Groups") {
+                            store.collapseAllAppSections()
                         }
                     }
-                    Button("Collapse All App Groups") {
-                        store.collapseAllAppSections()
-                    }
+                } label: {
+                    Label("Sort & Group", systemImage: "arrow.up.arrow.down")
                 }
-            } label: {
-                Label("Sort & Group", systemImage: "arrow.up.arrow.down")
-            }
 
-            Divider()
+                Divider()
+            }
 
             Button {
                 store.scheduleReload()
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
+            }
+
+            if let onOpenUtility {
+                GlobalUtilityMenuSections(
+                    captureSetupIncomplete: captureSetupIncomplete,
+                    onSelect: onOpenUtility
+                )
             }
         } label: {
             Image(systemName: "ellipsis.circle")

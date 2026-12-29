@@ -440,6 +440,25 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
         personID: String? = nil,
         engine: ReplyDraftEngine? = nil
     ) async throws -> ReplyDraftResult {
+        let (_, result) = try await assembleAndGenerateStyledReplyDrafts(
+            baseContext: baseContext,
+            conversationID: conversationID,
+            observationID: observationID,
+            personID: personID,
+            engine: engine
+        )
+        return result
+    }
+
+    /// Assembles the grounded `ReplyDraftContext` (with deterministic `provenance`) and generates
+    /// on-device reply drafts in one step so callers such as `ForYouScreen` can surface exact provenance captions.
+    public func assembleAndGenerateStyledReplyDrafts(
+        baseContext: ReplyDraftContext,
+        conversationID: String? = nil,
+        observationID: Int64? = nil,
+        personID: String? = nil,
+        engine: ReplyDraftEngine? = nil
+    ) async throws -> (context: ReplyDraftContext, result: ReplyDraftResult) {
         let request = DraftAssemblyRequest(
             appID: baseContext.appID,
             conversationID: conversationID,
@@ -498,7 +517,8 @@ public final class ArchiveReplyCoordinator: @unchecked Sendable {
                 personStyleNotes: resolvedPerson
             )
         }
-        return try await generateReplyDrafts(context: assembled, engine: engine)
+        let result = try await generateReplyDrafts(context: assembled, engine: engine)
+        return (assembled, result)
     }
 
     // MARK: - Writing Style Profiles & Outbox Queries

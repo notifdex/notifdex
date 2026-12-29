@@ -396,7 +396,12 @@ final class DraftEngineTests: XCTestCase {
         let execDetailed = try XCTUnwrap(execResult.options.first(where: { $0.label == "Detailed Reply" }))
         XCTAssertTrue(execDetailed.body.contains("- Status:"), "bulletPoints directive should render bullet points")
         XCTAssertTrue(execDetailed.body.contains("- Next step:"), "directActionNextSteps / bulletPoints should include next step")
-        XCTAssertTrue(execDetailed.body.contains("Co-leading Q3 launch readiness"), "Detailed reply should ground in trusted personNotes")
+        for option in execResult.options {
+            XCTAssertFalse(
+                option.body.contains("Co-leading Q3 launch readiness"),
+                "Private personNotes must never leak verbatim into generated reply drafts: \(option.body)"
+            )
+        }
 
         // Verify per-person warm/casual override takes precedence over global executive defaults.
         for option in friendResult.options {
@@ -404,6 +409,10 @@ final class DraftEngineTests: XCTestCase {
             XCTAssertFalse(option.body.contains("Hello Taylor,"), "Per-person override must replace executive greeting")
             XCTAssertFalse(option.body.hasSuffix("\n\nBest"), "Per-person 'no sign-off' must clear global sign-off")
             XCTAssertFalse(option.body.contains("🙂"), "Global 'no emojis' remains active unless overridden")
+            XCTAssertFalse(
+                option.body.contains("Close friend from college"),
+                "Private personNotes must never leak verbatim into generated reply drafts: \(option.body)"
+            )
         }
         XCTAssertNotEqual(execResult.options.map(\.body), friendResult.options.map(\.body))
 

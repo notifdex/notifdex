@@ -64,7 +64,7 @@ struct MacAlertReplySection: View {
         let fallbackSubject = alert.subtitle.isEmpty ? alert.title : alert.subtitle
         let conversation = loader.conversation
 
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
             if let plan = loader.routePlan {
                 MacReplyComposerSection(
                     contextID: "\(alertID)",
@@ -143,6 +143,8 @@ struct MacAlertReplySection: View {
                     },
                     onReplyCompleted: onReplyCompleted
                 )
+            } else {
+                Color.clear.frame(width: 0, height: 0)
             }
         }
         .task(id: "\(alert.id)::\(alert.personID ?? "")::\(personHandles.count)::\(reloadRevision)") {

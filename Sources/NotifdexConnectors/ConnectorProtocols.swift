@@ -145,6 +145,18 @@ public protocol NativeReplyConnector: ArchiveSource {
     func sendReply(_ draft: NativeReplyDraft) async throws -> NativeReplyReceipt
 }
 
+/// Target precision of a handoff destination, used to render honest 3-tier reply CTAs.
+public enum HandoffTargetPrecision: String, Sendable, Equatable, Hashable, Codable {
+    /// Deep link opens the exact thread, issue, PR, or direct conversation.
+    case exactConversation = "exact_conversation"
+    /// Deep link opens a pre-addressed compose sheet (e.g. `mailto:user@example.com`).
+    case addressedCompose = "addressed_compose"
+    /// Deep link opens an app inbox/home or user profile (not a specific conversation).
+    case appInbox = "app_inbox"
+    /// No safe deep-link destination is available; copy draft only.
+    case copyOnly = "copy_only"
+}
+
 /// Descriptor for handing a user off to a native app or static web destination to reply.
 /// Security invariant: never embed captured notification text or secrets in destination URLs.
 public struct HandoffReplyTarget: Equatable, Sendable {
@@ -154,6 +166,7 @@ public struct HandoffReplyTarget: Equatable, Sendable {
     public let supportsPrefilledDraft: Bool
     public let requiresClipboardHandoff: Bool
     public let displayLabel: String
+    public let precision: HandoffTargetPrecision
 
     public init(
         providerID: String,
@@ -161,7 +174,8 @@ public struct HandoffReplyTarget: Equatable, Sendable {
         fallbackURL: URL? = nil,
         supportsPrefilledDraft: Bool = false,
         requiresClipboardHandoff: Bool = true,
-        displayLabel: String
+        displayLabel: String,
+        precision: HandoffTargetPrecision = .exactConversation
     ) {
         self.providerID = providerID
         self.destinationURL = destinationURL
@@ -169,6 +183,7 @@ public struct HandoffReplyTarget: Equatable, Sendable {
         self.supportsPrefilledDraft = supportsPrefilledDraft
         self.requiresClipboardHandoff = requiresClipboardHandoff
         self.displayLabel = displayLabel
+        self.precision = precision
     }
 }
 

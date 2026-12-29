@@ -113,7 +113,28 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                         VStack(alignment: .leading, spacing: 12) {
                             globalBanners
                             workflowHeader(compact: !showsSidebar)
-                            if model.mode == .calendar {
+                            if model.mode == .forYou {
+                                ForYouWorkspaceView(
+                                    appModel: appModel,
+                                    workflowModel: model,
+                                    worker: worker,
+                                    ready: ready,
+                                    total: total,
+                                    onOpenInbox: {
+                                        model.mode = .inbox
+                                    },
+                                    onOpenAlertInInbox: { alertID in
+                                        model.clearCheckedSelection()
+                                        model.mode = .inbox
+                                        model.app = nil
+                                        model.readFilter = .all
+                                        model.person = nil
+                                        model.search = ""
+                                        model.selectedIDs = [alertID]
+                                        model.inspectorPane.isDismissed = false
+                                    }
+                                )
+                            } else if model.mode == .calendar {
                                 CalendarWorkspaceView(
                                     appModel: appModel,
                                     worker: worker,
@@ -653,7 +674,18 @@ struct WorkflowView<AppsContent: View, SettingsContent: View>: View {
                     .font(.system(size: CGFloat(WindowChromeState.sidebarLabelFontSize), weight: selected ? .medium : .regular))
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
                 Spacer(minLength: 4)
-                if mode == .privacy && appModel.privacyDriftReport.hasIssues {
+                if mode == .forYou && model.forYouWaitingCount > 0 {
+                    Text("\(model.forYouWaitingCount)")
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(selected ? tokens.accent : .secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(selected ? tokens.accent.opacity(0.16) : tokens.subtleFill)
+                        )
+                        .accessibilityLabel("\(model.forYouWaitingCount) waiting on you")
+                } else if mode == .privacy && appModel.privacyDriftReport.hasIssues {
                     Circle()
                         .fill(appModel.privacyDriftReport.hasCritical
                               ? Color(red: 0.84, green: 0.28, blue: 0.24)

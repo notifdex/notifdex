@@ -48,6 +48,7 @@ struct TemplateRemoval {
 }
 
 enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
+    case forYou = "For You"
     case inbox = "Inbox"
     case today = "Today"
     case calendar = "Calendar"
@@ -62,10 +63,11 @@ enum WorkflowMode: String, CaseIterable, Hashable, Identifiable {
 
     var id: String { rawValue }
     var hasTriageControls: Bool { self == .inbox || self == .flagged }
-    var isLibrary: Bool { self == .calendar || self == .notes || self == .docs || self == .agents || self == .privacy }
+    var isLibrary: Bool { self == .forYou || self == .calendar || self == .notes || self == .docs || self == .agents || self == .privacy }
 
     var symbol: String {
         switch self {
+        case .forYou: "sparkles"
         case .inbox: "tray"
         case .today: "calendar"
         case .calendar: "calendar.day.timeline.left"
@@ -490,6 +492,7 @@ final class WorkflowModel: ObservableObject {
     @Published private(set) var lastHide: InboxHide?
     @Published private(set) var lastBulkRead: InboxBulkReadUndo?
     @Published private(set) var scopedUnreadCount = 0
+    @Published private(set) var forYouWaitingCount = 0
     @Published private(set) var loadedQuery: InboxQuery?
     @Published private var loadedAlert: InboxEntry?
     @Published private(set) var people: [PersonRecord] = []
@@ -617,7 +620,7 @@ final class WorkflowModel: ObservableObject {
         case .inbox, .flagged: inboxPresentation
         case .today: todayPresentation
         case .saved, .hidden: InboxPresentation(order: .byApp)
-        case .people, .calendar, .notes, .docs, .agents, .privacy: InboxPresentation()
+        case .people, .forYou, .calendar, .notes, .docs, .agents, .privacy: InboxPresentation()
         }
     }
 
@@ -625,7 +628,7 @@ final class WorkflowModel: ObservableObject {
         switch mode {
         case .inbox, .flagged, .saved, .today: true
         case .people: person != nil && peopleDisplayMode == .list
-        case .hidden, .calendar, .notes, .docs, .agents, .privacy: false
+        case .hidden, .forYou, .calendar, .notes, .docs, .agents, .privacy: false
         }
     }
 
@@ -664,7 +667,7 @@ final class WorkflowModel: ObservableObject {
                 app: personName,
                 search: ""
             )
-        case .hidden, .calendar, .notes, .docs, .agents, .privacy:
+        case .hidden, .forYou, .calendar, .notes, .docs, .agents, .privacy:
             return ""
         }
     }
@@ -675,7 +678,7 @@ final class WorkflowModel: ObservableObject {
         case .hidden: return .hidden(app: app)
         case .people: return .person(person ?? "")
         case .today: return .followUps
-        case .calendar, .notes, .docs, .agents, .privacy: return .person("")
+        case .forYou, .calendar, .notes, .docs, .agents, .privacy: return .person("")
         }
     }
 
@@ -878,6 +881,13 @@ final class WorkflowModel: ObservableObject {
         }
     }
 
+    func updateForYouWaitingCount(_ count: Int) {
+        let clamped = max(0, count)
+        if forYouWaitingCount != clamped {
+            forYouWaitingCount = clamped
+        }
+    }
+
     func clearUnreadRetention() {
         unreadRetention.clear()
     }
@@ -944,6 +954,10 @@ final class WorkflowModel: ObservableObject {
             let appleAvatars = (shouldReloadMetadata || isPeople) ? (try? store.appleContactAvatarsByPerson()) ?? [:] : nil
             let contactsStatus = (shouldReloadMetadata || isPeople) ? (try? store.appleContactsSyncStatus()) : nil
             let alertCalendarLinks = try alert.map { try store.calendarLinks(forObservationID: $0.id) } ?? []
+            let unreadForYou = try store.collapsedInbox(
+                InboxQuery(scope: .inbox(app: nil, saved: false), limit: 100, readFilter: .unread, order: .newestFirst)
+            ).map(\.primary)
+            let forYouWaiting = ForYouFeedClassifier.countActionable(unreadForYou)
             let contactExtras = (
                 allIdentities: allIdentities,
                 inlineMatch: inlineMatch,
@@ -954,7 +968,8 @@ final class WorkflowModel: ObservableObject {
                 frequentSenders: frequentSenders,
                 appleAvatars: appleAvatars,
                 contactsStatus: contactsStatus,
-                alertCalendarLinks: alertCalendarLinks
+                alertCalendarLinks: alertCalendarLinks,
+                forYouWaiting: forYouWaiting
             )
             return (entries, allPeople, card, identities, timeline, inboxFilters,
                     matches, notes, alert, assignment, workspaceState, contactExtras)
@@ -969,6 +984,7 @@ final class WorkflowModel: ObservableObject {
                 if self.alertCalendarLinks != value.11.alertCalendarLinks { self.alertCalendarLinks = value.11.alertCalendarLinks }
                 if self.provenanceBadgesByID != value.11.badgesByID { self.provenanceBadgesByID = value.11.badgesByID }
                 if self.scopedUnreadCount != value.11.unreadCount { self.scopedUnreadCount = value.11.unreadCount }
+                if self.forYouWaitingCount != value.11.forYouWaiting { self.forYouWaitingCount = value.11.forYouWaiting }
                 if self.people != value.1 { self.people = value.1 }
                 if self.cardID != value.2 { self.cardID = value.2 }
                 if self.identities != value.3 { self.identities = value.3 }
@@ -1436,7 +1452,7 @@ final class WorkflowModel: ObservableObject {
             case .saved: return app ?? "Saved"
             case .today: return "Today"
             case .people: return visiblePeople.first(where: { $0.id == person })?.name
-            case .hidden, .calendar, .notes, .docs, .agents, .privacy: return nil
+            case .hidden, .forYou, .calendar, .notes, .docs, .agents, .privacy: return nil
             }
         }()
         let activeReadFilter = mode.hasTriageControls ? readFilter : .all

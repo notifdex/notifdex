@@ -35,6 +35,8 @@ struct InboxOverflowMenu: View {
     @Bindable var store: InboxStore
     let onBeginSelection: () -> Void
     let onOpenHideRules: () -> Void
+    var captureSetupIncomplete: Bool = false
+    var onOpenUtility: ((GlobalUtilityDestination) -> Void)? = nil
 
     var body: some View {
         Menu {
@@ -94,6 +96,13 @@ struct InboxOverflowMenu: View {
                 store.reload()
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
+            }
+
+            if let onOpenUtility {
+                GlobalUtilityMenuSections(
+                    captureSetupIncomplete: captureSetupIncomplete,
+                    onSelect: onOpenUtility
+                )
             }
         } label: {
             Image(systemName: "ellipsis.circle")

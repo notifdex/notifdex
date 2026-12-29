@@ -259,10 +259,15 @@ public struct DraftContextAssembler: Sendable {
         }
 
         // 1. Trusted Style & Relationship Context
+        let coverage = DraftContextCoverage.resolve(from: recentMessages)
         var trustedLines: [String] = []
         let safeApp = PromptInjectionIsolation.sanitizeUntrustedText(appID, maxChars: 60)
         trustedLines.append("[TRUSTED_CONTEXT]")
         trustedLines.append("App: \(safeApp)")
+        trustedLines.append("Context Coverage: \(coverage.rawValue)")
+        if coverage == .incomingNotificationOnly {
+            trustedLines.append("Prior thread history is unavailable; NOTIFICATION_PREVIEW may be truncated.")
+        }
         trustedLines.append("Resolved Style: \(directives.promptSummary())")
 
         let styleShare = max(80, min(500, remaining / 4))
@@ -291,8 +296,22 @@ public struct DraftContextAssembler: Sendable {
             appendSectionIfFits(trustedSection)
         } else {
             // Compact fallback trusted block when budget is very tight.
-            let compactTrusted = "[TRUSTED_CONTEXT]\nApp: \(safeApp)\nResolved Style: \(directives.promptSummary())"
-            appendSectionIfFits(compactTrusted)
+            var compactLines: [String] = [
+                "[TRUSTED_CONTEXT]",
+                "App: \(safeApp)",
+                "Context Coverage: \(coverage.rawValue)"
+            ]
+            if coverage == .incomingNotificationOnly {
+                compactLines.append("Prior thread history is unavailable; NOTIFICATION_PREVIEW may be truncated.")
+            }
+            compactLines.append("Resolved Style: \(directives.promptSummary())")
+            let compactTrusted = compactLines.joined(separator: "\n")
+            if compactTrusted.count + 2 <= remaining {
+                appendSectionIfFits(compactTrusted)
+            } else {
+                let minimalTrusted = "[TRUSTED_CONTEXT]\nApp: \(safeApp)\nContext Coverage: \(coverage.rawValue)"
+                appendSectionIfFits(minimalTrusted)
+            }
         }
 
         // 2. Untrusted Sender Metadata

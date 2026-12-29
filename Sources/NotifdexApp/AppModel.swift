@@ -2394,6 +2394,16 @@ final class AppModel: ObservableObject {
         )
     }
 
+    func generateGroundedReplyDraftsWithContext(
+        request: DraftAssemblyRequest,
+        fallbackContext: ReplyDraftContext
+    ) async throws -> (context: ReplyDraftContext, result: ReplyDraftResult) {
+        try await archiveBackend.generateGroundedReplyDraftsWithContext(
+            request: request,
+            fallbackContext: fallbackContext
+        )
+    }
+
     func sendNativeReply(
         draft: NativeReplyDraft,
         providerID: String,
@@ -2850,6 +2860,17 @@ private final class MacArchiveBackend: @unchecked Sendable {
         request: DraftAssemblyRequest,
         fallbackContext: ReplyDraftContext
     ) async throws -> ReplyDraftResult {
+        let (_, result) = try await generateGroundedReplyDraftsWithContext(
+            request: request,
+            fallbackContext: fallbackContext
+        )
+        return result
+    }
+
+    func generateGroundedReplyDraftsWithContext(
+        request: DraftAssemblyRequest,
+        fallbackContext: ReplyDraftContext
+    ) async throws -> (context: ReplyDraftContext, result: ReplyDraftResult) {
         let assembled: ReplyDraftContext
         if databaseFileExists {
             assembled = try await performRead { store in
@@ -2878,9 +2899,10 @@ private final class MacArchiveBackend: @unchecked Sendable {
             )
         }
         let engine = self.draftEngine
-        return try await Task.detached(priority: .userInitiated) {
+        let result = try await Task.detached(priority: .userInitiated) {
             try await engine.generateDrafts(context: assembled)
         }.value
+        return (assembled, result)
     }
 
     func sendNativeReply(

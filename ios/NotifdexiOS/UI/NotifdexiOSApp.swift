@@ -63,7 +63,7 @@ struct NotifdexiOSApp: App {
     @State private var dependencies: AppDependencies
     @Environment(\.scenePhase) private var scenePhase
     private let initialTab: RootTabView.Tab
-    private let initialSetupSection: SetupHubSection
+    private let initialUtilityDestination: GlobalUtilityDestination?
     private let forceLightMode: Bool
 
     init() {
@@ -79,27 +79,33 @@ struct NotifdexiOSApp: App {
                 return args[idx + 1].lowercased()
             }()
             switch tabValue {
+            case "inbox":
+                initialTab = .inbox
+                initialUtilityDestination = nil
             case "today":
                 initialTab = .today
-                initialSetupSection = .capture
+                initialUtilityDestination = nil
             case "people":
                 initialTab = .people
-                initialSetupSection = .capture
+                initialUtilityDestination = nil
             case "notes":
-                initialTab = .notes
-                initialSetupSection = .capture
-            case "sync":
-                initialTab = .setup
-                initialSetupSection = .sync
+                initialTab = .forYou
+                initialUtilityDestination = .notes
+            case "sync", "settings":
+                initialTab = .forYou
+                initialUtilityDestination = .settings
             case "privacy":
-                initialTab = .setup
-                initialSetupSection = .privacy
+                initialTab = .forYou
+                initialUtilityDestination = .privacy
+            case "storage":
+                initialTab = .forYou
+                initialUtilityDestination = .storage
             case "capture":
-                initialTab = .setup
-                initialSetupSection = .capture
+                initialTab = .forYou
+                initialUtilityDestination = .captureSetup
             default:
-                initialTab = .inbox
-                initialSetupSection = .capture
+                initialTab = .forYou
+                initialUtilityDestination = nil
             }
             forceLightMode = !args.contains("--screenshot-dark")
             return
@@ -107,8 +113,8 @@ struct NotifdexiOSApp: App {
         #endif
 
         _dependencies = State(initialValue: AppDependencies())
-        initialTab = .inbox
-        initialSetupSection = .capture
+        initialTab = .forYou
+        initialUtilityDestination = nil
         forceLightMode = false
     }
 
@@ -117,7 +123,7 @@ struct NotifdexiOSApp: App {
             RootTabView(
                 dependencies: dependencies,
                 initialTab: initialTab,
-                initialSetupSection: initialSetupSection
+                initialUtilityDestination: initialUtilityDestination
             )
             .preferredColorScheme(forceLightMode ? .light : nil)
             .onChange(of: scenePhase, initial: true) { _, newPhase in

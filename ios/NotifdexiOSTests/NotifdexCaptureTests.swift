@@ -743,6 +743,11 @@ final class NotifdexCaptureTests: XCTestCase {
 
     func testTabSelectionCoordinatorTriggersInboxScrollToTopOnlyOnRetap() {
         var coordinator = TabSelectionCoordinator()
+        XCTAssertEqual(coordinator.selectedTab, .forYou)
+        XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
+
+        // Switching to Inbox with a single tap preserves scroll position.
+        coordinator.select(.inbox)
         XCTAssertEqual(coordinator.selectedTab, .inbox)
         XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
 
@@ -771,7 +776,7 @@ final class NotifdexCaptureTests: XCTestCase {
 
     func testTabSelectionCoordinatorTriggersTodayScrollToTopOnlyOnRetap() {
         var coordinator = TabSelectionCoordinator()
-        XCTAssertEqual(coordinator.selectedTab, .inbox)
+        XCTAssertEqual(coordinator.selectedTab, .forYou)
         XCTAssertEqual(coordinator.todayScrollToTopToken, 0)
 
         // Switching to Today with a single tap preserves scroll position.
@@ -800,35 +805,29 @@ final class NotifdexCaptureTests: XCTestCase {
         XCTAssertEqual(coordinator.todayScrollToTopToken, 2)
     }
 
-    func testTabSelectionCoordinatorTriggersSetupScrollToTopOnlyOnRetap() {
+    func testTabSelectionCoordinatorTriggersForYouScrollToTopOnlyOnRetap() {
         var coordinator = TabSelectionCoordinator()
-        XCTAssertEqual(coordinator.selectedTab, .inbox)
-        XCTAssertEqual(coordinator.setupScrollToTopToken, 0)
+        XCTAssertEqual(coordinator.selectedTab, .forYou)
+        XCTAssertEqual(coordinator.forYouScrollToTopToken, 0)
 
-        // Switching to Setup with a single tap preserves scroll position.
-        coordinator.select(.setup)
-        XCTAssertEqual(coordinator.selectedTab, .setup)
-        XCTAssertEqual(coordinator.setupScrollToTopToken, 0)
+        // Re-tapping For You while already on For You requests scroll-to-top.
+        coordinator.select(.forYou)
+        XCTAssertEqual(coordinator.selectedTab, .forYou)
+        XCTAssertEqual(coordinator.forYouScrollToTopToken, 1)
         XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
 
-        // Re-tapping Setup while already on Setup requests scroll-to-top.
-        coordinator.select(.setup)
-        XCTAssertEqual(coordinator.selectedTab, .setup)
-        XCTAssertEqual(coordinator.setupScrollToTopToken, 1)
-        XCTAssertEqual(coordinator.inboxScrollToTopToken, 0)
-
-        // Switching away and re-tapping another tab does not trigger Setup scroll-to-top.
+        // Switching away and re-tapping another tab does not trigger For You scroll-to-top.
         coordinator.select(.people)
         coordinator.select(.people)
-        XCTAssertEqual(coordinator.setupScrollToTopToken, 1)
+        XCTAssertEqual(coordinator.forYouScrollToTopToken, 1)
 
-        // Returning to Setup preserves scroll position; a second tap scrolls to top.
-        coordinator.select(.setup)
-        XCTAssertEqual(coordinator.selectedTab, .setup)
-        XCTAssertEqual(coordinator.setupScrollToTopToken, 1)
+        // Returning to For You preserves scroll position; a second tap scrolls to top.
+        coordinator.select(.forYou)
+        XCTAssertEqual(coordinator.selectedTab, .forYou)
+        XCTAssertEqual(coordinator.forYouScrollToTopToken, 1)
 
-        coordinator.select(.setup)
-        XCTAssertEqual(coordinator.setupScrollToTopToken, 2)
+        coordinator.select(.forYou)
+        XCTAssertEqual(coordinator.forYouScrollToTopToken, 2)
     }
 
     func testTodayScrollToTopTargetResolutionForFollowUpsAndCalendar() {

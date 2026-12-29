@@ -4,6 +4,7 @@ import SwiftUI
 struct NotesScreen: View {
     @Bindable var store: NotesStore
     var onToast: ((String) -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
 
     @State private var showingEditor = false
     @State private var editingNote: PersonalNote?
@@ -87,6 +88,11 @@ struct NotesScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $store.searchText, prompt: "Search notes")
             .toolbar {
+                if let onDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done", action: onDismiss)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         openNewNote()

@@ -7,6 +7,8 @@ struct PeopleDirectoryScreen: View {
     var archiveRepository: ArchiveRepository? = nil
     var replyCoordinator: ArchiveReplyCoordinator? = nil
     var onToast: ((String) -> Void)? = nil
+    var captureSetupIncomplete: Bool = false
+    var onOpenUtility: ((GlobalUtilityDestination) -> Void)? = nil
 
     @State private var navigationPath = NavigationPath()
     @State private var showingNewPersonSheet = false
@@ -54,25 +56,7 @@ struct PeopleDirectoryScreen: View {
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if store.displayMode == .list {
-                        Menu {
-                            Picker("Sort Contacts", selection: $store.directoryOrder) {
-                                ForEach(PeopleDirectoryOrder.allCases) { order in
-                                    Label(order.title, systemImage: order.symbol).tag(order)
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "arrow.up.arrow.down")
-                        }
-                        .accessibilityLabel("Sort Contacts")
-                    }
-
                     Menu {
-                        Button {
-                            showingAppleContactsSyncSheet = true
-                        } label: {
-                            Label("Sync Apple Contacts…", systemImage: "person.crop.circle.badge.checkmark")
-                        }
                         Button {
                             showingNewPersonSheet = true
                         } label: {
@@ -88,6 +72,36 @@ struct PeopleDirectoryScreen: View {
                         Image(systemName: "plus")
                     }
                     .accessibilityLabel("Add Person or Workspace")
+
+                    Menu {
+                        if store.displayMode == .list {
+                            Menu {
+                                Picker("Sort Contacts", selection: $store.directoryOrder) {
+                                    ForEach(PeopleDirectoryOrder.allCases) { order in
+                                        Label(order.title, systemImage: order.symbol).tag(order)
+                                    }
+                                }
+                            } label: {
+                                Label("Sort Contacts", systemImage: "arrow.up.arrow.down")
+                            }
+                        }
+
+                        Button {
+                            showingAppleContactsSyncSheet = true
+                        } label: {
+                            Label("Sync Apple Contacts…", systemImage: "person.crop.circle.badge.checkmark")
+                        }
+
+                        if let onOpenUtility {
+                            GlobalUtilityMenuSections(
+                                captureSetupIncomplete: captureSetupIncomplete,
+                                onSelect: onOpenUtility
+                            )
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("People options")
                 }
             }
             .sheet(isPresented: $showingNewPersonSheet) {

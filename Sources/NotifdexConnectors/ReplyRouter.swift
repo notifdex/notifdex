@@ -8,6 +8,16 @@ public enum ReplyExecutionMode: Equatable, Sendable {
     case callAction(actions: [QuickActionTarget])
 }
 
+/// Honest 3-tier CTA model for reply composers across macOS and iOS.
+public enum ReplyCTATier: String, Sendable, Equatable, Hashable, Codable {
+    /// Tier 1: Verified official write API with valid capability and thread reference.
+    case directAPI = "direct_api"
+    /// Tier 2: Verified deep link that opens the exact conversation or pre-addressed compose sheet.
+    case copyAndOpenChat = "copy_and_open_chat"
+    /// Tier 3: App inbox/profile or no safe deep-link destination; copy draft only (+ optional quiet Open <App>).
+    case copyDraft = "copy_draft"
+}
+
 /// Complete capability-driven routing plan consumed by macOS & iOS reply composers.
 public struct ReplyRoutePlan: Equatable, Sendable {
     public let mode: ReplyExecutionMode
@@ -31,6 +41,103 @@ public struct ReplyRoutePlan: Equatable, Sendable {
         self.quickActions = quickActions
         self.canReplyNatively = canReplyNatively
         self.displayActionTitle = displayActionTitle
+    }
+
+    /// Honest 3-tier CTA classification shared by macOS and iOS composers.
+    public var ctaTier: ReplyCTATier {
+        if canReplyNatively {
+            return .directAPI
+        }
+        if let target = handoffTarget,
+           (target.precision == .exactConversation || target.precision == .addressedCompose) {
+            return .copyAndOpenChat
+        }
+        return .copyDraft
+    }
+
+    /// Primary button label matching `ctaTier`.
+    public var primaryActionLabel: String {
+        switch ctaTier {
+        case .directAPI:
+            return "Send reply"
+        case .copyAndOpenChat:
+            if handoffTarget?.precision == .addressedCompose
+                || handoffTarget?.providerID == CommunicationChannel.mail.rawValue {
+                return "Copy & Open Mail"
+            }
+            return "Copy & Open Chat"
+        case .copyDraft:
+            return "Copy draft"
+        }
+    }
+
+    /// Optional quiet secondary button label (e.g. `"Open GitHub"`, `"Open Slack"`, `"Open WhatsApp"`).
+    /// Present for `.directAPI` and `.copyDraft` when a safe app/web open URL is available.
+    public var secondaryOpenLabel: String? {
+        switch ctaTier {
+        case .directAPI, .copyDraft:
+            guard let target = handoffTarget, target.precision != .copyOnly else { return nil }
+            return "Open \(Self.appDisplayName(for: target))"
+        case .copyAndOpenChat:
+            return nil
+        }
+    }
+
+    /// Primary URL for the quiet secondary open action when `secondaryOpenLabel != nil`.
+    public var secondaryOpenURL: URL? {
+        switch ctaTier {
+        case .directAPI, .copyDraft:
+            guard let target = handoffTarget, target.precision != .copyOnly else { return nil }
+            return target.destinationURL
+        case .copyAndOpenChat:
+            return nil
+        }
+    }
+
+    /// Optional web fallback URL for the quiet secondary open action when `secondaryOpenLabel != nil`.
+    public var secondaryOpenFallbackURL: URL? {
+        switch ctaTier {
+        case .directAPI, .copyDraft:
+            guard let target = handoffTarget, target.precision != .copyOnly else { return nil }
+            return target.fallbackURL
+        case .copyAndOpenChat:
+            return nil
+        }
+    }
+
+    private static func appDisplayName(for target: HandoffReplyTarget) -> String {
+        let trimmedLabel = target.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedLabel.hasPrefix("Open in ") {
+            let remainder = String(trimmedLabel.dropFirst("Open in ".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remainder.isEmpty {
+                return remainder
+            }
+        }
+        if trimmedLabel.hasPrefix("Open ") {
+            let remainder = String(trimmedLabel.dropFirst("Open ".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remainder.isEmpty {
+                return remainder
+            }
+        }
+        switch CommunicationChannel(rawValue: target.providerID.lowercased()) {
+        case .messages: return "Messages"
+        case .phone: return "Phone"
+        case .facetimeVideo: return "FaceTime"
+        case .facetimeAudio: return "FaceTime Audio"
+        case .whatsapp: return "WhatsApp"
+        case .mail: return "Mail"
+        case .linkedin: return "LinkedIn"
+        case .instagram: return "Instagram"
+        case .x: return "X"
+        case .wechat: return "WeChat"
+        case .github: return "GitHub"
+        case .slack: return "Slack"
+        case .linear: return "Linear"
+        case nil:
+            return trimmedLabel.isEmpty ? target.providerID : trimmedLabel
+        }
     }
 }
 
@@ -195,9 +302,19 @@ public struct ReplyRouter: Sendable {
     ) -> HandoffReplyTarget? {
         if let conversation,
            let provider = handoffProviders[providerKey],
-           provider.supportsHandoffReply,
-           let target = provider.draftHandoffTarget(conversation: conversation, draftText: nil) {
-            return target
+           provider.supportsHandoffReply {
+            if let closedProvider = provider as? ClosedAppsHandoffProvider {
+                if let target = closedProvider.draftHandoffTarget(
+                    conversation: conversation,
+                    handles: personHandles,
+                    threadWebURL: threadWebURL,
+                    draftText: nil
+                ) {
+                    return target
+                }
+            } else if let target = provider.draftHandoffTarget(conversation: conversation, draftText: nil) {
+                return target
+            }
         }
 
         return DeepLinkCatalog.handoffTarget(

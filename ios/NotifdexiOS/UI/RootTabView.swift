@@ -4,21 +4,21 @@ import SwiftUI
 import UIKit
 
 struct TabSelectionCoordinator: Equatable {
-    var selectedTab: RootTabView.Tab = .inbox
+    var selectedTab: RootTabView.Tab = .forYou
+    var forYouScrollToTopToken: Int = 0
     var inboxScrollToTopToken: Int = 0
     var todayScrollToTopToken: Int = 0
-    var setupScrollToTopToken: Int = 0
 
     mutating func select(_ tab: RootTabView.Tab) {
         if tab == selectedTab {
             switch tab {
+            case .forYou:
+                forYouScrollToTopToken += 1
             case .inbox:
                 inboxScrollToTopToken += 1
             case .today:
                 todayScrollToTopToken += 1
-            case .setup:
-                setupScrollToTopToken += 1
-            case .people, .notes:
+            case .people:
                 break
             }
         }
@@ -37,31 +37,43 @@ struct RootTabView: View {
     @Bindable var dependencies: AppDependencies
     @AppStorage("notifdex.ios.hasSeenWelcome") private var hasSeenWelcome = false
     @State private var tabCoordinator: TabSelectionCoordinator
+    @State private var activeUtilityDestination: GlobalUtilityDestination?
     @State private var showingWelcome = false
-    private let initialSetupSection: SetupHubSection
 
     init(
         dependencies: AppDependencies,
-        initialTab: Tab = .inbox,
-        initialSetupSection: SetupHubSection = .capture
+        initialTab: Tab = .forYou,
+        initialUtilityDestination: GlobalUtilityDestination? = nil
     ) {
         self.dependencies = dependencies
         _tabCoordinator = State(initialValue: TabSelectionCoordinator(selectedTab: initialTab))
-        self.initialSetupSection = initialSetupSection
+        _activeUtilityDestination = State(initialValue: initialUtilityDestination)
     }
 
-    enum Tab: Hashable {
+    enum Tab: Hashable, CaseIterable {
+        case forYou
         case inbox
         case today
         case people
-        case notes
-        case setup
     }
 
     private var tabSelection: Binding<Tab> {
         Binding(
             get: { tabCoordinator.selectedTab },
             set: { tabCoordinator.select($0) }
+        )
+    }
+
+    private var forYouWaitingCount: Int {
+        ForYouQueueEngine.partition(dependencies.inboxStore.items).waitingCount
+    }
+
+    private var captureSetupIncomplete: Bool {
+        GlobalUtilityMenuLayout.isCaptureSetupIncomplete(
+            capturedCount: dependencies.settingsStore.stats.totalCount,
+            isSyncPaired: dependencies.settingsStore.isSyncPaired,
+            inboxItemCount: dependencies.inboxStore.items.count,
+            isScreenshotDemo: dependencies.isScreenshotDemo
         )
     }
 
@@ -80,11 +92,27 @@ struct RootTabView: View {
 
     var body: some View {
         TabView(selection: tabSelection) {
+            ForYouScreen(
+                store: dependencies.inboxStore,
+                dependencies: dependencies,
+                scrollToTopToken: tabCoordinator.forYouScrollToTopToken,
+                captureSetupIncomplete: captureSetupIncomplete,
+                onOpenUtility: { activeUtilityDestination = $0 },
+                onOpenInbox: { tabCoordinator.select(.inbox) }
+            )
+            .tabItem {
+                Label("For You", systemImage: "sparkles")
+            }
+            .badge(forYouWaitingCount)
+            .tag(Tab.forYou)
+
             InboxScreen(
                 store: dependencies.inboxStore,
                 dependencies: dependencies,
                 scrollToTopToken: tabCoordinator.inboxScrollToTopToken,
-                onOpenCapture: { tabCoordinator.select(.setup) }
+                onOpenCapture: { activeUtilityDestination = .captureSetup },
+                captureSetupIncomplete: captureSetupIncomplete,
+                onOpenUtility: { activeUtilityDestination = $0 }
             )
             .tabItem {
                 Label("Inbox", systemImage: "tray.full.fill")
@@ -94,7 +122,9 @@ struct RootTabView: View {
             TodayScreen(
                 store: dependencies.todayStore,
                 dependencies: dependencies,
-                scrollToTopToken: tabCoordinator.todayScrollToTopToken
+                scrollToTopToken: tabCoordinator.todayScrollToTopToken,
+                captureSetupIncomplete: captureSetupIncomplete,
+                onOpenUtility: { activeUtilityDestination = $0 }
             )
             .tabItem {
                 Label("Today", systemImage: "calendar.badge.clock")
@@ -107,32 +137,14 @@ struct RootTabView: View {
                 alertActions: peopleAlertActions,
                 archiveRepository: dependencies.archiveRepository,
                 replyCoordinator: dependencies.replyCoordinator,
-                onToast: { dependencies.showToast($0) }
+                onToast: { dependencies.showToast($0) },
+                captureSetupIncomplete: captureSetupIncomplete,
+                onOpenUtility: { activeUtilityDestination = $0 }
             )
             .tabItem {
                 Label("People", systemImage: "person.2.fill")
             }
             .tag(Tab.people)
-
-            NotesScreen(
-                store: dependencies.notesStore,
-                onToast: { dependencies.showToast($0) }
-            )
-            .tabItem {
-                Label("Notes", systemImage: "note.text")
-            }
-            .tag(Tab.notes)
-
-            SetupHubView(
-                dependencies: dependencies,
-                initialSection: initialSetupSection,
-                scrollToTopToken: tabCoordinator.setupScrollToTopToken,
-                onShowWelcome: { showingWelcome = true }
-            )
-            .tabItem {
-                Label("Setup", systemImage: "bolt.badge.automatic.fill")
-            }
-            .tag(Tab.setup)
         }
         .tint(NotifdexTheme.prussian)
         .onChange(of: tabCoordinator.selectedTab) { _, activeTab in
@@ -184,29 +196,37 @@ struct RootTabView: View {
                 evaluateWelcomeSheetIfNeeded()
             }
         }
+        .sheet(item: $activeUtilityDestination) { destination in
+            GlobalUtilitySheetView(
+                destination: $activeUtilityDestination,
+                activeDestination: destination,
+                dependencies: dependencies,
+                onShowWelcome: { showingWelcome = true }
+            )
+        }
         .sheet(isPresented: $showingWelcome, onDismiss: { hasSeenWelcome = true }) {
             WelcomeOnboardingSheet(
                 onInstallShortcut: {
                     hasSeenWelcome = true
                     showingWelcome = false
-                    tabCoordinator.select(.setup)
+                    activeUtilityDestination = .captureSetup
                     dependencies.openShortcutInstallLink(afterSheetDismissal: true)
                 },
                 onSetupCapture: {
                     hasSeenWelcome = true
                     showingWelcome = false
-                    tabCoordinator.select(.setup)
+                    activeUtilityDestination = .captureSetup
                 },
                 onTrySamples: {
                     hasSeenWelcome = true
                     showingWelcome = false
-                    tabCoordinator.select(.inbox)
+                    tabCoordinator.select(.forYou)
                     dependencies.loadSampleAlerts()
                 },
                 onWatchWalkthrough: {
                     hasSeenWelcome = true
                     showingWelcome = false
-                    tabCoordinator.select(.setup)
+                    activeUtilityDestination = .captureSetup
                     dependencies.openSetupWalkthrough(afterSheetDismissal: true)
                 },
                 onDismiss: {
@@ -245,79 +265,100 @@ struct RootTabView: View {
     }
 
     private func syncActiveStores(for tab: Tab) {
-        dependencies.inboxStore.setActive(tab == .inbox)
+        dependencies.inboxStore.setActive(tab == .forYou || tab == .inbox)
         dependencies.todayStore.setActive(tab == .today)
         if tab == .people {
             dependencies.peopleStore.observedApps = Array(dependencies.inboxStore.coreAppCounts.keys).sorted()
         }
         dependencies.peopleStore.setActive(tab == .people)
-        dependencies.notesStore.setActive(tab == .notes)
-        dependencies.settingsStore.setActive(tab == .setup)
     }
 }
 
-private struct SetupHubView: View {
+private struct GlobalUtilitySheetView: View {
+    @Binding var destination: GlobalUtilityDestination?
+    let activeDestination: GlobalUtilityDestination
     let dependencies: AppDependencies
-    let scrollToTopToken: Int
     let onShowWelcome: () -> Void
-    @State private var section: SetupHubSection
 
-    init(
-        dependencies: AppDependencies,
-        initialSection: SetupHubSection = .capture,
-        scrollToTopToken: Int = 0,
-        onShowWelcome: @escaping () -> Void
-    ) {
-        self.dependencies = dependencies
-        self.scrollToTopToken = scrollToTopToken
-        self.onShowWelcome = onShowWelcome
-        _section = State(initialValue: initialSection)
-    }
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("Setup Section", selection: $section) {
-                    ForEach(SetupHubSection.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+        Group {
+            switch activeDestination {
+            case .notes:
+                NotesScreen(
+                    store: dependencies.notesStore,
+                    onToast: { dependencies.showToast($0) },
+                    onDismiss: { dismiss() }
+                )
+                .task { dependencies.notesStore.setActive(true) }
+                .onDisappear { dependencies.notesStore.setActive(false) }
 
-                switch section {
-                case .capture:
+            case .captureSetup:
+                NavigationStack {
                     CaptureSetupScreen(
                         store: dependencies.settingsStore,
                         embedded: true,
-                        scrollToTopToken: scrollToTopToken,
                         onInstallShortcut: { dependencies.openShortcutInstallLink(afterSheetDismissal: $0) },
                         onWatchWalkthrough: { dependencies.openSetupWalkthrough(afterSheetDismissal: $0) },
                         onOpenShortcuts: { dependencies.openShortcutsAutomations() }
                     )
-                case .privacy:
+                    .navigationTitle("Capture Setup")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
+                }
+                .task { dependencies.settingsStore.setActive(true) }
+                .onDisappear { dependencies.settingsStore.setActive(false) }
+
+            case .privacy:
+                NavigationStack {
                     PrivacyControlScreen(
                         store: dependencies.settingsStore,
                         embedded: true,
-                        scrollToTopToken: scrollToTopToken,
-                        onOpenCapture: { section = .capture },
-                        onOpenSync: { section = .sync },
+                        onOpenCapture: { destination = .captureSetup },
+                        onOpenSync: { destination = .settings },
                         onSyncNow: { dependencies.syncNowWithCloudKit() }
                     )
-                case .sync:
+                    .navigationTitle("Privacy")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
+                }
+                .task { dependencies.settingsStore.setActive(true) }
+                .onDisappear { dependencies.settingsStore.setActive(false) }
+
+            case .storage:
+                NavigationStack {
+                    StorageManagementScreen(store: dependencies.settingsStore)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                        }
+                }
+                .task { dependencies.settingsStore.setActive(true) }
+                .onDisappear { dependencies.settingsStore.setActive(false) }
+
+            case .settings:
+                NavigationStack {
                     SettingsScreen(
                         store: dependencies.settingsStore,
                         embedded: true,
-                        scrollToTopToken: scrollToTopToken,
                         archiveRepository: dependencies.archiveRepository,
                         replyCoordinator: dependencies.replyCoordinator,
                         onToast: { dependencies.showToast($0) },
-                        onShowWelcome: onShowWelcome,
-                        onOpenPrivacy: { section = .privacy },
+                        onShowWelcome: {
+                            dismiss()
+                            onShowWelcome()
+                        },
+                        onOpenPrivacy: { destination = .privacy },
                         onSyncNow: { dependencies.syncNowWithCloudKit() },
                         onFullResync: { dependencies.syncNowWithCloudKit(fullResync: true) },
-                        onLoadSamples: { dependencies.loadSampleAlerts() },
+                        onLoadSamples: {
+                            dismiss()
+                            dependencies.loadSampleAlerts()
+                        },
                         onRequestEnableSync: { dependencies.settingsStore.requestEnableCloudKitSync() },
                         onRequestSetAutoSync: { dependencies.settingsStore.requestSetAutoSyncEnabled($0) },
                         communitySection: {
@@ -334,10 +375,15 @@ private struct SetupHubView: View {
                             }
                         }
                     )
+                    .navigationTitle("Settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
                 }
+                .task { dependencies.settingsStore.setActive(true) }
+                .onDisappear { dependencies.settingsStore.setActive(false) }
             }
-            .navigationTitle(section.rawValue)
-            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

@@ -87,7 +87,10 @@ struct MacReplyComposerSection: View {
     private var tokens: ThemeTokens { ThemeTokens(theme: appearanceConfig.colorTheme, dark: colorScheme == .dark) }
     private var trimmedDraft: String { uiState.draftText.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasActionableSurface: Bool {
-        routePlan.canReplyNatively || routePlan.handoffTarget != nil || !routePlan.quickActions.isEmpty
+        routePlan.canReplyNatively
+            || routePlan.handoffTarget != nil
+            || !routePlan.quickActions.isEmpty
+            || routePlan.ctaTier == .copyDraft
     }
 
     var body: some View {
@@ -186,56 +189,66 @@ struct MacReplyComposerSection: View {
 
     private var primaryActionsRow: some View {
         HStack(spacing: 8) {
-            switch routePlan.mode {
-            case .nativeAPI(let providerID, let accountID, let providerThreadID) where routePlan.canReplyNatively:
-                let providerName = macProviderDisplayName(for: providerID)
-                Button {
-                    Task { await sendNative(providerID: providerID, accountID: accountID, providerThreadID: providerThreadID) }
-                } label: {
-                    HStack(spacing: 5) {
-                        if uiState.isSending { ProgressView().controlSize(.mini); Text("Sending…") }
-                        else { Image(systemName: "paperplane.fill"); Text("Send via \(providerName)") }
+            switch routePlan.ctaTier {
+            case .directAPI:
+                if case .nativeAPI(let providerID, let accountID, let providerThreadID) = routePlan.mode {
+                    Button {
+                        Task { await sendNative(providerID: providerID, accountID: accountID, providerThreadID: providerThreadID) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if uiState.isSending { ProgressView().controlSize(.mini); Text("Sending…") }
+                            else { Image(systemName: "paperplane.fill"); Text(routePlan.primaryActionLabel) }
+                        }
+                        .font(.caption.weight(.semibold))
                     }
-                    .font(.caption.weight(.semibold))
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .controlSize(.small)
+                    .disabled(trimmedDraft.isEmpty || uiState.isSending)
                 }
-                .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                .controlSize(.small)
-                .disabled(trimmedDraft.isEmpty || uiState.isSending)
 
-                if let fallbackTarget = routePlan.handoffTarget {
-                    Button { performHandoff(target: fallbackTarget) } label: {
-                        Label("Copy & Open in \(providerName)", systemImage: "arrow.up.forward.app")
+                if let secondaryLabel = routePlan.secondaryOpenLabel,
+                   let secondaryURL = routePlan.secondaryOpenURL {
+                    Button {
+                        _ = openURLWithFallback(primary: secondaryURL, fallback: routePlan.secondaryOpenFallbackURL)
+                    } label: {
+                        Label(secondaryLabel, systemImage: "arrow.up.forward.app")
                             .font(.caption.weight(.medium))
                     }
                     .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                     .controlSize(.small)
                     .disabled(uiState.isSending)
                 }
-            case .handoffDeepLink(let target):
-                Button { performHandoff(target: target) } label: {
-                    Label(macCopyAndOpenLabel(for: target), systemImage: "doc.on.clipboard")
+
+            case .copyAndOpenChat:
+                if let target = routePlan.handoffTarget {
+                    Button { performHandoff(target: target) } label: {
+                        Label(routePlan.primaryActionLabel, systemImage: "doc.on.clipboard")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .controlSize(.small)
+                }
+
+            case .copyDraft:
+                Button { performCopyOnly() } label: {
+                    Label(routePlan.primaryActionLabel, systemImage: "doc.on.clipboard")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
                 .controlSize(.small)
-            case .callAction(let actions):
-                if let fallbackTarget = routePlan.handoffTarget {
-                    Button { performHandoff(target: fallbackTarget) } label: {
-                        Label(macCopyAndOpenLabel(for: fallbackTarget), systemImage: "doc.on.clipboard")
-                            .font(.caption.weight(.semibold))
+                .disabled(trimmedDraft.isEmpty)
+
+                if let secondaryLabel = routePlan.secondaryOpenLabel,
+                   let secondaryURL = routePlan.secondaryOpenURL {
+                    Button {
+                        _ = openURLWithFallback(primary: secondaryURL, fallback: routePlan.secondaryOpenFallbackURL)
+                    } label: {
+                        Label(secondaryLabel, systemImage: "arrow.up.forward.app")
+                            .font(.caption.weight(.medium))
                     }
-                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
-                    .controlSize(.small)
-                } else if let firstAction = actions.first {
-                    Button { _ = openURLWithFallback(primary: firstAction.primaryURL, fallback: firstAction.fallbackURL) } label: {
-                        Label(firstAction.label, systemImage: quickActionSymbol(for: firstAction))
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .prominent))
+                    .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle))
                     .controlSize(.small)
                 }
-            default:
-                EmptyView()
             }
 
             Spacer(minLength: 4)
@@ -267,9 +280,12 @@ struct MacReplyComposerSection: View {
                     }
                     .buttonStyle(NotifdexGlassButtonStyle(emphasis: .regular)).controlSize(.small).disabled(uiState.isSending)
                 }
-                if let target = routePlan.handoffTarget {
-                    Button { performHandoff(target: target) } label: {
-                        Label("Copy & Open in \(providerName)", systemImage: "arrow.up.forward.app").font(.caption.weight(.medium))
+                if let secondaryLabel = routePlan.secondaryOpenLabel,
+                   let secondaryURL = routePlan.secondaryOpenURL {
+                    Button {
+                        _ = openURLWithFallback(primary: secondaryURL, fallback: routePlan.secondaryOpenFallbackURL)
+                    } label: {
+                        Label(secondaryLabel, systemImage: "arrow.up.forward.app").font(.caption.weight(.medium))
                     }
                     .buttonStyle(NotifdexGlassButtonStyle(emphasis: .subtle)).controlSize(.small)
                 }
@@ -306,7 +322,7 @@ struct MacReplyComposerSection: View {
             if let onGenerateDrafts {
                 result = try await onGenerateDrafts(context)
             } else {
-                let engine = ReplyDraftEngine()
+                let engine = ReplyDraftEngine.makeOnDeviceGroundedEngine()
                 result = try await Task.detached(priority: .userInitiated) { try await engine.generateDrafts(context: context) }.value
             }
             if !Task.isCancelled {
@@ -359,6 +375,24 @@ struct MacReplyComposerSection: View {
         }
     }
 
+    private func performCopyOnly() {
+        let body = trimmedDraft
+        guard !body.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(body, forType: .string)
+        let notice = "Copied draft to clipboard"
+        uiState.statusNotice = notice
+        if let onRecordHandoffReply {
+            let completed = onReplyCompleted
+            Task { @MainActor in
+                try? await onRecordHandoffReply(body)
+                completed?(notice)
+            }
+        } else {
+            onReplyCompleted?(notice)
+        }
+    }
+
     private func performHandoff(target: HandoffReplyTarget) {
         let body = trimmedDraft
         if !body.isEmpty {
@@ -397,18 +431,12 @@ struct MacReplyComposerSection: View {
         case "x", "twitter": return "X"
         case "messages", "imessage", "sms": return "Messages"
         case "mail", "email", "gmail": return "Mail"
+        case "slack": return "Slack"
+        case "linear": return "Linear"
         default:
             let t = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
             return t.isEmpty ? "App" : t.capitalized
         }
-    }
-
-    private func macCopyAndOpenLabel(for target: HandoffReplyTarget) -> String {
-        let label = target.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if label.lowercased().hasPrefix("copy & ") { return label }
-        if label.lowercased().hasPrefix("open in ") { return "Copy & \(label)" }
-        if !label.isEmpty { return target.requiresClipboardHandoff ? "Copy & \(label)" : label }
-        return "Copy & Open in \(macProviderDisplayName(for: target.providerID))"
     }
 
     private func macNonPIIErrorMessage(for code: ConnectorErrorCode, providerName: String) -> String {
@@ -438,6 +466,8 @@ struct MacReplyComposerSection: View {
         case .x: return "at"
         case .wechat: return "bubble.left.and.bubble.right.fill"
         case .github: return "chevron.left.forwardslash.chevron.right"
+        case .slack: return "number"
+        case .linear: return "square.stack.3d.up.fill"
         }
     }
 

@@ -11,7 +11,7 @@ import NotifdexArchive
 /// - Never embeds `draftText`, captured notification text, or secrets in deep-link or fallback URLs.
 /// - Journals user-initiated handoffs as `.outboundHandoffUnconfirmed` in `ArchiveStore`.
 public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashable, Sendable {
-    /// All closed consumer channels backed by `DeepLinkCatalog` (excludes official API channels such as GitHub).
+    /// All closed consumer & read-only handoff channels backed by `DeepLinkCatalog` (excludes official write API channels such as GitHub).
     public static let supportedChannels: [CommunicationChannel] = [
         .messages,
         .phone,
@@ -22,7 +22,9 @@ public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashab
         .linkedin,
         .instagram,
         .x,
-        .wechat
+        .wechat,
+        .slack,
+        .linear
     ]
 
     public let channel: CommunicationChannel
@@ -108,8 +110,12 @@ public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashab
         let combinedHandles = handles + inferred.handles
         let effectiveWebURL = DeepLinkCatalog.sanitizeWebURL(threadWebURL) ?? inferred.threadWebURL
 
+        let effectiveAppID: String = (DeepLinkCatalog.channel(forAppID: conversation.appID) == channel)
+            ? conversation.appID
+            : channel.rawValue
+
         return DeepLinkCatalog.handoffTarget(
-            forAppID: channel.rawValue,
+            forAppID: effectiveAppID,
             handles: combinedHandles,
             providerThreadID: conversation.providerThreadID,
             threadWebURL: effectiveWebURL
@@ -206,6 +212,10 @@ public struct ClosedAppsHandoffProvider: HandoffReplyProvider, Equatable, Hashab
             return "WeChat"
         case .github:
             return "GitHub"
+        case .slack:
+            return "Slack"
+        case .linear:
+            return "Linear"
         }
     }
 

@@ -121,9 +121,14 @@ struct ReplyComposerSection: View {
                         }
                     }
                 } footer: {
-                    Text(plan.canReplyNatively
-                        ? "Drafts are generated on-device and never sent automatically. Replies post via your connected account."
-                        : "Drafts are generated on-device. Copy & Open copies your draft to the clipboard and opens the app without embedding text in URLs.")
+                    switch plan.ctaTier {
+                    case .directAPI:
+                        Text("Drafts are generated on-device and never sent automatically. Replies post via your connected account.")
+                    case .copyAndOpenChat:
+                        Text("Drafts are generated on-device. Copy & Open copies your draft to the clipboard and opens the conversation without embedding text in URLs.")
+                    case .copyDraft:
+                        Text("Drafts are generated on-device. Copy draft places your reply on the clipboard without embedding text in URLs.")
+                    }
                 }
             }
         }
@@ -199,60 +204,105 @@ struct ReplyComposerSection: View {
 
     @ViewBuilder
     private func primaryActionRow(for plan: ReplyRoutePlan) -> some View {
-        switch plan.mode {
-        case .nativeAPI(let providerID, let accountID, let providerThreadID) where plan.canReplyNatively:
-            let providerName = ReplyErrorPresentation.providerDisplayName(for: providerID)
-            HStack(spacing: 10) {
-                Button {
-                    Task { await sendNative(providerID: providerID, accountID: accountID, providerThreadID: providerThreadID) }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isSending { ProgressView().controlSize(.small); Text("Sending…") }
-                        else { Image(systemName: "paperplane.fill"); Text("Send via \(providerName)") }
+        switch plan.ctaTier {
+        case .directAPI:
+            if case .nativeAPI(let providerID, let accountID, let providerThreadID) = plan.mode,
+               plan.canReplyNatively {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await sendNative(providerID: providerID, accountID: accountID, providerThreadID: providerThreadID) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isSending { ProgressView().controlSize(.small); Text("Sending…") }
+                            else { Image(systemName: "paperplane.fill"); Text(plan.primaryActionLabel) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(NotifdexTheme.prussian)
-                .disabled(trimmedDraft.isEmpty || isSending)
+                    .buttonStyle(.borderedProminent)
+                    .tint(NotifdexTheme.prussian)
+                    .disabled(trimmedDraft.isEmpty || isSending)
 
-                if let fallbackTarget = plan.handoffTarget {
-                    Button { performHandoff(target: fallbackTarget) } label: {
-                        Image(systemName: "arrow.up.forward.app").font(.subheadline.weight(.semibold))
+                    if let secondaryLabel = plan.secondaryOpenLabel,
+                       let secondaryURL = plan.secondaryOpenURL {
+                        Button {
+                            openTargetURL(primary: secondaryURL, fallback: plan.secondaryOpenFallbackURL)
+                        } label: {
+                            Text(secondaryLabel)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isSending)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(isSending)
-                    .accessibilityLabel("Copy & Open in \(providerName)")
                 }
             }
-        case .handoffDeepLink(let target):
-            handoffButton(target: target, tint: NotifdexTheme.color(for: appID))
-        case .callAction(let actions):
-            if let fallbackTarget = plan.handoffTarget {
-                handoffButton(target: fallbackTarget, tint: NotifdexTheme.prussian)
-            } else if let firstAction = actions.first {
-                Button { openTargetURL(primary: firstAction.primaryURL, fallback: firstAction.fallbackURL) } label: {
-                    Label(firstAction.label, systemImage: "phone.fill")
+        case .copyAndOpenChat:
+            if let target = plan.handoffTarget {
+                Button { performHandoff(target: target) } label: {
+                    Label(plan.primaryActionLabel, systemImage: "arrow.up.forward.app")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(NotifdexTheme.celadon)
+                .tint(NotifdexTheme.color(for: appID))
             }
-        default:
-            EmptyView()
+        case .copyDraft:
+            HStack(spacing: 10) {
+                Button {
+                    copyDraftToClipboardAndJournal(providerID: plan.handoffTarget?.providerID ?? appID)
+                } label: {
+                    Label(plan.primaryActionLabel, systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(NotifdexTheme.color(for: appID))
+                .disabled(trimmedDraft.isEmpty)
+
+                if let secondaryLabel = plan.secondaryOpenLabel,
+                   let secondaryURL = plan.secondaryOpenURL {
+                    Button {
+                        openTargetURL(primary: secondaryURL, fallback: plan.secondaryOpenFallbackURL)
+                    } label: {
+                        Text(secondaryLabel)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
         }
     }
 
-    private func handoffButton(target: HandoffReplyTarget, tint: Color) -> some View {
-        Button { performHandoff(target: target) } label: {
-            Label(ReplyErrorPresentation.copyAndOpenLabel(for: target), systemImage: "doc.on.clipboard")
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity)
+    private func copyDraftToClipboardAndJournal(providerID: String) {
+        let body = trimmedDraft
+        guard !body.isEmpty else { return }
+        UIPasteboard.general.string = body
+        let targetAppID = appID.isEmpty ? providerID : appID
+        let convID = conversation?.conversationID ?? "handoff::\(taskKey)"
+        let acctID = conversation?.accountID; let threadID = conversation?.providerThreadID
+        let subj = conversation?.subject ?? draftContext.conversationSubject ?? ""; let handle = senderHandle
+        let obsID = observationID
+        let participants = ArchiveRepository.handoffParticipants(
+            conversationID: convID,
+            appID: targetAppID,
+            personHandles: personHandles,
+            displayName: draftContext.senderDisplayName ?? ""
+        )
+        if let onRecordHandoffReply {
+            Task { try? await onRecordHandoffReply(body) }
+        } else if let replyCoordinator {
+            Task {
+                _ = try? await replyCoordinator.recordHandoffReply(
+                    conversationID: convID, accountID: acctID, appID: targetAppID,
+                    providerThreadID: threadID, subject: subj, senderHandle: handle,
+                    bodyPlain: body, observationID: obsID, participants: participants
+                )
+            }
         }
-        .buttonStyle(.borderedProminent)
-        .tint(tint)
+        statusBanner = "Draft copied — paste to send in \(ReplyErrorPresentation.providerDisplayName(for: providerID))"
+        onToast?("Draft copied to clipboard.")
     }
 
     private func errorBannerRow(errorCode: ConnectorErrorCode, plan: ReplyRoutePlan) -> some View {

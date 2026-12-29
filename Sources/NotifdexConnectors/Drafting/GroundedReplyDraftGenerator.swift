@@ -56,7 +56,6 @@ public struct GroundedReplyDraftGenerator: ReplyDraftGenerating, Sendable {
     private struct GroundedSignals {
         let senderFirstName: String?
         let safeSubject: String?
-        let safePersonNoteCue: String?
         let isQuestion: Bool
         let isScheduling: Bool
         let isReviewOrWorkItem: Bool
@@ -98,7 +97,6 @@ public struct GroundedReplyDraftGenerator: ReplyDraftGenerating, Sendable {
         return GroundedSignals(
             senderFirstName: extractSafeFirstName(from: context.senderDisplayName),
             safeSubject: extractSafeSubject(safeSubjectRaw),
-            safePersonNoteCue: extractSafePersonNoteCue(from: context.personNotes),
             isQuestion: isQuestion,
             isScheduling: isScheduling,
             isReviewOrWorkItem: isReviewOrWorkItem,
@@ -153,24 +151,6 @@ public struct GroundedReplyDraftGenerator: ReplyDraftGenerating, Sendable {
         }
         let truncated = String(singleLine.prefix(45)).trimmingCharacters(in: .whitespacesAndNewlines)
         return truncated.isEmpty ? nil : "\"\(truncated)…\""
-    }
-
-    private func extractSafePersonNoteCue(from personNotes: String?) -> String? {
-        guard let personNotes else { return nil }
-        let sanitized = PromptInjectionIsolation.sanitizeUntrustedText(personNotes, maxChars: 160)
-        guard !sanitized.isEmpty else { return nil }
-        let firstLine = sanitized
-            .components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty }) ?? ""
-        guard !firstLine.isEmpty else { return nil }
-        let clipped: String
-        if firstLine.count <= 72 {
-            clipped = firstLine
-        } else {
-            clipped = String(firstLine.prefix(69)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
-        }
-        return clipped.hasSuffix(".") ? String(clipped.dropLast()) : clipped
     }
 
     // MARK: - Greeting & Punctuation Helpers
@@ -346,16 +326,6 @@ public struct GroundedReplyDraftGenerator: ReplyDraftGenerating, Sendable {
     ) -> String {
         let end = endingPunctuation(for: directives, enthusiastic: false)
         let subjectClause = signals.safeSubject.map { " regarding \($0)" } ?? ""
-        let noteSentence: String? = signals.safePersonNoteCue.map { cue in
-            switch directives.tone {
-            case .executive, .formal:
-                return "Keeping our context in mind (\(cue))."
-            case .neutral:
-                return "Keeping our context in mind (\(cue))."
-            case .casual, .warm:
-                return "Keeping our context in mind (\(cue))\(end)"
-            }
-        }
 
         if directives.bulletPoints {
             var bullets: [String] = []
@@ -371,9 +341,6 @@ public struct GroundedReplyDraftGenerator: ReplyDraftGenerating, Sendable {
             } else {
                 bullets.append("- Status: Received your update\(subjectClause).")
                 bullets.append("- Next step: I will review and confirm anything needed from my side.")
-            }
-            if let cue = signals.safePersonNoteCue {
-                bullets.append("- Context noted: \(cue).")
             }
             let intro: String
             switch directives.tone {
@@ -449,10 +416,6 @@ public struct GroundedReplyDraftGenerator: ReplyDraftGenerating, Sendable {
             }
         }
 
-        if directives.verbosity != .brief, let noteSentence {
-            sentences.append(noteSentence)
-        }
-
         if directives.directActionNextSteps {
             switch directives.tone {
             case .executive, .formal:
@@ -487,33 +450,33 @@ public struct GroundedReplyDraftGenerator: ReplyDraftGenerating, Sendable {
         switch directives.tone {
         case .executive:
             if directives.directActionNextSteps {
-                core = "Tied up through the next block — next step: I will follow up\(subjectClause) later today with a concrete decision."
+                core = "Received\(subjectClause) — next step: I will review and follow up once I have a full read."
             } else {
-                core = "Currently in a focused block — I will review\(subjectClause) and circle back later today."
+                core = "Received\(subjectClause) — I will follow up once I have had a chance to review."
             }
         case .formal:
             if directives.directActionNextSteps {
-                core = "Thank you for your message. I am tied up at the moment, and as a next step I will follow up\(subjectClause) later today with a full response."
+                core = "Thank you for your message. As a next step, I will review\(subjectClause) and follow up once I have had a chance to look."
             } else {
-                core = "Thank you for your message. I am tied up at the moment, so I will review\(subjectClause) and follow up later today."
+                core = "Thank you for your message. I will review\(subjectClause) and follow up once I have had a chance to look."
             }
         case .neutral:
             if directives.directActionNextSteps {
-                core = "I am tied up right now — next step: I will follow up\(subjectClause) later today once I can give this full attention."
+                core = "Got your note\(subjectClause) — next step: I will follow up once I have had a chance to look."
             } else {
-                core = "I am tied up right now, so I will circle back\(subjectClause) later today once I have a chance to review."
+                core = "Got your note\(subjectClause) — I'll follow up once I've had a chance to look."
             }
         case .casual:
             if directives.directActionNextSteps {
-                core = "In the middle of something right now — next step is I'll circle back\(subjectClause) later today\(end)"
+                core = "Got your note\(subjectClause) — next step is I'll follow up once I've had a chance to look\(end)"
             } else {
-                core = "In the middle of something right now, but I'll circle back\(subjectClause) later today\(end)"
+                core = "Got your note\(subjectClause) — I'll follow up once I've had a chance to look\(end)"
             }
         case .warm:
             if directives.directActionNextSteps {
-                core = "In the middle of a few things right now, so I'll make sure to circle back\(subjectClause) later today as my next step\(end)"
+                core = "Thanks so much for your note\(subjectClause) — as a next step, I'll follow up as soon as I've had a chance to look\(end)"
             } else {
-                core = "In the middle of a few things right now, but I'll definitely circle back\(subjectClause) later today\(end)"
+                core = "Thanks so much for your note\(subjectClause) — I'll follow up as soon as I've had a chance to look\(end)"
             }
         }
 

@@ -309,6 +309,7 @@ public final class GitHubReplyConnector: NativeReplyConnector, HandoffReplyProvi
         draftText: String?
     ) -> HandoffReplyTarget? {
         _ = draftText
+        let hasExactThread = GitHubThreadReference.parse(conversation.providerThreadID)?.htmlURL != nil
         let urls = DeepLinkCatalog.gitHubURLs(providerThreadID: conversation.providerThreadID)
         return HandoffReplyTarget(
             providerID: providerID,
@@ -316,7 +317,8 @@ public final class GitHubReplyConnector: NativeReplyConnector, HandoffReplyProvi
             fallbackURL: urls.fallback,
             supportsPrefilledDraft: false,
             requiresClipboardHandoff: true,
-            displayLabel: "Open in GitHub"
+            displayLabel: "Open in GitHub",
+            precision: hasExactThread ? .exactConversation : .appInbox
         )
     }
 

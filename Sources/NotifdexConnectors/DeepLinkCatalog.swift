@@ -14,6 +14,8 @@ public enum CommunicationChannel: String, Codable, Equatable, Hashable, Sendable
     case x = "x"
     case wechat = "wechat"
     case github = "github"
+    case slack = "slack"
+    case linear = "linear"
 }
 
 /// Action kind exposed on quick-action bars and handoff buttons (#352).
@@ -102,6 +104,10 @@ public enum DeepLinkCatalog {
             return .wechat
         case "github", "com.github.stormcrow":
             return .github
+        case "slack", "com.tinyspeck.slackmacgap", "com.tinyspeck.chatlyio":
+            return .slack
+        case "linear", "com.linear":
+            return .linear
         default:
             return nil
         }
@@ -271,14 +277,14 @@ public enum DeepLinkCatalog {
         threadWebURL: URL? = nil
     ) -> (primary: URL, fallback: URL?) {
         let inboxWeb = URL(string: "https://www.instagram.com/direct/inbox/")!
+        if let safeWeb = sanitizeWebURL(threadWebURL),
+           hostMatchesDomain(safeWeb.host, domain: "instagram.com") {
+            return (safeWeb, inboxWeb)
+        }
         if let handle, let sanitized = sanitizeHandle(handle, providerPrefix: "instagram"),
            let appURL = URL(string: "instagram://user?username=\(sanitized)"),
            let webURL = URL(string: "https://www.instagram.com/\(sanitized)/") {
             return (appURL, webURL)
-        }
-        if let safeWeb = sanitizeWebURL(threadWebURL),
-           hostMatchesDomain(safeWeb.host, domain: "instagram.com") {
-            return (safeWeb, inboxWeb)
         }
         return (URL(string: "instagram://direct-inbox")!, inboxWeb)
     }
@@ -288,15 +294,15 @@ public enum DeepLinkCatalog {
         threadWebURL: URL? = nil
     ) -> (primary: URL, fallback: URL?) {
         let notificationsWeb = URL(string: "https://x.com/notifications")!
+        if let safeWeb = sanitizeWebURL(threadWebURL),
+           hostMatchesDomain(safeWeb.host, domain: "x.com") || hostMatchesDomain(safeWeb.host, domain: "twitter.com") {
+            return (safeWeb, notificationsWeb)
+        }
         if let handle, let sanitized = sanitizeHandle(handle, providerPrefix: "x")
             ?? sanitizeHandle(handle, providerPrefix: "twitter"),
            let appURL = URL(string: "twitter://user?screen_name=\(sanitized)"),
            let webURL = URL(string: "https://x.com/\(sanitized)") {
             return (appURL, webURL)
-        }
-        if let safeWeb = sanitizeWebURL(threadWebURL),
-           hostMatchesDomain(safeWeb.host, domain: "x.com") || hostMatchesDomain(safeWeb.host, domain: "twitter.com") {
-            return (safeWeb, notificationsWeb)
         }
         return (notificationsWeb, nil)
     }
@@ -331,6 +337,28 @@ public enum DeepLinkCatalog {
         return (notificationsWeb, nil)
     }
 
+    public static func slackURLs(
+        threadWebURL: URL? = nil
+    ) -> (primary: URL, fallback: URL?) {
+        let appHome = URL(string: "https://app.slack.com/")!
+        if let safeWeb = sanitizeWebURL(threadWebURL),
+           hostMatchesDomain(safeWeb.host, domain: "slack.com") {
+            return (safeWeb, appHome)
+        }
+        return (appHome, nil)
+    }
+
+    public static func linearURLs(
+        threadWebURL: URL? = nil
+    ) -> (primary: URL, fallback: URL?) {
+        let appHome = URL(string: "https://linear.app/")!
+        if let safeWeb = sanitizeWebURL(threadWebURL),
+           hostMatchesDomain(safeWeb.host, domain: "linear.app") {
+            return (safeWeb, appHome)
+        }
+        return (appHome, nil)
+    }
+
     // MARK: - Default Handoff Target
 
     /// Builds a privacy-safe `HandoffReplyTarget` (copy-to-clipboard + open app/web) for `appID`.
@@ -351,7 +379,8 @@ public enum DeepLinkCatalog {
                     fallbackURL: nil,
                     supportsPrefilledDraft: false,
                     requiresClipboardHandoff: true,
-                    displayLabel: label
+                    displayLabel: label,
+                    precision: .exactConversation
                 )
             }
             return nil
@@ -369,7 +398,8 @@ public enum DeepLinkCatalog {
                 fallbackURL: nil,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: false,
-                displayLabel: "Call"
+                displayLabel: "Call",
+                precision: .exactConversation
             )
         case .facetimeVideo:
             guard let dest = phone ?? email, let url = faceTimeVideoURL(destination: dest) else { return nil }
@@ -379,7 +409,8 @@ public enum DeepLinkCatalog {
                 fallbackURL: nil,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: false,
-                displayLabel: "FaceTime Video"
+                displayLabel: "FaceTime Video",
+                precision: .exactConversation
             )
         case .facetimeAudio:
             guard let dest = phone ?? email, let url = faceTimeAudioURL(destination: dest) else { return nil }
@@ -389,32 +420,52 @@ public enum DeepLinkCatalog {
                 fallbackURL: nil,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: false,
-                displayLabel: "FaceTime Audio"
+                displayLabel: "FaceTime Audio",
+                precision: .exactConversation
             )
         case .messages:
             let destination = bestDestination(in: handles, matching: .messages) ?? phone ?? email
-            let url = destination.flatMap(messagesURL(destination:)) ?? URL(string: "sms:")!
+            guard let url = destination.flatMap(messagesURL(destination:)) else {
+                // Never emit bare `sms:` which triggers a blank compose trap.
+                return nil
+            }
             return HandoffReplyTarget(
                 providerID: resolvedChannel.rawValue,
                 destinationURL: url,
                 fallbackURL: nil,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: true,
-                displayLabel: "Open in Messages"
+                displayLabel: "Open in Messages",
+                precision: .exactConversation
             )
         case .mail:
-            let targetEmail = email
-            let url = targetEmail.flatMap(mailURL(email:)) ?? URL(string: "mailto:")!
-            return HandoffReplyTarget(
-                providerID: resolvedChannel.rawValue,
-                destinationURL: url,
-                fallbackURL: nil,
-                supportsPrefilledDraft: false,
-                requiresClipboardHandoff: true,
-                displayLabel: "Open in Mail"
-            )
+            if let targetEmail = email, let url = mailURL(email: targetEmail) {
+                return HandoffReplyTarget(
+                    providerID: resolvedChannel.rawValue,
+                    destinationURL: url,
+                    fallbackURL: nil,
+                    supportsPrefilledDraft: false,
+                    requiresClipboardHandoff: true,
+                    displayLabel: "Open in Mail",
+                    precision: .addressedCompose
+                )
+            }
+            if normalizeToken(appID) == "gmail" {
+                return HandoffReplyTarget(
+                    providerID: resolvedChannel.rawValue,
+                    destinationURL: URL(string: "https://mail.google.com/")!,
+                    fallbackURL: nil,
+                    supportsPrefilledDraft: false,
+                    requiresClipboardHandoff: true,
+                    displayLabel: "Open in Gmail",
+                    precision: .appInbox
+                )
+            }
+            // Never emit bare `mailto:` which triggers a blank compose trap.
+            return nil
         case .whatsapp:
             let waPhone = bestPhoneNumber(in: handles, preferredPlatform: "whatsapp") ?? phone
+            let hasVerifiedPhone = waPhone.flatMap(sanitizePhoneDigitsOnly(_:)) != nil
             let urls = whatsAppURLs(phoneNumber: waPhone)
             return HandoffReplyTarget(
                 providerID: resolvedChannel.rawValue,
@@ -422,10 +473,12 @@ public enum DeepLinkCatalog {
                 fallbackURL: urls.fallback,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: true,
-                displayLabel: "Open in WhatsApp"
+                displayLabel: "Open in WhatsApp",
+                precision: hasVerifiedPhone ? .exactConversation : .appInbox
             )
         case .linkedin:
             let handle = bestPlatformHandle(in: handles, channel: .linkedin)
+            let hasExactThread = sanitizeWebURL(threadWebURL).map { hostMatchesDomain($0.host, domain: "linkedin.com") } ?? false
             let urls = linkedInURLs(handle: handle, threadWebURL: threadWebURL)
             return HandoffReplyTarget(
                 providerID: resolvedChannel.rawValue,
@@ -433,10 +486,12 @@ public enum DeepLinkCatalog {
                 fallbackURL: urls.fallback,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: true,
-                displayLabel: "Open in LinkedIn"
+                displayLabel: "Open in LinkedIn",
+                precision: hasExactThread ? .exactConversation : .appInbox
             )
         case .instagram:
             let handle = bestPlatformHandle(in: handles, channel: .instagram)
+            let hasExactThread = sanitizeWebURL(threadWebURL).map { hostMatchesDomain($0.host, domain: "instagram.com") } ?? false
             let urls = instagramURLs(handle: handle, threadWebURL: threadWebURL)
             return HandoffReplyTarget(
                 providerID: resolvedChannel.rawValue,
@@ -444,10 +499,14 @@ public enum DeepLinkCatalog {
                 fallbackURL: urls.fallback,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: true,
-                displayLabel: "Open in Instagram"
+                displayLabel: "Open in Instagram",
+                precision: hasExactThread ? .exactConversation : .appInbox
             )
         case .x:
             let handle = bestPlatformHandle(in: handles, channel: .x)
+            let hasExactThread = sanitizeWebURL(threadWebURL).map {
+                hostMatchesDomain($0.host, domain: "x.com") || hostMatchesDomain($0.host, domain: "twitter.com")
+            } ?? false
             let urls = xURLs(handle: handle, threadWebURL: threadWebURL)
             return HandoffReplyTarget(
                 providerID: resolvedChannel.rawValue,
@@ -455,7 +514,8 @@ public enum DeepLinkCatalog {
                 fallbackURL: urls.fallback,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: true,
-                displayLabel: "Open in X"
+                displayLabel: "Open in X",
+                precision: hasExactThread ? .exactConversation : .appInbox
             )
         case .wechat:
             let handle = bestPlatformHandle(in: handles, channel: .wechat)
@@ -466,10 +526,13 @@ public enum DeepLinkCatalog {
                 fallbackURL: urls.fallback,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: true,
-                displayLabel: "Open in WeChat"
+                displayLabel: "Open in WeChat",
+                precision: .appInbox
             )
         case .github:
             let handle = bestPlatformHandle(in: handles, channel: .github)
+            let hasExactWebThread = sanitizeWebURL(threadWebURL).map { hostMatchesDomain($0.host, domain: "github.com") } ?? false
+            let hasExactParsedThread = providerThreadID.flatMap { GitHubThreadReference.parse($0)?.htmlURL } != nil
             let urls = gitHubURLs(
                 providerThreadID: providerThreadID,
                 handle: handle,
@@ -481,7 +544,32 @@ public enum DeepLinkCatalog {
                 fallbackURL: urls.fallback,
                 supportsPrefilledDraft: false,
                 requiresClipboardHandoff: true,
-                displayLabel: "Open in GitHub"
+                displayLabel: "Open in GitHub",
+                precision: (hasExactWebThread || hasExactParsedThread) ? .exactConversation : .appInbox
+            )
+        case .slack:
+            let hasExactThread = sanitizeWebURL(threadWebURL).map { hostMatchesDomain($0.host, domain: "slack.com") } ?? false
+            let urls = slackURLs(threadWebURL: threadWebURL)
+            return HandoffReplyTarget(
+                providerID: resolvedChannel.rawValue,
+                destinationURL: urls.primary,
+                fallbackURL: urls.fallback,
+                supportsPrefilledDraft: false,
+                requiresClipboardHandoff: true,
+                displayLabel: "Open in Slack",
+                precision: hasExactThread ? .exactConversation : .appInbox
+            )
+        case .linear:
+            let hasExactThread = sanitizeWebURL(threadWebURL).map { hostMatchesDomain($0.host, domain: "linear.app") } ?? false
+            let urls = linearURLs(threadWebURL: threadWebURL)
+            return HandoffReplyTarget(
+                providerID: resolvedChannel.rawValue,
+                destinationURL: urls.primary,
+                fallbackURL: urls.fallback,
+                supportsPrefilledDraft: false,
+                requiresClipboardHandoff: true,
+                displayLabel: "Open in Linear",
+                precision: hasExactThread ? .exactConversation : .appInbox
             )
         }
     }
@@ -597,7 +685,7 @@ public enum DeepLinkCatalog {
         }
 
         // 3. Social / web-thread channels (added when present in handles or matching activeChannel).
-        let socialChannels: [CommunicationChannel] = [.github, .linkedin, .instagram, .x, .wechat]
+        let socialChannels: [CommunicationChannel] = [.github, .linear, .slack, .linkedin, .instagram, .x, .wechat]
         for social in socialChannels {
             let handle = bestPlatformHandle(in: handles, channel: social)
             let isRelevant = (activeChannel == social) || (handle != nil)
@@ -609,6 +697,14 @@ public enum DeepLinkCatalog {
             case .github:
                 targetURLs = gitHubURLs(handle: handle, threadWebURL: activeChannel == .github ? threadWebURL : nil)
                 label = "GitHub"
+                kind = .openThread
+            case .linear:
+                targetURLs = linearURLs(threadWebURL: activeChannel == .linear ? threadWebURL : nil)
+                label = "Linear"
+                kind = .openThread
+            case .slack:
+                targetURLs = slackURLs(threadWebURL: activeChannel == .slack ? threadWebURL : nil)
+                label = "Slack"
                 kind = .openThread
             case .linkedin:
                 targetURLs = linkedInURLs(handle: handle, threadWebURL: activeChannel == .linkedin ? threadWebURL : nil)

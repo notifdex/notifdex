@@ -9,6 +9,8 @@ struct InboxScreen: View {
     let dependencies: AppDependencies
     var scrollToTopToken: Int = 0
     let onOpenCapture: () -> Void
+    var captureSetupIncomplete: Bool = false
+    var onOpenUtility: ((GlobalUtilityDestination) -> Void)? = nil
 
     @State private var inspectedItem: HybridInboxItem?
     @State private var itemsPendingDelete: [HybridInboxItem] = []
@@ -232,7 +234,9 @@ struct InboxScreen: View {
                                     isSelecting = true
                                 }
                             },
-                            onOpenHideRules: { showingHideRules = true }
+                            onOpenHideRules: { showingHideRules = true },
+                            captureSetupIncomplete: captureSetupIncomplete,
+                            onOpenUtility: onOpenUtility
                         )
                     }
                 }

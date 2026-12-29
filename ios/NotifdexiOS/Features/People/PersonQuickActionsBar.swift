@@ -182,6 +182,10 @@ struct PersonQuickActionsBar: View {
             return "bubble.left.and.bubble.right.fill"
         case .github:
             return "chevron.left.forwardslash.chevron.right"
+        case .slack:
+            return "number"
+        case .linear:
+            return "checklist"
         }
     }
 
@@ -201,6 +205,10 @@ struct PersonQuickActionsBar: View {
             return Color.primary
         case .wechat:
             return Color(red: 0.12, green: 0.68, blue: 0.32)
+        case .slack:
+            return Color(red: 0.46, green: 0.24, blue: 0.56)
+        case .linear:
+            return Color(red: 0.37, green: 0.42, blue: 0.85)
         }
     }
 }
